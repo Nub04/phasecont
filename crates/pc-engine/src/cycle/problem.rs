@@ -1083,6 +1083,16 @@ impl<'a> CycleProblem<'a> {
         product_eigenvalues(&transfers, self.model.n()).ok()
     }
 
+    /// The multipliers from the intervals where `mono` is too large to hold them and its own
+    /// eigenvalues differ. `mono` is the last matrix of `monodromy`.
+    pub(super) fn replacement(&self, mono: &[f64]) -> Option<Vec<(f64, f64)>> {
+        if !large_entry(mono) {
+            return None;
+        }
+        let product = eigenvalues(mono, self.model.n()).ok()?;
+        self.interval_multipliers().filter(|v| !agrees(&product, v))
+    }
+
     /// The orbit on its mesh, with the Jacobians of the last `fill_evals`.
     fn orbit(&self, period: f64) -> Orbit<'_> {
         Orbit {
@@ -1336,7 +1346,10 @@ impl Problem for CycleProblem<'_> {
     fn state_jacobian(&mut self, x: &[f64]) -> Result<Option<Vec<f64>>, EngineError> {
         self.refined = None;
         if self.modes & GATE == 0 {
-            return self.monodromy(x).map(Some);
+            // A curve of cycles, which checks no multiplier.
+            let mono = self.monodromy(x)?;
+            self.refined = self.replacement(&mono);
+            return Ok(Some(mono));
         }
         self.condense(x)?;
         // A planar cycle has its determinant checked in `gate`, and the Gauss rule says

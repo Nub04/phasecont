@@ -211,6 +211,14 @@ impl Problem for PdProblem<'_> {
         self.outer.state_jacobian(x)
     }
 
+    fn refine_eigenvalues(
+        &mut self,
+        x: &[f64],
+        eigs: &mut [(f64, f64)],
+    ) -> Result<(), EngineError> {
+        self.outer.refine_eigenvalues(x, eigs)
+    }
+
     fn ep_tests(&self) -> bool {
         false
     }
