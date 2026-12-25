@@ -233,6 +233,9 @@ classdef RunPanel < handle
         % The run to repeat with a Switch, a struct with Call (the cell of a
         % branch of BranchCalls), Switch and Branch, or [].
         Pending = []
+        % The View and DiagramFree from before the curve run that goes, or
+        % [] for another run.
+        Before = []
         % The branch point that the run that goes has to switch at, when it
         % does not start where the run of the clicked branch did (see
         % switchCall), or [].
@@ -654,7 +657,9 @@ classdef RunPanel < handle
             obj.Current = run;
             obj.LastCall = run.Call;
             obj.Progress = 0;
+            obj.Before = [];
             if phasecont.app.RunPanel.isCurveType(obj.Type)
+                obj.Before = struct("View", obj.View, "Free", obj.DiagramFree);
                 obj.View = obj.viewKeyFor([obj.Free obj.Free2]);
                 obj.drawAll();
             else
@@ -2413,6 +2418,10 @@ classdef RunPanel < handle
             obj.Busy = false;
             obj.Studio.setBusy(false);
             obj.Studio.diagramChanged();
+            if isempty(br)
+                obj.viewBack();
+            end
+            obj.Before = [];
             % Without a new branch the diagram goes back to one that it has.
             names = obj.branchParameters();
             if isempty(br) && ~isempty(names) && ~any(names == obj.DiagramFree)
@@ -2592,6 +2601,11 @@ classdef RunPanel < handle
             end
             if ~isempty(obj.Studio) && isvalid(obj.Studio)
                 obj.Studio.setBusy(false);
+                if ~isempty(obj.Before)
+                    obj.viewBack();
+                    obj.refreshViews();
+                    obj.drawAll();
+                end
                 obj.refreshControls();
                 text = "The run failed: " + phasecont.app.RunPanel.plainError(err, true);
                 if ~isempty(obj.Reach)
@@ -2600,6 +2614,15 @@ classdef RunPanel < handle
                 obj.setStatus(text);
             end
             obj.Reach = [];
+            obj.Before = [];
+        end
+
+        function viewBack(obj)
+            % The view from before a curve run that brought no point.
+            if ~isempty(obj.Before)
+                obj.View = obj.Before.View;
+                obj.DiagramFree = obj.Before.Free;
+            end
         end
 
         function names = freeNames(obj)

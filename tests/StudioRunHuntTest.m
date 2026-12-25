@@ -215,6 +215,20 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(testCase.one(st, "pc-run-switch").Value), "BP1");
         end
 
+        % ---- curves ----
+
+        function aFailedCurveRunBringsTheViewBack(testCase)
+            [st, r] = testCase.lpOfTheCusp();
+            drawn = numel(findobj(st.Figure, "Tag", "pc-diagram-stable"));
+            testCase.assertGreaterThan(drawn, 0);
+            r.setMore("TolF = 1e-300, TolX = 1e-300, MaxNewton = 1");
+            r.start();
+            testCase.assertTrue(r.waitRun(60));
+            testCase.assertSubstring(st.Status, "The run failed");
+            testCase.verifyEqual(r.View, "branches");
+            testCase.verifyNumElements(findobj(st.Figure, "Tag", "pc-diagram-stable"), drawn);
+        end
+
         % ---- clicks while another job goes ----
 
         function closingTheWindowDuringAFitPrintsNothing(testCase)
