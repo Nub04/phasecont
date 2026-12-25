@@ -2066,12 +2066,24 @@ classdef PhasePlane < handle
             % setZAxis of a script leaves them off.
             if app.ZIndex == 0 && name ~= app.NoZ
                 app.rememberNullclines();
-            elseif app.ZIndex > 0 && name == app.NoZ ...
-                    && bitand(app.Marks, app.Nulls3DBit) ~= 0
-                app.Marks = bitand(app.Marks, bitcmp(app.Nulls3DBit));
+            end
+            back = app.ZIndex > 0 && name == app.NoZ ...
+                && bitand(app.Marks, app.Nulls3DBit) ~= 0;
+            if back
                 app.NullclinesOn = true;
             end
-            app.setZAxis(name);
+            try
+                app.setZAxis(name);
+            catch err
+                % The 3D view stays, and so do its nullclines off.
+                if back
+                    app.NullclinesOn = false;
+                end
+                rethrow(err);
+            end
+            if back
+                app.Marks = bitand(app.Marks, bitcmp(app.Nulls3DBit));
+            end
         end
 
         function comeBack3D(app, last)
@@ -3109,11 +3121,29 @@ classdef PhasePlane < handle
 
         function text = pointText(app, pt)
             % The state of PT as "x = 1.5, y = 0" with 4 significant digits.
-            % As in the list, a coordinate at rounding level of the window
+            % As in the list, a coordinate at rounding level of its axis
             % shows as 0.
             u = pt.U(:).';
-            u(abs(u) <= 1e-12 * max(diff(app.Window(1:2)), diff(app.Window(3:4)))) = 0;
+            u(abs(u) <= app.roundingLevel()) = 0;
             text = strjoin(app.Model.Variables(:).' + " = " + compose("%.4g", u), ", ");
+        end
+
+        function tiny = roundingLevel(app)
+            % For each variable, what is rounding noise: 1e-12 of the length
+            % of its axis, and of the longer of x and y for one without an
+            % axis or in polar, cylindrical and spherical coordinates.
+            w = app.Window;
+            tiny = repmat(max(w(2) - w(1), w(4) - w(3)), 1, numel(app.Model.Variables));
+            if app.Coordinates == "euclidean"
+                tiny(app.XIndex) = w(2) - w(1);
+                if ~app.oneAxis()
+                    tiny(app.YIndex) = w(4) - w(3);
+                end
+                if app.ZIndex > 0
+                    tiny(app.ZIndex) = diff(app.ZWindow);
+                end
+            end
+            tiny = 1e-12 * tiny;
         end
 
         function drawSelection(app)
@@ -6662,6 +6692,10 @@ classdef PhasePlane < handle
             % Zoom by COUNT notches of the wheel (below 0 zooms in) about
             % the point [x y] of the axes. The limits move at once; the
             % window follows when the wheel rests.
+            if ~isempty(app.Pan)
+                % A drag of the window is under way.
+                return
+            end
             ax = app.Axes;
             f = app.WheelStep ^ count;
             xl = point(1) + (ax.XLim - point(1)) * f;
@@ -6711,7 +6745,13 @@ classdef PhasePlane < handle
             % The title of a pop-out: the model and its parameter values, so
             % that two copies can be told apart.
             lines = equationsOf(app.Model);
-            if lines == ""
+            if strlength(lines) > 78
+                % One equation to a line, each cut at the width of the plot.
+                lines = split(lines, ",   ");
+                long = strlength(lines) > 78;
+                lines(long) = extractBefore(lines(long), 76) + "...";
+            end
+            if isequal(lines, "") || numel(lines) > 8
                 [~, stem, ext] = fileparts(app.Model.File);
                 lines = "Model: " + stem + ext;
             end
@@ -6842,14 +6882,18 @@ classdef PhasePlane < handle
 
         function yes = notIsolated(app)
             % True when so many of the equilibria have a zero eigenvalue (a
-            % multiplier 1 on a map) that they lie on a line of them.
+            % multiplier 1 on a map) that they lie on a line of them. Zero is
+            % judged by the other eigenvalues of the point, so that the unit
+            % of time of the model does not count.
             count = 0;
             for pt = app.AutoEquilibria
                 ev = pt.Eigenvalues;
+                least = 0;
                 if app.Model.IsMap
                     ev = ev - 1;
+                    least = 1;
                 end
-                count = count + any(abs(ev) <= 1e-6 * max([1; abs(pt.Eigenvalues(:))]));
+                count = count + any(abs(ev) <= 1e-6 * max([least; abs(pt.Eigenvalues(:))]));
             end
             yes = count >= app.LineCount;
         end
@@ -6942,6 +6986,8 @@ classdef PhasePlane < handle
             if app.View == "delay"
                 return
             end
+            % A drag whose release has not come yet ends here.
+            app.endPan();
             % Only a plain left press starts a run: a double click sends a
             % second press, and the other buttons move the window.
             how = string(app.Figure.SelectionType);

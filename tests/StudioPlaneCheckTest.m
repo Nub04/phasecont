@@ -1,0 +1,102 @@
+classdef StudioPlaneCheckTest < matlab.unittest.TestCase
+    % Cases of the phase plane of phasecont.app.Studio that are left when
+    % the actions come in another order, or when the sizes of a model are
+    % far from 1. The windows are hidden.
+
+    methods (Test)
+
+        function aRefusedLeaveOfTheZViewLeavesTheNullclinesOff(testCase)
+            [st, p] = testCase.open(["x'=y" "y'=-x" "z'=-z" "init x=1,y=0,z=1"]);
+            p.showNullclines(true);
+            testCase.pickZ(st, "z");
+            p.setCoordinates("cylindrical");
+            testCase.pickZ(st, "(none)");
+            testCase.assertEqual(p.ZIndex, 3, "cylindrical coordinates keep the z axis");
+            file = [tempname '.pcsession.json'];
+            testCase.addTeardown(@() delete(file));
+            p.saveSession(file);
+            testCase.verifyFalse(contains(string(fileread(file)), """nullclines"""));
+            p.setCoordinates("euclidean");
+            testCase.pickZ(st, "(none)");
+            button = findobj(st.Figure, "Tag", "pc-btn-nullclines");
+            testCase.verifyTrue(logical(button.Value), "they come back with the 2D view");
+        end
+
+        function singlePointsOfSlowRatesAreNotCalledALine(testCase)
+            [~, p] = testCase.open(["x'=1e-7*sin(x)" "y'=-1e-7*y" "init x=1,y=1"]);
+            p.setWindow([-10 10 -2 2]);
+            testCase.assertGreaterThanOrEqual(numel(p.AutoEquilibria), 5);
+            testCase.verifyFalse(contains(p.Status, "not isolated"), p.Status);
+        end
+
+        function aLineOfSlowRatesIsStillCalledALine(testCase)
+            [~, p] = testCase.open(["x'=1e-7*x*(1-x-y)" "y'=1e-7*y*(1-x-y)" "init x=0.3,y=0.2"]);
+            testCase.verifySubstring(p.Status, "not isolated");
+        end
+
+        function aPickRoundsEachCoordinateByItsOwnAxis(testCase)
+            [~, p] = testCase.open(["x'=x-500000" "y'=y-4e-7" "init x=1,y=0"]);
+            p.setWindow([0 1e6 0 1e-6]);
+            testCase.assertNumElements(p.AutoEquilibria, 1);
+            p.selectPoint(1);
+            testCase.verifySubstring(p.Status, "x = 5e+05, y = 4e-07");
+        end
+
+        function theWheelWaitsUntilADragOfTheWindowEnds(testCase)
+            [~, p] = testCase.open(["x'=y" "y'=-x-0.2*y" "init x=1,y=0"]);
+            p.setWindow([-2 2 -1 1]);
+            testCase.press(p, "alt");
+            p.zoomAt(-1, [1 0.5]);
+            testCase.verifyEqual([p.Axes.XLim p.Axes.YLim], [-2 2 -1 1]);
+            p.Figure.WindowButtonUpFcn(p.Figure, struct());
+        end
+
+        function aSecondButtonDuringADragLeavesNoMouseCallback(testCase)
+            [~, p] = testCase.open(["x'=y" "y'=-x-0.2*y" "init x=1,y=0"]);
+            testCase.press(p, "alt");
+            testCase.press(p, "extend");
+            p.Figure.WindowButtonUpFcn(p.Figure, struct());
+            testCase.verifyEmpty(p.Figure.WindowButtonMotionFcn);
+            testCase.verifyEmpty(p.Figure.WindowButtonUpFcn);
+        end
+
+        function theTitleOfAPopOutOfALongModelIsBroken(testCase)
+            [~, p] = testCase.open([ ...
+                "membrane'=(current-sodium*(membrane-50)-potassium*(membrane+77))/capacity" ...
+                "sodium'=(na_open-sodium)/na_time" ...
+                "potassium'=(k_open-potassium)/k_time" ...
+                "par current=10,capacity=1,na_open=0.5,na_time=1" ...
+                "par k_open=0.5,k_time=1"]);
+            fig = p.popOut();
+            testCase.addTeardown(@() delete(fig));
+            ax = findobj(fig, "Type", "axes");
+            lines = string(ax.Title.String);
+            testCase.verifyLessThanOrEqual(max(strlength(lines)), 81, strjoin(lines, newline));
+            testCase.verifyTrue(any(startsWith(lines, "sodium' =")), strjoin(lines, newline));
+        end
+
+    end
+
+    methods (Access = private)
+
+        function [st, p] = open(testCase, lines)
+            m = phasecont.Model.fromSource(join([lines "done" ""], newline));
+            testCase.addTeardown(@() delete(m));
+            st = phasecont.app.Studio("Visible", "off", "Model", m);
+            testCase.addTeardown(@() delete(st));
+            p = st.Plane;
+        end
+
+        function pickZ(~, st, name)
+            list = findobj(st.Figure, "Tag", "pc-z-axis");
+            list.Value = char(name);
+            list.ValueChangedFcn(list, struct());
+        end
+
+        function press(~, p, kind)
+            p.Figure.SelectionType = char(kind);
+            p.Axes.ButtonDownFcn(p.Axes, struct());
+        end
+
+    end
+end
