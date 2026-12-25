@@ -378,11 +378,21 @@ fn mat_vec(m: &[C], v: &[C], d: usize) -> Vec<C> {
 /// A run that ends above the acceptance bound gives the iterate with the smallest residual at
 /// or below the bound, where it had one: at a double root the Jacobian is singular, and the step
 /// after the one that found the root can leave it.
+#[cfg(test)]
 fn refine(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64)> {
+    refine_marked(p, norms, start).map(|(lam, rho, _)| (lam, rho))
+}
+
+/// [`refine`] with a flag that says that the root is an earlier iterate of a run that ended
+/// above the bound.
+fn refine_marked(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64, bool)> {
     let (mut best, mut second) = (None, None);
     match last_iterate(p, norms, start, &mut best, &mut second) {
-        Some((lam, rho)) if rho <= RESIDUAL_BOUND => Some((lam, rho)),
-        out => best.or(second).or(out),
+        Some((lam, rho)) if rho <= RESIDUAL_BOUND => Some((lam, rho, false)),
+        out => match best.or(second) {
+            Some((lam, rho)) => Some((lam, rho, true)),
+            None => out.map(|(lam, rho)| (lam, rho, false)),
+        },
     }
 }
 
@@ -847,21 +857,21 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
         (ev, rest)
     };
     let slack = START_SLACK * (floor + o.re_min.abs());
-    // Each root with its residual, the eigenvalue it was refined from and how often that
-    // eigenvalue stands in the spectrum of `A_n`.
-    let mut found: Vec<(C, f64, C, usize)> = Vec::new();
+    // Each root with its residual, the eigenvalue it was refined from, how often that
+    // eigenvalue stands in the spectrum of `A_n` and the flag of `refine_marked`.
+    let mut found: Vec<(C, f64, C, usize, bool)> = Vec::new();
     let mut unrefined: Vec<(f64, f64)> = Vec::new();
     let ones = ev.iter().map(|&e| (e, 1));
     for ((re, im), weight) in ones.chain(rest.iter().map(|&e| (e, copies))) {
         if im < 0.0 || re < o.re_min - slack {
             continue;
         }
-        match refine(p, &norms, C::new(re, im)) {
-            Some((lam, rho)) if rho <= RESIDUAL_BOUND => {
+        match refine_marked(p, &norms, C::new(re, im)) {
+            Some((lam, rho, earlier)) if rho <= RESIDUAL_BOUND => {
                 if lam.re >= o.re_min {
                     // The problem is real, so work on the upper half plane.
                     let lam = if lam.im < 0.0 { lam.conj() } else { lam };
-                    found.push((lam, rho, C::new(re, im), weight));
+                    found.push((lam, rho, C::new(re, im), weight, earlier));
                 }
             }
             _ => {
@@ -874,10 +884,11 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
             }
         }
     }
-    // Two starts can refine to the same root. Keep the one with the smaller residual.
-    found.sort_by(|x, y| x.1.total_cmp(&y.1));
+    // Two starts can refine to the same root. Keep the one with the smaller residual, and an
+    // earlier iterate only where no run ended at the root.
+    found.sort_by(|x, y| x.4.cmp(&y.4).then(x.1.total_cmp(&y.1)));
     let mut kept: Vec<Kept> = Vec::new();
-    for (lam, rho, start, weight) in found {
+    for (lam, rho, start, weight, _) in found {
         let tol = DEDUPE_TOL * (floor + lam.abs());
         let at = match kept.iter().position(|k| (lam - k.root).abs() <= tol) {
             Some(i) => i,
