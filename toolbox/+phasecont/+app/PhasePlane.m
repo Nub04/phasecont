@@ -1433,7 +1433,12 @@ classdef PhasePlane < handle
             % were drawn in: they follow a later change of the theme.
             if isprop(fig, "ThemeChangedFcn")
                 setappdata(ax, "pcColors", [inkOf(src); src.XColor]);
-                fig.ThemeChangedFcn = @(~, ~) recolorCopy(ax);
+                % From the figure: a saved and opened copy has other axes.
+                follow = @(f, ~) recolorCopy(findobj(f, "Type", "axes"));
+                fig.ThemeChangedFcn = follow;
+                % savefig does not keep ThemeChangedFcn: a figure opened
+                % from its file sets it again.
+                fig.CreateFcn = @(f, ~) set(f, "ThemeChangedFcn", follow);
             end
         end
 

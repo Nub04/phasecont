@@ -289,5 +289,42 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
             close(g);
             testCase.verifyFalse(isvalid(g));
         end
+
+        % ---- 7: a popped out plane that was saved ----
+
+        function aSavedPopOutFollowsItsTheme(testCase)
+            m = phasecont.Model.fromEquations(["x' = y"; "y' = -x - y"], Init = struct(x = 1, y = 0));
+            testCase.addTeardown(@() delete(m));
+            app = phasecont.app.PhasePlane(m, Visible = "off");
+            testCase.addTeardown(@() delete(app));
+            testCase.assumeTrue(isprop(app.Figure, "Theme"), "no themes in this release");
+            theme(app.Figure, "light"); drawnow
+            app.findEquilibrium(0.1, 0.1);
+            fig = app.popOut();
+            testCase.addTeardown(@() delete(fig(isvalid(fig))));
+            file = testCase.Temp + "/pop.fig";
+            savefig(fig, file);
+            delete(fig);
+            g = openfig(file, "invisible");
+            testCase.addTeardown(@() delete(g(isvalid(g))));
+            ax = findobj(g, "Type", "axes");
+            for name = ["dark" "light"]
+                theme(g, name); drawnow
+                ink = [0 0 0];
+                if name == "dark"
+                    ink = [1 1 1];
+                end
+                marks = findobj(ax, "Tag", "pc-equilibrium-stable");
+                testCase.assertNotEmpty(marks);
+                for h = marks.'
+                    testCase.verifyEqual(h.Color, ink, name);
+                end
+                for tag = ["pc-auto-label" "pc-point-name"]
+                    for h = findobj(ax, "Tag", tag).'
+                        testCase.verifyEqual(h.Color, ax.XColor, name + " " + tag);
+                    end
+                end
+            end
+        end
     end
 end
