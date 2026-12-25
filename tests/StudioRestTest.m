@@ -200,6 +200,25 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.verifyEqual(noTime(again), noTime(file));
         end
 
+        function aReopenedSessionKeepsTheSliderRange(testCase)
+            % The range of a slider is the range of the button Diagram.
+            text = "par a=1" + newline + "x'=a-x" + newline + "done" + newline;
+            st = testCase.open(text);
+            range = @(w) [testCase.one(w, "pc-slider-from-1").Value, ...
+                testCase.one(w, "pc-slider-to-1").Value];
+            before = range(st);
+            st.Plane.setParameter("a", 0.75);
+            testCase.assertEqual(range(st), before);
+            file = testCase.temp("range.json");
+            st.Plane.saveSession(file);
+            st2 = testCase.window();
+            st2.openSession(file);
+            testCase.verifyEqual(range(st2), before);
+            again = testCase.temp("range2.json");
+            st2.Plane.saveSession(again);
+            testCase.verifyEqual(noTime(again), noTime(file));
+        end
+
         function runSettingsThatCannotBeReadAreSaid(testCase)
             st = testCase.open(testCase.Hopf);
             file = testCase.temp("bad.json");
