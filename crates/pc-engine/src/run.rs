@@ -926,7 +926,10 @@ fn body_dde_cycle(shared: &Shared, spec: RunSpec) -> RunState {
 fn dde_cycle_branch(b: &DdeCycleBranch) -> Branch {
     use crate::dde::DdeCyclePoint;
     let point = |p: &DdeCyclePoint| {
-        let mut u = p.profile.clone();
+        // The exact size: a push on a full copy takes twice the memory, which a run that
+        // stopped for memory does not have.
+        let mut u = Vec::with_capacity(p.profile.len() + 1);
+        u.extend_from_slice(&p.profile);
         u.push(p.period);
         Point {
             u,
@@ -1003,7 +1006,8 @@ fn body_dde_hopf(
 /// (SPEC 8s, slice 3) for a `ZH` or `HH` special of a run with that option.
 fn dde_hopf_branch(b: DdeHopfBranch) -> Branch {
     let point = |alpha: [f64; 2], x: &[f64], kappa: f64, l1: f64, hh: f64| {
-        let mut u = x.to_vec();
+        let mut u = Vec::with_capacity(x.len() + 2);
+        u.extend_from_slice(x);
         u.push(alpha[0]);
         u.push(kappa);
         Point {
@@ -1021,7 +1025,7 @@ fn dde_hopf_branch(b: DdeHopfBranch) -> Branch {
     Branch {
         points: b
             .points
-            .iter()
+            .into_iter()
             .map(|p| {
                 point(
                     p.alpha,
