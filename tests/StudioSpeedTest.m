@@ -125,5 +125,50 @@ classdef StudioSpeedTest < matlab.unittest.TestCase
             testCase.assertGreaterThan(points, 10);
             testCase.verifyEqual(n, points);
         end
+
+        function aSeedPickKeepsTheDrawnBranches(testCase)
+            [st, p, r] = testCase.diagram();
+            was = testCase.tagged(st, "pc-diagram-stable");
+            testCase.assertNotEmpty(was);
+            p.selectPoint(1);
+            drawnow;
+            testCase.verifyNotEmpty(r.Seed);
+            testCase.verifyTrue(all(isvalid(was)), "the branches were drawn again");
+            testCase.verifyEmpty(testCase.tagged(st, "pc-diagram-seed"));
+            kept = testCase.picture(st);
+            ax = ancestor(was(1), "axes");
+            order = ax.ColorOrderIndex;
+            r.setYAxis(r.YAxis);
+            drawnow;
+            testCase.verifyEqual(kept, testCase.picture(st), "the kept picture is not a fresh one");
+            testCase.verifyEqual(order, ax.ColorOrderIndex);
+        end
+
+        function theRingGoesWhenAnotherSeedIsPicked(testCase)
+            [st, p, r] = testCase.diagram();
+            k = find(string({r.Branches{1}.Specials.Label}) == "H", 1);
+            testCase.assertNotEmpty(k, "the branch has a Hopf point");
+            r.pickSpecial(1, k);
+            drawnow;
+            testCase.assertNumElements(testCase.tagged(st, "pc-diagram-seed"), 1);
+            p.selectPoint(1);
+            drawnow;
+            testCase.verifyEmpty(testCase.tagged(st, "pc-diagram-seed"));
+            after = testCase.picture(st);
+            r.setYAxis(r.YAxis);
+            drawnow;
+            testCase.verifyEqual(after, testCase.picture(st));
+        end
+
+        function aSeedPickTakesAZoomBackAsBefore(testCase)
+            [st, p] = testCase.diagram();
+            ax = ancestor(testCase.tagged(st, "pc-diagram-stable"), "axes");
+            if iscell(ax), ax = ax{1}; end
+            full = [ax.XLim ax.YLim];
+            ax.XLim = [20 90];
+            p.selectPoint(1);
+            drawnow;
+            testCase.verifyEqual([ax.XLim ax.YLim], full);
+        end
     end
 end
