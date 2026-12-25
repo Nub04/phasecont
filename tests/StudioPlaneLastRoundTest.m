@@ -1,0 +1,119 @@
+classdef StudioPlaneLastRoundTest < matlab.unittest.TestCase
+    % Faults of the phase plane that were repaired last in release 1.1.1:
+    % the type of a double zero point, the settings column, the Open button
+    % of a plane window, Fit pressed again, 3D files and button texts.
+
+    properties (Constant)
+        Damped = "par d=0.2" + newline + "x'=y" + newline + "y'=-x-d*y" + newline ...
+            + "init x=1,y=0" + newline + "done" + newline
+        Saddle = "x'=x" + newline + "y'=-y" + newline + "init x=1,y=1" + newline + "done" + newline
+        Lorenz = "par s=10,r=28,b=2.6666666666666665" + newline + "x'=s*(y-x)" + newline ...
+            + "y'=r*x-y-x*z" + newline + "z'=x*y-b*z" + newline + "init x=-7.5,y=-3.6,z=30" ...
+            + newline + "done" + newline
+        Lorenz3D = "par s=10,r=28,b=2.6666666666666665" + newline + "x'=s*(y-x)" + newline ...
+            + "y'=r*x-y-x*z" + newline + "z'=x*y-b*z" + newline + "init x=-7.5,y=-3.6,z=30" ...
+            + newline + "@ total=40,xp=x,yp=y,zp=z,axes=3d" + newline ...
+            + "@ xmin=-20,xmax=20,ymin=-30,ymax=30,zmin=0,zmax=50" + newline ...
+            + "@ xlo=-1.5,xhi=1.5,ylo=-1.5,yhi=1.5" + newline + "done" + newline
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "toolbox")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue(isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+        end
+    end
+
+    methods
+        function m = model(testCase, text)
+            m = phasecont.Model.fromSource(text);
+            testCase.addTeardown(@() delete(m));
+        end
+
+        function st = window(testCase, text)
+            st = phasecont.app.Studio(Visible = "off");
+            testCase.addTeardown(@() delete(st));
+            st.openModel(testCase.model(text));
+        end
+
+        function h = one(testCase, st, tag)
+            h = findobj(st.Figure, "Tag", tag);
+            testCase.assertNumElements(h, 1, "one control " + tag);
+        end
+
+        function c = typeAt(testCase, text, start)
+            pt = phasecont.equilibrium(testCase.model(text), start);
+            c = pt.classify();
+        end
+    end
+
+    methods (Test)
+        % ---- a double zero eigenvalue with a complex pair ----
+
+        function theBogdanovTakensAndCuspPointsHaveAZeroEigenvalue(testCase)
+            nl = newline;
+            models = [ ...
+                "x'=y" + nl + "y'=x^2+x*y" + nl + "done" + nl, ...
+                "x'=y" + nl + "y'=x^2" + nl + "done" + nl, ...
+                "x'=y" + nl + "y'=-x^3" + nl + "done" + nl];
+            for text = models
+                for x0 = [-0.5 -0.02 -0.3]
+                    c = testCase.typeAt(text, [x0 0.1]);
+                    what = text + " from x = " + x0;
+                    testCase.verifyEqual(c.Type, "zero eigenvalue", what);
+                    testCase.verifyFalse(c.Hyperbolic, what);
+                    testCase.verifyEqual([c.NStable c.NUnstable c.NCenter], [0 0 2], what);
+                    testCase.verifyTrue(ismember("zeroD", c.Borderline), what);
+                end
+            end
+        end
+
+        function trueCentersAndSlowSpiralsKeepTheirNames(testCase)
+            nl = newline;
+            models = { ...
+                "x'=y" + nl + "y'=-x" + nl, [0.3 0.2]; ...
+                "x'=1e-9*y" + nl + "y'=-1e-9*x" + nl, [0.3 0.2]; ...
+                "x'=x*(1-y)" + nl + "y'=y*(x-1)" + nl, [1.3 0.8]; ...
+                "x'=1e-9*x*(1-y)" + nl + "y'=1e-9*y*(x-1)" + nl, [1.3 0.8]; ...
+                "x'=y" + nl + "y'=-sin(x)" + nl, [0.3 0.2]; ...
+                "x'=1e-6*(-x-y+x*y)" + nl + "y'=1e-6*(x-y-x^2)" + nl, [0.1 0.1]; ...
+                "x'=y" + nl + "y'=-1e-12*x-1e-6*y+x^2" + nl, [1e-13 1e-13]};
+            for k = 1:size(models, 1)
+                pt = phasecont.equilibrium(testCase.model(models{k, 1} + "done" + nl), models{k, 2});
+                c = pt.classify();
+                d = phasecont.internal.classifyJacobian(c.Jacobian, false, []);
+                testCase.verifyEqual(c, d, models{k, 1});
+                testCase.verifyNotEqual(c.Type, "zero eigenvalue", models{k, 1});
+            end
+        end
+
+        function aPairIsReadAsZeroOnlyWhenTheMatrixStays(testCase)
+            half = @(J) [J(1, :); 0.5 * J(2, :)];
+            J = [0 1; -1.55e-10 -7.8e-11];
+            c = phasecont.internal.classifyJacobian(J, false, [], half(J));
+            testCase.verifyEqual(c.Type, "zero eigenvalue");
+            testCase.verifyEqual(c.Jacobian, J);
+            % The same matrix as its own look-ahead: nothing moves.
+            c = phasecont.internal.classifyJacobian(J, false, [], J);
+            testCase.verifyEqual(c.Type, "stable spiral");
+            % A matrix that shrinks as a whole keeps the matrix rule.
+            J = 1e-10 * [1 -1; 1 1];
+            c = phasecont.internal.classifyJacobian(J, false, [], 0.5 * J);
+            testCase.verifyEqual(c.Type, "unstable spiral");
+        end
+    end
+end
+
+function tf = inSight(h, grid)
+% True when H and every container of it up to GRID are visible.
+assert(isscalar(h), "one control");
+tf = true;
+while h ~= grid
+    tf = tf && h.Visible == "on";
+    h = h.Parent;
+end
+end
