@@ -192,8 +192,12 @@ end
 fdScale = double(fdScale(:)) .* ones(nf, 1);
 
 if ~(isnumeric(x0) && isreal(x0) && isvector(x0) && numel(x0) == n && all(isfinite(x0)))
-    error("phasecont:model:badStart", ...
-        "X0 must be one finite real start state with %d values.", n);
+    how = "";
+    if isnumeric(x0) && ~isempty(x0) && ~isvector(x0)
+        how = " Write it as one row or one column, not as a matrix.";
+    end
+    error("phasecont:model:badStart", "%s", ...
+        sprintf("X0 must be one finite real start state with %d values.", n) + how);
 end
 x0 = double(x0(:));
 if isnumeric(P) && isempty(P)

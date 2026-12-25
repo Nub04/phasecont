@@ -22,6 +22,8 @@ classdef LastRunTest < matlab.unittest.TestCase
             + "@ xlo=-0.5, xhi=1.5, ylo=-0.5, yhi=1.5" + newline + "done" + newline
         Line = "par a=1" + newline + "x'=a-x" + newline + "y'=-y" + newline ...
             + "init x=1,y=0" + newline + "done" + newline
+        Four = "par a=1" + newline + "x1'=a-x1" + newline + "x2'=-x2" + newline ...
+            + "x3'=-x3" + newline + "x4'=-x4" + newline + "done" + newline
     end
 
     methods (TestClassSetup)
@@ -94,6 +96,18 @@ classdef LastRunTest < matlab.unittest.TestCase
             asked('n') = asked('n') + 1;
             tf = value;
         end
+
+        function says(testCase, fcn, id, part)
+            % FCN raises ID and the message holds PART.
+            try
+                fcn();
+                testCase.verifyFail("no error " + id);
+            catch err
+                testCase.verifyEqual(string(err.identifier), string(id), err.message);
+                testCase.verifySubstring(err.message, part);
+            end
+        end
+
     end
 
     methods (Test)
@@ -514,6 +528,32 @@ classdef LastRunTest < matlab.unittest.TestCase
             testCase.assertTrue(r.waitRun(120));
             testCase.verifyEqual(optionOf(r.LastCall, "Hmax"), {0.1});
             testCase.verifyFalse(contains(st.Status, "Ran again"), st.Status);
+        end
+
+        % ---- a block of numbers as initial values ----
+
+        function aBlockOfInitialValuesIsRefused(testCase)
+            testCase.says(@() phasecont.Model.fromFunction( ...
+                @(t, x, p) [x(2); -x(1); x(4); -x(3)], Init = [1 2; 3 4]), ...
+                "phasecont:model:badValue", "one row or one column");
+            m = testCase.model(testCase.Four);
+            x0 = [1 2; 3 4];
+            testCase.verifyError(@() phasecont.simulate(m, x0, [0 1]), ...
+                "phasecont:model:badStart");
+            testCase.says(@() phasecont.continuation(m, x0, Free = "a"), ...
+                "phasecont:model:badStart", "one row or one column");
+            testCase.says(@() phasecont.fit(m, x0, 1, [1; 2], [1; 2], Fit = "a", ...
+                Observe = "x1", T0 = 0, Dt = 0.1, FdStep = 1e-7, FdScale = 1, ...
+                Tau = 1e-3, GradTol = 1e-8, StepTol = 1e-8, MaxIter = 5), ...
+                "phasecont:model:badStart", "one row or one column");
+            testCase.verifyError(@() phasecont.ensemble(m, x0, [], [0 1], ...
+                Precision = "double", Dt = 0.1, Backend = "cpu"), ...
+                "phasecont:model:badStart");
+            % A matrix of two starts of a model with two states stays.
+            two = testCase.model(testCase.Line);
+            e = phasecont.ensemble(two, x0, [], [0 1], Precision = "double", ...
+                Dt = 0.1, Backend = "cpu");
+            testCase.verifyEqual(size(e.X0), [2 2]);
         end
     end
 end
