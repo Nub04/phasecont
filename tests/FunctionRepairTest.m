@@ -174,7 +174,7 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
                 t, Y, ["a" "c"], "Observe", "x", "Rtol", 1e-9, "Atol", 1e-12);
             testCase.verifyEqual(r.Estimate(1), 1, "RelTol", 1e-2);
             testCase.verifyGreaterThan(abs(r.Estimate(2) - 2), 0.2);
-            testCase.verifySubstring(strjoin(r.Warnings), "still moves c");
+            testCase.verifySubstring(strjoin(r.Warnings), "far from the best ones for c.");
             testCase.verifyFalse(contains(strjoin(r.Warnings), "do not depend"));
         end
 
@@ -302,6 +302,28 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
                     testCase.verifyEqual(r.Estimate, [1; 2], "RelTol", 1e-6);
                 end
             end
+        end
+
+        function theFitTabSaysThatTheEstimatesMayBeFar(testCase)
+            t = (0.1:0.1:3).';
+            m = testCase.model("par a=1.5" + newline + "x'=-x+a*heav(t-1)*heav(1.001-t)" + ...
+                newline + "init x=1" + newline + "done" + newline);
+            st = phasecont.app.Studio("Visible", "off", "Model", m);
+            testCase.addTeardown(@() delete(st));
+            assignin("base", "pcPulseData", ...
+                [t exp(-t) + 2 * (exp(-max(t - 1.001, 0)) - exp(-max(t - 1, 0)))]);
+            testCase.addTeardown(@() evalin("base", "clear pcPulseData"));
+            f = st.Fitter;
+            f.setData("pcPulseData");
+            f.setFit("a");
+            f.setObserve("x");
+            f.setX0(1);
+            f.setOptions("T0 = 0, Rtol = 1e-10, Atol = 1e-13, FdStep = 1e-7, FdScale = 1, " ...
+                + "Tau = 1e-3, GradTol = 1e-10, StepTol = 1e-10, MaxIter = 100");
+            testCase.quiet("phasecont:fit:inaccurate");
+            f.run();
+            testCase.verifySubstring(st.Status, "The estimates may be far from the best ones");
+            testCase.verifySubstring(st.Status, "press Use estimates and then Fit");
         end
 
         function everyStartHasTheWarningsOfAFitFromItAlone(testCase)
