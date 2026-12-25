@@ -553,8 +553,15 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             g = ax.Parent;
             g.RowHeight = repmat({5}, size(g.RowHeight));
             g.ColumnWidth = repmat({5}, size(g.ColumnWidth));
-            drawnow;
-            pos = getpixelposition(ax);
+            % The layout of a hidden window comes some time after drawnow.
+            for k = 1:200
+                drawnow
+                pos = getpixelposition(ax);
+                if min(pos(3:4)) < 100
+                    break
+                end
+                pause(0.05)
+            end
             testCase.assertLessThan(min(pos(3:4)), 100);
             for k = [size(br.Alpha, 1), 1]
                 st.Figure.SelectionType = "normal";
