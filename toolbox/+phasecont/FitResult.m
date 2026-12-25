@@ -35,6 +35,8 @@ classdef FitResult < handle
     %   BestStart   index in Starts of this result; empty without Starts
     %   Error       the MException of a start with Stop "failed", the one
     %               a fit from that start alone raises; empty otherwise
+    %   Warnings    what phasecont.fit warns about this result, one string
+    %               each; empty for none
 
     properties (SetAccess = private)
         Fit (1,:) string = strings(1,0)
@@ -55,6 +57,7 @@ classdef FitResult < handle
         Starts                        % 1-by-K FitResult, set in the constructor
         BestStart double = []
         Error = MException.empty
+        Warnings (:,1) string = strings(0,1)
     end
 
     methods

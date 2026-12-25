@@ -372,6 +372,22 @@ classdef LastRunTest < matlab.unittest.TestCase
             f.run();
             testCase.verifyFalse(contains(st.Status, "outside the window"), st.Status);
         end
+
+        % ---- a fit that stopped short ----
+
+        function aFitThatLeftAParameterUnmovedWarns(testCase)
+            m = testCase.model(testCase.Decay);
+            t = (0.5:0.5:3).';
+            x0 = [1e5; 1e-2];
+            Y = x0.' .* exp(-t * [0.5 2]);
+            r = testCase.verifyWarning(@() decayFit(m, x0, t, Y), "phasecont:fit:stoppedShort");
+            testCase.verifyNotEmpty(r.Warnings);
+            testCase.verifySubstring(strjoin(r.Warnings), "c");
+            x0 = [1e6; 1];
+            Y = x0.' .* exp(-t * [0.5 2]);
+            r = testCase.verifyWarningFree(@() decayFit(m, x0, t, Y));
+            testCase.verifyEmpty(r.Warnings);
+        end
     end
 end
 

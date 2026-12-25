@@ -193,7 +193,7 @@ classdef FitPanel < handle
             obj.draw();
             obj.setStatus(sprintf("Fit: cost %.6g after %d iterations, stop %s%s.", ...
                 r.Cost, r.Iterations, r.Stop, convergedText(r)) ...
-                + obj.apartText() + obj.lineText() + obj.outsideText());
+                + obj.apartText() + obj.shortText() + obj.lineText() + obj.outsideText());
         end
 
         function clearOverlay(obj)
@@ -616,6 +616,15 @@ classdef FitPanel < handle
             if any(weak)
                 text = " The fit cannot tell " + strjoin(obj.Result.Fit(weak), ", ") ...
                     + " apart: only a combination of them is fixed. Leave one of them out of Fit and press Fit again.";
+            end
+        end
+
+        function text = shortText(obj)
+            % The warning of phasecont.fit that a parameter did not move.
+            late = obj.Result.Warnings(startsWith(obj.Result.Warnings, "The fit stopped"));
+            text = "";
+            if ~isempty(late)
+                text = " " + strjoin(late, " ");
             end
         end
 

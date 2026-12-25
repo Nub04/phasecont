@@ -84,6 +84,12 @@ function r = fit(m, x0, P, t, Y, options)
 %   columns of length 1, has a singular value below 1e-6 of its largest, the
 %   fit warns phasecont:fit:notIdentifiable and names them.
 %
+%   A stop on the step test can leave a parameter unmoved when the observed
+%   variables differ very much in size, such as 1e7 to 1. Then the fit warns
+%   phasecont:fit:stoppedShort and names it; the estimates are as they are.
+%   A smaller StepTol lets the fit go on.
+%   R.Warnings holds the text of both warnings.
+%
 %   With Rtol and Atol a model that uses t takes steps of at most
 %   (T(end) - T0)/2000, as phasecont.ensemble does. MaxStep is not an
 %   option: MaxSteps is the number of steps.
@@ -305,6 +311,7 @@ end
 results = cell(1, K);
 for k = 1:K
     results{k} = resultFields(S{k}, ctx, obsNames, t, nObs);
+    results{k}.Warnings = fitWarnings(results{k}, stepTol);
 end
 failed = cellfun(@(s) s.stop == "failed", S);
 if ~given
@@ -314,7 +321,7 @@ if ~given
     v = results{1};
     v.Starts = phasecont.FitResult.empty(1, 0);
     r = phasecont.FitResult(v);
-    warnWeak(r);
+    warnResult(v, stepTol);
     return
 end
 if all(failed)
@@ -337,16 +344,52 @@ if any(failed)
         "%d of %d starts failed. Their entries in R.Starts have Stop ""failed"" and hold the error in Error.", ...
         nnz(failed), K);
 end
-warnWeak(r);
+warnResult(v, stepTol);
 end
 
-function warnWeak(r)
-% Warns when the data cannot tell parameters of the result apart.
-weak = phasecont.internal.weakParameters(r.Jacobian);
+function warnResult(v, stepTol)
+% Raises the warnings of the result fields V.
+[texts, ids] = fitWarnings(v, stepTol);
+for k = 1:numel(texts)
+    warning(ids(k), "%s", texts(k));
+end
+end
+
+function [texts, ids] = fitWarnings(v, stepTol)
+% What to warn about the result fields V: parameters that the data cannot
+% tell apart, or else a parameter that a stop on the step test left far from
+% where the data point. The second is judged by the undamped Gauss-Newton
+% move from the estimate, the least squares solution of J*d = -f with the
+% columns of J at length 1. At a minimum it is about zero; here the damping,
+% sized by the largest column, kept a step short.
+largeMove = 0.01;   % of abs(q) + StepTol
+texts = strings(0, 1);
+ids = strings(0, 1);
+J = v.Jacobian;
+weak = phasecont.internal.weakParameters(J);
 if any(weak)
-    warning("phasecont:fit:notIdentifiable", ...
-        "The data cannot tell %s apart here: only a combination of them is fixed, so each estimate is arbitrary. Leave one of them out of Fit and fit again.", ...
-        strjoin(r.Fit(weak), ", "));
+    texts = "The data cannot tell " + strjoin(v.Fit(weak), ", ") + " apart here: only a " ...
+        + "combination of them is fixed, so each estimate is arbitrary. Leave one of them " ...
+        + "out of Fit and fit again.";
+    ids = "phasecont:fit:notIdentifiable";
+    return
+end
+f = v.Residual(:);
+if v.Stop ~= "step" || isempty(J) || ~all(isfinite(J), "all") || ~all(isfinite(f))
+    return
+end
+d = vecnorm(J);
+if any(d == 0)
+    return
+end
+move = ((J ./ d) \ (-f)) ./ d.';
+late = abs(move) > largeMove * (abs(v.Estimate) + stepTol);
+if any(late)
+    texts = "The fit stopped on its step test, but the data still move " ...
+        + strjoin(v.Fit(late), ", ") + ": the estimate may be far from the best one. " ...
+        + "Observed variables of very different size do this. Set a smaller StepTol, " ...
+        + "such as 1e-14, or rescale them in the model, and fit again.";
+    ids = "phasecont:fit:stoppedShort";
 end
 end
 
