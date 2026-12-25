@@ -265,6 +265,26 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(numel(findall(groot, "Type", "figure")), before);
         end
 
+        function aWrongVarOfATrajectoryLeavesTheAxesAsTheyWere(testCase)
+            m = testCase.model(testCase.Two);
+            tr = phasecont.simulate(m, [1; 1], [0 1]);
+            f = figure(Visible = "off");
+            testCase.addTeardown(@() close(f));
+            ax = axes(f);
+            h = plot(ax, 1:3);
+            old = groot().CurrentFigure;
+            set(groot, "CurrentFigure", f);
+            testCase.addTeardown(@() set(groot, "CurrentFigure", old));
+            for var = {"nope", 7, ["x" "x" "y"]}
+                testCase.verifyError(@() plot(tr, Var = var{1}), "phasecont:model:unknownVariable");
+                testCase.verifyError(@() plot([tr tr], Var = var{1}, Parent = ax), ...
+                    "phasecont:model:unknownVariable");
+                testCase.assertTrue(isvalid(h), "the axes were cleared");
+                testCase.verifyNumElements(ax.Children, 1);
+            end
+            testCase.verifyNotEmpty(plot(tr, Var = "y", Parent = ax));
+        end
+
         % ---- the cobweb graph and the theme ----
 
         function theCobwebGraphFollowsALaterTheme(testCase)

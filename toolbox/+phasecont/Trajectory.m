@@ -152,6 +152,12 @@ classdef Trajectory < handle
             if isempty(tr)
                 return
             end
+            % A wrong Var is refused before newplot clears the axes.
+            if ~isempty(options.Var)
+                for k = 1:numel(tr)
+                    tr(k).variableIndex(options.Var);
+                end
+            end
             if isempty(options.Parent)
                 ax = newplot;
             else
