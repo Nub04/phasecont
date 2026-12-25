@@ -380,5 +380,27 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
             p.showEquilibria(false);
             testCase.verifySubstring(st.Status, "Find fixed points is off");
         end
+
+        % ---- 10: the Start boxes ----
+
+        function aStartBoxHoldsItsWholeExponent(testCase)
+            st = testCase.typedInOrder(testCase.boxes(testCase.Bautin, "", ...
+                ["x = -4.955e-9"; "y = -1.234e-308"]), "iep", false);
+            f = findobj(st.Figure, "Tag", "pc-init-value", "Visible", "on");
+            testCase.assertNumElements(f, 2);
+            for h = f.'
+                widths = h.Parent.ColumnWidth;
+                wide = widths{h.Layout.Column};
+                % 7 pixels for a digit of the box and 10 for its edges.
+                testCase.verifyGreaterThanOrEqual(wide, ...
+                    7 * strlength(strtrim(sprintf("%.4g", h.Value))) + 10);
+                testCase.verifySubstring(string(h.Tooltip), sprintf("%.15g", h.Value));
+            end
+            testCase.typeBox(st, "i", ["x = 0.5"; "y = -2"]);
+            f = findobj(st.Figure, "Tag", "pc-init-value", "Visible", "on");
+            for h = f.'
+                testCase.verifyEqual(h.Parent.ColumnWidth{h.Layout.Column}, 54);
+            end
+        end
     end
 end

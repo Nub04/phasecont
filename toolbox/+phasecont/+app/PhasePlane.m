@@ -5549,12 +5549,22 @@ classdef PhasePlane < handle
                     ui.StartField(k).Tooltip = char("Start value of " + name ...
                         + " for Run. Empty: not given.");
                     v = app.Slice(idx(k));
+                    wide = 54;
                     if isnan(v)
                         v = [];
+                    else
+                        % A box of 54 pixels holds 7 characters: a longer
+                        % number is never cut, and the tip says it whole.
+                        shown = strlength(strtrim(sprintf("%.4g", v)));
+                        if shown > 7
+                            wide = 7 * shown + 12;
+                        end
+                        ui.StartField(k).Tooltip = char(ui.StartField(k).Tooltip ...
+                            + " Now " + sprintf("%.15g", v) + ".");
                     end
                     ui.StartField(k).Value = v;
                     widths{2 * k} = "fit";
-                    widths{2 * k + 1} = 54;
+                    widths{2 * k + 1} = wide;
                 else
                     ui.StartField(k).UserData = "";
                 end
@@ -5584,10 +5594,11 @@ classdef PhasePlane < handle
             % "Start" and Run, a label and a field per variable, T, and the
             % gaps between the nine columns.
             need = 32 + 44 + group + 8 * ui.StartRow.ColumnSpacing;
+            fields = ui.StartRow.ColumnWidth;
             for k = 1:3
                 name = ui.StartField(k).UserData;
                 if ~isempty(name) && name ~= ""
-                    need = need + ceil(strlength(ui.StartLabel(k).Text) * app.CharPixels) + 4 + 54;
+                    need = need + ceil(strlength(ui.StartLabel(k).Text) * app.CharPixels) + 4 + fields{2 * k + 1};
                 end
             end
             strip = ui.Strip;
@@ -5608,7 +5619,7 @@ classdef PhasePlane < handle
             if ~isempty(shown)
                 names = arrayfun(@(l) ceil(strlength(l.Text) * app.CharPixels), ui.StartLabel(shown));
                 room = app.Studio.plotWidth() - 76 - group * ~own ...
-                    - 8 * ui.StartRow.ColumnSpacing - 58 * numel(shown);
+                    - 8 * ui.StartRow.ColumnSpacing - sum([widths{2 * shown + 1}]) - 4 * numel(shown);
                 if sum(names) > room
                     widths(2 * shown) = {max(24, floor(room / numel(shown)))};
                 else
