@@ -211,6 +211,10 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "not a session");
             testCase.verifySubstring(st.Status, "Open file");
             testCase.verifyEqual(st.Model.Variables, ["x" "y"]);
+            % The button passes a path of chars, as uigetfile gives it.
+            st.setStatus("");
+            testCase.verifyWarningFree(@() st.openAsked(char(f)));
+            testCase.verifySubstring(st.Status, "m.ode is not a session file.");
         end
 
         function aClickOutsideTheWindowOfThePlaneIsSaid(testCase)

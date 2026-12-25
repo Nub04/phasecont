@@ -822,6 +822,8 @@ classdef Studio < handle
             % openAsked(app, FILE) is openSession for the Open buttons: it
             % asks first when unsaved branches would go. A file that is not
             % a session is answered with the button that opens models.
+            % The buttons pass chars, which + would add up as numbers.
+            file = string(file);
             [~, name, ext] = fileparts(file);
             if startsOtherThanObject(file)
                 app.setStatus(name + ext + " is not a session file. Open takes " ...
