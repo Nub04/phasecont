@@ -1018,42 +1018,45 @@ fn gate_warnings(
         return;
     }
     let mut folds = flat_folds(branch);
-    folds.retain(|&i| !placed.iter().any(|s| s.index == i));
+    folds.retain(|&(_, b)| !placed.iter().any(|s| s.index == b));
     branch.warnings.extend(fold_warning(&folds));
 }
 
 /// The places of a planar branch where the other multiplier passes 1 while the parameter is
-/// flat to rounding and no LPC point is near, each given by the second of the two points
-/// around it.
-fn flat_folds(branch: &Branch) -> Vec<usize> {
+/// flat to rounding and no LPC point is near, each given by the two points around it. They
+/// are neighbours, or have between them one flat point whose multiplier counts as 1 to
+/// rounding and so has no side.
+fn flat_folds(branch: &Branch) -> Vec<(usize, usize)> {
+    // `None` where the parameter is not flat, `Some(None)` where it is and there is no side.
     let side = |pt: &Point| {
         let flat = pt.codim2.first().is_some_and(|v| v.abs() <= LPC_FLOOR);
         let mu = nontrivial(&pt.eigenvalues);
-        match mu.first() {
-            Some(m) if flat => side_of_one(m.0, trivial_error(&pt.eigenvalues)),
-            _ => None,
-        }
+        let m = mu.first().filter(|_| flat)?;
+        Some(side_of_one(m.0, trivial_error(&pt.eigenvalues)))
     };
-    (1..branch.points.len())
-        .filter(|&i| {
-            matches!(
-                (side(&branch.points[i - 1]), side(&branch.points[i])),
-                (Some(a), Some(b)) if a != b
-            )
+    let sides: Vec<_> = branch.points.iter().map(side).collect();
+    (1..sides.len())
+        .filter_map(|b| {
+            let to = sides[b]??;
+            let a = match sides[b - 1]? {
+                Some(_) => b - 1,
+                None => b.checked_sub(2)?,
+            };
+            (sides[a]?? != to).then_some((a, b))
         })
-        .filter(|&i| {
+        .filter(|&(a, b)| {
             !branch
                 .specials
                 .iter()
-                .any(|s| s.label == "LPC" && s.index.abs_diff(i) <= 1)
+                .any(|s| s.label == "LPC" && s.index >= a && s.index <= b + 1)
         })
         .collect()
 }
 
-/// The warning on the folds that no LPC point marks, each given by the second of the two
-/// points around it: up to three are named, more are counted as well.
-fn fold_warning(folds: &[usize]) -> Option<String> {
-    let pair = |i: &usize| format!("between points {} and {i}", i - 1);
+/// The warning on the folds that no LPC point marks, each given by the two points around it:
+/// up to three are named, more are counted as well.
+fn fold_warning(folds: &[(usize, usize)]) -> Option<String> {
+    let pair = |&(a, b): &(usize, usize)| format!("between points {a} and {b}");
     let flat = "but the parameter is flat to rounding there";
     let named: Vec<String> = folds.iter().take(3).map(pair).collect();
     let list = match named.as_slice() {
@@ -1263,27 +1266,29 @@ mod tests {
 
     #[test]
     fn the_fold_warning_names_up_to_three_folds_and_counts_the_rest() {
-        let of = |f: &[usize]| fold_warning(f).unwrap_or_default();
+        let of = |f: &[(usize, usize)]| fold_warning(f).unwrap_or_default();
         assert_eq!(fold_warning(&[]), None);
         assert_eq!(
-            of(&[42]),
+            of(&[(41, 42)]),
             "a fold of cycles lies between points 41 and 42 (the multiplier passes 1), but \
              the parameter is flat to rounding there, so no LPC point is placed"
         );
         assert_eq!(
-            of(&[2, 7]),
+            of(&[(1, 2), (6, 7)]),
             "folds of cycles lie between points 1 and 2 and between points 6 and 7 (the \
              multiplier passes 1 there), but the parameter is flat to rounding there, so no \
              LPC points are placed"
         );
-        assert!(of(&[2, 7, 9]).starts_with(
+        assert!(of(&[(1, 2), (6, 7), (8, 9)]).starts_with(
             "folds of cycles lie between points 1 and 2, between points 6 and 7 and between \
              points 8 and 9 ("
         ));
-        assert!(of(&[2, 7, 9, 12, 20]).starts_with(
-            "5 folds of cycles, the first three between points 1 and 2, between points 6 and \
+        assert!(
+            of(&[(1, 2), (6, 7), (8, 9), (11, 12), (19, 20)]).starts_with(
+                "5 folds of cycles, the first three between points 1 and 2, between points 6 and \
              7 and between points 8 and 9 ("
-        ));
+            )
+        );
     }
 
     fn branch_of(mults: &[&[(f64, f64)]]) -> Branch {
@@ -1307,6 +1312,31 @@ mod tests {
             stop: StopReason::MaxSteps,
             warnings: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_fold_is_seen_across_one_flat_point_whose_multiplier_is_one() {
+        let of = |mults: &[f64]| {
+            let at: Vec<[(f64, f64); 2]> = mults.iter().map(|&m| [(1.0, 0.0), (m, 0.0)]).collect();
+            let mut b = branch_of(&at.iter().map(|m| &m[..]).collect::<Vec<_>>());
+            b.points.iter_mut().for_each(|p| p.codim2 = vec![1e-9]);
+            flat_folds(&b)
+        };
+        assert_eq!(of(&[0.5, 1.5]), [(0, 1)]);
+        // A point whose multiplier is 1 to rounding has no side, and hid the fold.
+        assert_eq!(of(&[0.5, 1.0 + 1e-12, 1.5]), [(0, 2)]);
+        assert_eq!(of(&[0.5, 1.0 + 1e-12, 0.5]), []);
+        assert_eq!(of(&[0.5, 1.0, 1.0, 1.5]), []);
+        // A point whose parameter is not flat is not stepped over.
+        let at = [
+            [(1.0, 0.0), (0.5, 0.0)],
+            [(1.0, 0.0), (1.0, 0.0)],
+            [(1.0, 0.0), (1.5, 0.0)],
+        ];
+        let mut b = branch_of(&[&at[0], &at[1], &at[2]]);
+        b.points.iter_mut().for_each(|p| p.codim2 = vec![1e-9]);
+        b.points[1].codim2 = vec![0.1];
+        assert_eq!(flat_folds(&b), []);
     }
 
     #[test]

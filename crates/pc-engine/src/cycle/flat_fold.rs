@@ -21,19 +21,19 @@ const AT_ZERO: f64 = 1e-10;
 /// ends: a larger one means that the values do not come down to a zero.
 const ROOT_PART: f64 = 1e-2;
 
-/// The LPC points between the points `b - 1` and `b` of `branch` for each `b` of `folds`
+/// The LPC points between the points `a` and `b` of `branch` for each `(a, b)` of `folds`
 /// where ln D has a zero that can be trusted. A step that fails is left alone, and the
 /// warning on folds names it. The points are not yet in the branch: [`add_flat_folds`]
 /// puts them there once the coefficients of the other points are computed.
 pub(super) fn locate_flat_folds(
     p: &mut Scaled<CycleProblem<'_>>,
     branch: &Branch,
-    folds: &[usize],
+    folds: &[(usize, usize)],
     opts: &Options,
     cancel: &AtomicBool,
 ) -> Vec<SpecialPoint> {
-    let found = folds.iter().filter_map(|&b| {
-        let (pa, pb) = (&branch.points[b - 1], &branch.points[b]);
+    let found = folds.iter().filter_map(|&(a, b)| {
+        let (pa, pb) = (&branch.points[a], &branch.points[b]);
         let point = zero_of_log_d(p, pa, pb, opts, cancel)?;
         Some(SpecialPoint {
             label: "LPC".to_string(),
