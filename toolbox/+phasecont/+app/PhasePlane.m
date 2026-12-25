@@ -1884,6 +1884,10 @@ classdef PhasePlane < handle
                 ["<[^>]*>" "&nbsp;" "&#\d+;"], ["" " " ""]);
             if app.wheelZooms()
                 tip = tip + " " + app.MouseTip;
+            end
+            % The delay view draws nothing, so its 2D plot has no zoom of
+            % MATLAB to lose, and the diagram of the model needs the callback.
+            if app.wheelZooms() || (app.View == "delay" && app.Ui.Tabs.SelectedTab ~= app.Ui.TimeTab)
                 app.Figure.WindowScrollWheelFcn = @(~, ev) app.onWheel(ev);
             else
                 % A figure callback stops the wheel zoom that MATLAB gives every

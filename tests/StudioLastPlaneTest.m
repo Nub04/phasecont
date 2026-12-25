@@ -315,6 +315,19 @@ classdef StudioLastPlaneTest < matlab.unittest.TestCase
             testCase.verifyEqual(found.XLim, xl);
             testCase.verifyEqual(found.YLim, yl);
         end
+
+        function theWheelReachesTheDiagramOfADelayModel(testCase)
+            % The 2D plot of this model is one sentence, so nothing of
+            % MATLAB's own zoom is lost there; its diagram needs the
+            % callback.
+            [st, ~] = testCase.open("par a=1" + newline + "x'=-a*delay(x,1)" + newline + "init x=0.5" + newline + "done" + newline);
+            testCase.verifyNotEmpty(st.Figure.WindowScrollWheelFcn);
+            tabs = findobj(st.Figure, "Tag", "pc-plane-tabs");
+            old = tabs.SelectedTab;
+            tabs.SelectedTab = tabs.Children(string({tabs.Children.Title}) == "Time");
+            tabs.SelectionChangedFcn(tabs, struct("NewValue", tabs.SelectedTab, "OldValue", old));
+            testCase.verifyEmpty(st.Figure.WindowScrollWheelFcn);
+        end
     end
 
     methods
