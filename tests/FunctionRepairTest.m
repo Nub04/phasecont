@@ -113,5 +113,17 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
             testCase.verifyNumElements(pts, 1);
             testCase.verifyEqual(raw.Group, [1 1]);
         end
+
+        % ---- ensemble and delay models ----
+
+        function anEnsembleOfADelayModelSaysWhatRunsIt(testCase)
+            m = testCase.model("par a=1" + newline + "x'=-a*delay(x,1)" + newline + ...
+                "init x=1" + newline + "done" + newline);
+            err = testCase.errorOf(@() phasecont.ensemble(m, 1, [], [0 1], Precision = "double", Dt = 0.1));
+            testCase.verifyEqual(string(err.identifier), "phasecont:engine:badArg");
+            testCase.verifySubstring(err.message, "delay terms");
+            testCase.verifySubstring(err.message, "phasecont.continuation");
+            testCase.verifyFalse(contains(err.message, "entry is for"), err.message);
+        end
     end
 end
