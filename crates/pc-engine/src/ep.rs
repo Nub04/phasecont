@@ -81,7 +81,7 @@ const FIRST_STEP_FACTOR: f64 = 1e-4;
 /// `psi_PD`, the product of mu_i + 1. Where the plain product leaves the range of f64 it is
 /// NaN, which reads as "not defined here", so it is then taken from the scaled product, which
 /// saturates to a signed infinity. The plain value keeps its bits wherever it is finite.
-fn pd_test(eigs: &[(f64, f64)]) -> f64 {
+pub(crate) fn pd_test(eigs: &[(f64, f64)]) -> f64 {
     let plain = shifted_product(eigs, 1.0);
     if plain.is_finite() || !eigs.iter().all(|e| e.0.is_finite() && e.1.is_finite()) {
         return plain;

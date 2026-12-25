@@ -21,12 +21,11 @@
 //! and the PALC row.
 
 use super::basis::{CollocationBasis, NCOL_RANGE};
-use super::codim2::{
-    cycle_branch_scaled, nearest_pair_is_complex, nontrivial, pair_product, shifted_product,
-};
+use super::codim2::{cycle_branch_scaled, nearest_pair_is_complex, nontrivial, pair_product};
 use super::mesh;
 use super::normal::{CycleBifurcation, normal_form};
 use crate::branch::Options;
+use crate::ep::pd_test;
 use crate::error::EngineError;
 use crate::model::ModelEval;
 use crate::problem::Problem;
@@ -1266,7 +1265,7 @@ impl Problem for CycleProblem<'_> {
             return Ok(vec![lpc, f64::NAN, f64::NAN]);
         }
         let mu = nontrivial(eigs);
-        Ok(vec![lpc, shifted_product(&mu, 1.0), pair_product(&mu)])
+        Ok(vec![lpc, pd_test(&mu), pair_product(&mu)])
     }
 
     fn codim2_scaled(&self, i: usize, _x: &[f64], eigs: &[(f64, f64)]) -> Option<(f64, i32)> {
