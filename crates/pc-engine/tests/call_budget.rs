@@ -33,7 +33,7 @@ fn an_evaluation_past_its_budget_ends_with_the_name_of_the_function() {
 
         let e = with_call_budget(100_000, || eval_f(m.as_mut(), 25.0))
             .expect_err("242,785 calls are past a budget of 100,000");
-        let EngineError::Model(text) = e else {
+        let EngineError::CallLimit(text) = e else {
             panic!("{evaluator:?}: {e:?}");
         };
         assert!(

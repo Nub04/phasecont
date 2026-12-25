@@ -37,9 +37,9 @@ pub const MAX_ACTIVE_CALLS: usize = 1_000_000;
 /// Calls between two reads of the cancel flag, a power of two.
 pub const CALLS_PER_CANCEL_POLL: u64 = 1 << 16;
 
-/// Calls of recursive functions that the one evaluation of a compile may make (SPEC section
-/// 8af-5): about 10 s of work. A run has no such limit.
-pub const COMPILE_CALL_BUDGET: u64 = 1 << 26;
+/// Calls of recursive functions that the one evaluation of a compile makes before it is given
+/// up (SPEC section 8af-5), so that a load stays quick. A run has no such limit.
+pub const COMPILE_CALL_BUDGET: u64 = 1 << 20;
 
 thread_local! {
     /// The budget of the innermost [`with_call_budget`] of this thread: the calls it has
