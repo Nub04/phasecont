@@ -315,7 +315,7 @@ end
 results = cell(1, K);
 for k = 1:K
     results{k} = resultFields(S{k}, ctx, obsNames, t, nObs);
-    results{k}.Warnings = fitWarnings(results{k}, stepTol);
+    results{k}.Warnings = fitWarnings(results{k}, stepTol, fdScale);
 end
 failed = cellfun(@(s) s.stop == "failed", S);
 if ~given
@@ -325,7 +325,7 @@ if ~given
     v = results{1};
     v.Starts = phasecont.FitResult.empty(1, 0);
     r = phasecont.FitResult(v);
-    warnResult(v, stepTol);
+    warnResult(v, stepTol, fdScale);
     return
 end
 if all(failed)
@@ -348,18 +348,18 @@ if any(failed)
         "%d of %d starts failed. Their entries in R.Starts have Stop ""failed"" and hold the error in Error.", ...
         nnz(failed), K);
 end
-warnResult(v, stepTol);
+warnResult(v, stepTol, fdScale);
 end
 
-function warnResult(v, stepTol)
+function warnResult(v, stepTol, fdScale)
 % Raises the warnings of the result fields V.
-[texts, ids] = fitWarnings(v, stepTol);
+[texts, ids] = fitWarnings(v, stepTol, fdScale);
 for k = 1:numel(texts)
     warning(ids(k), "%s", texts(k));
 end
 end
 
-function [texts, ids] = fitWarnings(v, stepTol)
+function [texts, ids] = fitWarnings(v, stepTol, fdScale)
 % What to warn about the result fields V: parameters that the data cannot
 % tell apart, or else a parameter that a stop on the step test left far from
 % where the data point. The second is judged by the undamped Gauss-Newton
@@ -387,7 +387,10 @@ if any(d == 0)
     return
 end
 move = ((J ./ d) \ (-f)) ./ d.';
-late = abs(move) > largeMove * (abs(v.Estimate) + stepTol);
+% An estimate near 0 is no size to compare with, so the move must also be a
+% part of the size FdScale that the step test and double precision can see.
+late = abs(move) > largeMove * (abs(v.Estimate) + stepTol) ...
+    & abs(move) > max(stepTol, sqrt(eps)) * fdScale;
 if any(late)
     texts = "The fit stopped on its step test, but the data still move " ...
         + strjoin(v.Fit(late), ", ") + ": the estimate may be far from the best one. " ...

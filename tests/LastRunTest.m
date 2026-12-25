@@ -423,6 +423,22 @@ classdef LastRunTest < matlab.unittest.TestCase
             testCase.verifyEmpty(r.Warnings);
         end
 
+        function aFitOfAParameterThatIsZeroGivesNoWarning(testCase)
+            % The estimate of c is right to rounding, so it is no size to
+            % compare the rest of its move with.
+            m = testCase.model("par k=1, c=0" + newline + "x'=-k*x+c" + newline ...
+                + "init x=1" + newline + "done" + newline);
+            t = (0.25:0.25:4).';
+            for run = [1e-8 1e-12 1e-12; 0.5 2 0.5]
+                r = testCase.verifyWarningFree(@() phasecont.fit(m, 1, [run(2); 0.3], ...
+                    t, exp(-t), Fit = ["k" "c"], Observe = "x", T0 = 0, Dt = 0.01, ...
+                    FdStep = 1e-7, FdScale = 1, Tau = 1e-3, GradTol = 1e-14, ...
+                    StepTol = run(1), MaxIter = 200));
+                testCase.verifyEqual(r.Stop, "step");
+                testCase.verifyEqual(r.Estimate, [1; 0], AbsTol = 1e-8);
+            end
+        end
+
         % ---- the words of the window ----
 
         function theNoteOnLyapunovNamesTheBox(testCase)
