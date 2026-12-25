@@ -1,0 +1,184 @@
+classdef StudioOpenHuntTest < matlab.unittest.TestCase
+    % The opening window of a typed model, the sentences and boxes of the
+    % editor, the dialog of Open file for a .m function, a saved Studio
+    % window, the Time tab, the Start boxes and Copy as script (release
+    % 1.1.1). The windows are hidden. Controls are driven through their tags
+    % and callbacks.
+
+    properties (Constant)
+        Orders = ["epi" "eip" "pei" "pie" "iep" "ipe"]
+        Bautin = ["x' = -x + 1"; "y' = -y"]
+    end
+
+    properties
+        Temp
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "toolbox")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue(isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+            t = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            testCase.Temp = string(t.Folder);
+        end
+    end
+
+    methods
+        function st = window(testCase)
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+        end
+
+        function h = one(testCase, st, tag)
+            h = findobj(st.Figure, "Tag", tag);
+            testCase.assertNumElements(h, 1, "one control " + tag);
+        end
+
+        function enter(testCase, st, tag, value)
+            f = testCase.one(st, tag);
+            f.Value = value;
+            if ~isempty(f.ValueChangedFcn)
+                f.ValueChangedFcn(f, struct());
+            end
+        end
+
+        function push(testCase, st, tag)
+            b = testCase.one(st, tag);
+            b.ButtonPushedFcn(b, struct());
+        end
+
+        function typeBox(testCase, st, key, text)
+            % One box of the editor, typed as a user does: the box, then its
+            % callback.
+            tags = dictionary(["e" "p" "i"], ["pc-editor-eq" "pc-editor-par" "pc-editor-ini"]);
+            testCase.enter(st, tags(key), cellstr(text));
+        end
+
+        function pressCheck(testCase, st)
+            % The LaTeX tab has a button Check of its own.
+            b = findobj(st.Figure, "Type", "uibutton", "Text", "Check");
+            mine = arrayfun(@(h) contains(func2str(h.ButtonPushedFcn), "onCheck"), b);
+            testCase.assertEqual(nnz(mine), 1);
+            b(mine).ButtonPushedFcn(b(mine), struct());
+        end
+
+        function st = typedInOrder(testCase, boxes, order, check)
+            st = testCase.window();
+            for key = string(num2cell(char(order)))
+                testCase.typeBox(st, key, boxes.(key));
+                if check
+                    testCase.pressCheck(st);
+                end
+            end
+        end
+
+        function r = picture(testCase, st)
+            testCase.assertNotEmpty(st.Plane, st.Status);
+            p = st.Plane;
+            r.Window = p.Window;
+            t = testCase.one(st, "pc-auto-table");
+            r.Points = size(t.Data, 1);
+            r.Status = string(st.Status);
+            testCase.push(st, "pc-btn-reset");
+            r.Reset = st.Plane.Window;
+        end
+
+        function sameInEveryOrder(testCase, boxes, orders, checks)
+            % The first order of ORDERS with the Initial box first gives the
+            % picture that every other order has to give.
+            ref = testCase.picture(testCase.typedInOrder(boxes, "iep", false));
+            for order = orders
+                for check = checks
+                    r = testCase.picture(testCase.typedInOrder(boxes, order, check));
+                    name = sprintf("order %s, check %d", order, check);
+                    testCase.verifyEqual(r.Window, ref.Window, "window, " + name, AbsTol = 1e-9);
+                    testCase.verifyEqual(r.Points, ref.Points, "points, " + name);
+                    testCase.verifyEqual(r.Reset, ref.Reset, "Reset, " + name, AbsTol = 1e-9);
+                    if r.Points > 0
+                        testCase.verifyFalse(contains(r.Status, "found no"), ...
+                            name + ": " + r.Status);
+                    end
+                end
+            end
+        end
+    end
+
+    methods
+        function file = lv(testCase)
+            file = testCase.Temp + "/lv.m";
+            writelines(["function dx = lv(t, x, p)"; "% predator and prey, p(3) is not read"; ...
+                "dx = [p(1)*x(1) - x(1)*x(2); x(1)*x(2) - p(2)*x(2)];"; "end"], file);
+        end
+
+        function said = dialogError(testCase, st, file, answer)
+            said = "";
+            try
+                st.Editor.openMatlabFile(file, answer);
+            catch err
+                said = string(err.message);
+            end
+            testCase.assertNotEqual(said, "", "no error");
+        end
+    end
+
+    methods (Static)
+        function b = boxes(e, p, i)
+            b = struct("e", e, "p", p, "i", i);
+        end
+    end
+
+    methods (Test)
+        % ---- 1: the opening window and the order of the boxes ----
+
+        function aPendulumOpensTheSameInEveryOrder(testCase)
+            b = testCase.boxes(["theta' = v"; "v' = -sin(theta) - b*v"], "b = 0.2", ...
+                ["theta = 2"; "v = 0"]);
+            testCase.sameInEveryOrder(b, testCase.Orders, [false true]);
+        end
+
+        function aMapOpensTheSameInEveryOrder(testCase)
+            b = testCase.boxes("x(t+1) = r*x*(1-x)", "r = 3.2", "x = 0.3");
+            testCase.sameInEveryOrder(b, ["epi" "eip"], false);
+        end
+
+        function aOneVariableModelOpensTheSameInEveryOrder(testCase)
+            b = testCase.boxes("x' = r*x - x^3", "r = 1", "x = 3");
+            testCase.sameInEveryOrder(b, ["epi" "eip"], false);
+        end
+
+        function aDelayModelOpensTheSameInEveryOrder(testCase)
+            b = testCase.boxes("x' = -a*delay(x, 1)", "a = 1", "x = 2");
+            testCase.sameInEveryOrder(b, ["epi" "eip"], false);
+        end
+
+        function aWindowOfTheUserStaysWhenTheStartValuesCome(testCase)
+            st = testCase.window();
+            testCase.typeBox(st, "e", ["x' = y"; "y' = -4*x"]);
+            st.Plane.setWindow([-7 7 -8 8]);
+            testCase.typeBox(st, "i", ["x = 3"; "y = 0"]);
+            testCase.verifyEqual(st.Plane.Window, [-7 7 -8 8]);
+        end
+
+        function aWindowOfOtherAxesStaysWhenTheStartValuesCome(testCase)
+            st = testCase.window();
+            testCase.typeBox(st, "e", ["x' = y"; "y' = -x"; "z' = -z"]);
+            st.Plane.setAxes("y", "z");
+            w = st.Plane.Window;
+            testCase.typeBox(st, "i", ["x = 5"; "y = 0"; "z = 0"]);
+            testCase.verifyEqual(st.Plane.Window, w);
+        end
+
+        function aModelThatAlreadyRanKeepsItsWindow(testCase)
+            st = testCase.window();
+            testCase.typeBox(st, "e", ["x' = y"; "y' = -4*x"]);
+            testCase.typeBox(st, "i", ["x = 1"; "y = 0"]);
+            w = st.Plane.Window;
+            testCase.typeBox(st, "i", ["x = 30"; "y = 0"]);
+            testCase.verifyEqual(st.Plane.Window, w);
+        end
+    end
+end

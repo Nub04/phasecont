@@ -6144,6 +6144,8 @@ classdef PhasePlane < handle
             bits = bitand(app.Marks, bitor(app.PendingBit, bitor(app.DroppedBit, ...
                 bitor(app.WidenedBit, bitor(app.Nulls3DBit, app.YGivenBit)))));
             s.Opened = app.Opened.Window;
+            s.OpenedPair = app.Opened.Pair;
+            s.OpenedCoordinates = app.Opened.Coordinates;
             could = m.Autonomous && ~m.IsDelay;
             if app.FieldOn || ~could || app.View ~= "ode"
                 bits = bitor(bits, app.FieldBit);
@@ -6323,6 +6325,15 @@ classdef PhasePlane < handle
             if m.IsDelay
                 app.setStatus(app.Status + " " + app.delayText());
             end
+            % A first opening that could not make its run had less to fit
+            % its window to than the model now gives. A delay model opens
+            % without one. A window, axes or coordinates that the user set
+            % are not those of the opening.
+            unrun = isempty(s.Items) && (m.IsDelay || bitand(app.Marks, ...
+                bitor(app.PendingBit, app.DroppedBit)) == app.PendingBit);
+            untouched = sameAxes && isequal(s.Window, s.Opened) ...
+                && isequal([s.XIndex s.YIndex], s.OpenedPair) && s.Coordinates == s.OpenedCoordinates;
+            ran = false;
             if bitand(app.Marks, app.PendingBit) ~= 0 ...
                     && (isempty(app.Items) || bitand(app.Marks, app.DroppedBit) ~= 0)
                 [ran, why] = app.openingRun();
@@ -6335,14 +6346,37 @@ classdef PhasePlane < handle
                     app.setStatus(strip(app.Status + " " + why));
                 end
             end
+            again = unrun && untouched && (ran || restart);
+            if again
+                app.openWindowAgain();
+                if ~isvalid(app)
+                    return
+                end
+            elseif unrun && untouched
+                % Still the window of the opening, also for Reset.
+                app.Opened.Window = app.Window;
+            end
             if restart
                 % The widened window stays for Reset while it holds the start.
-                if widened && app.startShows(s.Opened)
+                if ~again && widened && app.startShows(s.Opened)
                     app.Marks = bitor(app.Marks, app.WidenedBit);
                     app.Opened.Window = s.Opened;
                 end
                 app.sayOutside();
             end
+        end
+
+        function openWindowAgain(app)
+            % The window of a first opening of the model as it is now: that
+            % of the start values, the search in it, then the fit.
+            app.Marks = bitand(app.Marks, bitcmp(app.WidenedBit));
+            app.setWindow(app.defaultWindow(app.XIndex, app.YIndex));
+            if ~isvalid(app)
+                return
+            end
+            app.Marks = bitand(app.Marks, bitcmp(app.YGivenBit));
+            app.Opened.Window = app.Window;
+            app.fitOpening();
         end
 
         function tf = startShows(app, w)
