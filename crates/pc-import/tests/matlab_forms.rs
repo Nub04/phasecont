@@ -610,6 +610,24 @@ fn a_handle_under_a_built_in_name_that_cannot_be_followed_is_refused() {
     refused("@(t,x) pi*x", &f, &["`pi`"]);
 }
 
+/// A function of the user's own under the name of a built-in was followed before, and is as it
+/// was: by every handle text, with the same warning.
+#[test]
+fn a_function_of_your_own_under_a_built_in_name_imports_as_before() {
+    let twice = file("twice", "function y = twice(x)\ny = 2*x;\nend\n");
+    let warning = ["`sin` is your own function `twice.m`, not MATLAB's `sin`"];
+    let one = [alias("sin", "twice"), twice.clone()];
+    let two = [alias("sin", "twice"), twice, anon("g", "@(x) sin(x)")];
+    for (text, f, want) in [
+        ("@(t,x) sin(x)", &one[..], [4.0, 6.0]),
+        ("@(t,x) g(x) + sin(x)", &two[..], [8.0, 12.0]),
+    ] {
+        let imp = with(text, f).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        assert_eq!(imp.warnings, warning, "{text}");
+        assert_eq!(load(&imp.ode).f(&[2.0, 3.0], &[], 0.0), want, "{text}");
+    }
+}
+
 #[test]
 fn what_a_captured_name_did_before_stays() {
     // a handle to the function of its own name changes nothing, however many call it

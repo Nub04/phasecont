@@ -1332,12 +1332,12 @@ impl<'a> Interp<'a> {
     /// A handle captured under the name of a built-in, such as `sin = @cos`. `sin = @sin` is the
     /// built-in itself.
     fn captured_over_builtin(&self, name: &str) -> bool {
-        is_known_builtin(name)
-            && match self.sup.get(name) {
-                Some(Supplied::Anon(_)) => true,
-                Some(Supplied::Alias(t)) => t != name,
-                _ => false,
-            }
+        // The table first: a model without functions of its own pays one lookup.
+        match self.sup.get(name) {
+            Some(Supplied::Anon(_)) => is_known_builtin(name),
+            Some(Supplied::Alias(t)) => t != name && is_known_builtin(name),
+            _ => false,
+        }
     }
 
     /// Whether `name` in the source of `f` means the handle captured under it, and not the
@@ -1349,6 +1349,10 @@ impl<'a> Interp<'a> {
         if let Some(Supplied::Anon(i)) = self.sup.get(name) {
             // The text of that handle was written before the variable held it.
             return Ok(*i != f.src);
+        }
+        // A function of your own under the handle: every handle text calls it, as before.
+        if self.find_func(f.src, name).is_some() {
+            return Ok(true);
         }
         // The request does not say which handle captured a handle. One user of the name is it.
         let shared = match self.shared_names.get(name) {
@@ -1415,7 +1419,7 @@ impl<'a> Interp<'a> {
         self.check_target(f, ex.at, name, &target)?;
         let vals = self.eval_args(f, args)?;
         if let Some(fr) = self.find_func(f.src, &target) {
-            return self.call_user(f, ex, &target, fr, vals, nargout);
+            return self.call_user(f, ex, name, fr, vals, nargout);
         }
         let builtin = if is_known_builtin(&target) {
             Some(Rc::from(target.as_str()))
