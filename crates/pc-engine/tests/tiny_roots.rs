@@ -95,3 +95,24 @@ fn an_ordinary_root_takes_no_extra_steps() {
         assert_eq!(run(50).unwrap().1, least, "{src}");
     }
 }
+
+/// At a degenerate root at zero the state shrinks with the step, so it never settles. The
+/// search stops a few steps after the tolerances accept.
+#[test]
+fn a_degenerate_root_takes_few_extra_steps() {
+    for src in ["x'=x^2\ndone\n", "x'=x^3\ndone\n"] {
+        let setup = EpSetup::new(0, Vec::new(), vec![0.01]);
+        let run = |max_newton| {
+            let mut m = Counting(model(src), 0);
+            let opts = Options {
+                max_newton,
+                ..Options::default()
+            };
+            equilibrium_degenerate(&mut m, &setup, &opts).map(|u| (u, m.1))
+        };
+        let least = (1..200).find(|k| run(*k).is_ok()).expect(src);
+        let (u, taken) = run(200).unwrap();
+        assert!(taken <= least + 8, "{src}: {taken} steps, {least} needed");
+        assert_eq!(u, run(least).unwrap().0, "{src}");
+    }
+}

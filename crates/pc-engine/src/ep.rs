@@ -435,6 +435,10 @@ pub fn equilibrium(
 /// at most this part of that step, as at a root where every state is zero.
 const SETTLED: f64 = 1e-6;
 
+/// Most Newton steps a search takes after the tolerances accepted a point that has not
+/// settled: a degenerate root at zero never settles.
+const EXTRA_STEPS: usize = 8;
+
 /// Largest ratio of the last Newton step to the one before at which the degenerate accept
 /// takes a point. Newton reaches a root of order m with steps that shrink by (m - 1) / m,
 /// so the orders up to 10 pass. On a tail where the right-hand side only decays towards
@@ -457,9 +461,9 @@ const TAIL_RATIO: f64 = 0.9;
 /// tangent.
 ///
 /// `tol_x` is absolute, so it can accept a point where a step is still as large as the state,
-/// as for a root far below 1. The search then goes on while the steps shrink, within
-/// `max_newton`, until the root has settled (see `SETTLED`); where that does not happen, as
-/// at a degenerate root, the accepted point stays.
+/// as for a root far below 1. The search then goes on while the steps shrink, for at most
+/// `EXTRA_STEPS` more and within `max_newton`, until the root has settled (see `SETTLED`);
+/// where that does not happen, as at a degenerate root, the accepted point stays.
 pub fn equilibrium_degenerate(
     model: &mut dyn ModelEval,
     setup: &EpSetup,
@@ -525,6 +529,8 @@ pub(crate) fn newton_equilibrium(
     let mut prev_step = f64::INFINITY;
     // The point that the tolerances accepted, while the search goes on for its digits.
     let mut accepted: Option<Vec<f64>> = None;
+    // The steps since then, the accepting one included.
+    let mut since = 0;
     // `steps` is the number of completed Newton steps: every earlier iteration took one.
     for steps in 0..opts.max_newton {
         if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
@@ -593,6 +599,10 @@ pub(crate) fn newton_equilibrium(
             if accepted.is_none() {
                 accepted = Some(u.clone());
             }
+        }
+        since += usize::from(accepted.is_some());
+        if since > EXTRA_STEPS {
+            break;
         }
     }
     if let Some(u) = accepted {
