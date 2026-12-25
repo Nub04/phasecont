@@ -2396,13 +2396,12 @@ impl StmtParser<'_> {
     }
 
     /// The number of tokens of a `(t)` at token `k` that stands between `x'` or `dx/dt`
-    /// and its `=`, or 0 when there is none. XPPAUT 8.5.2 reads any text there and drops
-    /// it (measured 2026-12-24). This reader drops one letter and no more: a number or a
-    /// longer name there is more likely a mistake than the name of the time.
+    /// and its `=`, or 0 when there is none. A name or a number there is dropped, as
+    /// XPPAUT 8.5.2 drops any text there (measured 2026-12-24). Other text, such as
+    /// `t+1`, stays an error.
     fn time_note(&self, k: usize) -> usize {
         let note = *self.kind(k) == TokenKind::LParen
-            && matches!(self.kind(k + 1), TokenKind::Name)
-            && self.src(self.span_at(k + 1)).len() == 1
+            && matches!(self.kind(k + 1), TokenKind::Name | TokenKind::Num)
             && *self.kind(k + 2) == TokenKind::RParen
             && *self.kind(k + 3) == TokenKind::Eq;
         if note { 3 } else { 0 }
