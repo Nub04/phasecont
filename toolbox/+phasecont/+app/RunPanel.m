@@ -87,7 +87,10 @@ classdef RunPanel < handle
     %   start there (LP: LP; H: LC and H;
     %   LPC: LPC; PD: PD and LC; NS: NS; a map PD: PD and EP). A BP or a BPC
     %   is not a start: the run that made the branch is loaded and repeated
-    %   with the Switch. A point of a cycle branch offers HOM.
+    %   with the Switch. On the switched branch of such a run the new run
+    %   starts at a point of that branch before the BP instead, goes towards
+    %   it and switches there; a run that switches elsewhere is not kept and
+    %   the status says so. A point of a cycle branch offers HOM.
     %   The codim-2 labels of a curve start nothing.
     %   A dotted line marks the present value of the parameter on the x axis,
     %   a marker the present values of both parameters in a parameter plane
@@ -230,6 +233,10 @@ classdef RunPanel < handle
         % The run to repeat with a Switch, a struct with Call (the cell of a
         % branch of BranchCalls), Switch and Branch, or [].
         Pending = []
+        % The branch point that the run that goes has to switch at, when it
+        % does not start where the run of the clicked branch did (see
+        % switchCall), or [].
+        Reach = []
         % The parameter values of the plane when the seed was last set or
         % looked at: a change from these is what clears or solves it.
         SeedParams (:,1) double = zeros(0, 1)
@@ -630,7 +637,13 @@ classdef RunPanel < handle
                         + "or another size.");
                 end
             end
+            reach = [];
+            if ~isempty(obj.Pending) && ~isempty(obj.Pending.Reach) ...
+                    && strtrim(string(obj.Ui.Switch.Value)) == obj.Pending.Switch
+                reach = obj.Pending.Reach;
+            end
             run = phasecont.Run.continuation(m, startArg, args{:});
+            obj.Reach = reach;
             if any(obj.LastPress.Runs == origin)
                 % Something was started from the last Diagram: it stays.
                 obj.LastPress.Used = true;
@@ -2253,7 +2266,12 @@ classdef RunPanel < handle
                 if isa(call{2}, "phasecont.Point")
                     from = "the " + call{2}.Label + " point";
                 end
-                text = sprintf('repeat the run from %s, switch at %s', from, obj.Pending.Switch);
+                if isempty(obj.Pending.Reach)
+                    text = sprintf('repeat the run from %s, switch at %s', from, obj.Pending.Switch);
+                else
+                    text = sprintf('run from a point of branch %d before the BP, switch at %s', ...
+                        obj.Pending.Reach.Branch, obj.Pending.Switch);
+                end
             elseif obj.SeedBranch > 0
                 text = sprintf('point %d of cycle branch %d', obj.SeedIndex, obj.SeedBranch);
             elseif strtrim(string(obj.Ui.State.Value)) ~= ""
@@ -2329,6 +2347,15 @@ classdef RunPanel < handle
             % A run that was cancelled before its first point (a delay run
             % can be) has nothing to draw, save or export.
             br = br(arrayfun(@(b) ~isempty(b.Alpha), br));
+            missed = "";
+            reach = obj.Reach;
+            obj.Reach = [];
+            if ~isempty(reach) && state ~= "cancelled" ...
+                    && ~(numel(br) == 2 && startsAt(br(2), reach))
+                % The run switched somewhere else: neither branch is kept.
+                br = br([]);
+                missed = unreached(reach.Branch);
+            end
             obj.stopTimer();
             obj.Current = [];
             delete(run);
@@ -2378,7 +2405,12 @@ classdef RunPanel < handle
             obj.refreshViews();
             obj.refreshControls();
             obj.drawAll();
-            said = obj.summary(br, state, call);
+            if missed == ""
+                said = obj.summary(br, state, call);
+            else
+                said = missed;
+                obj.Progress = 0;
+            end
             if ~isempty(press)
                 said = obj.halfToSay(said, br, call, press.Halves, first);
             end
@@ -2545,8 +2577,13 @@ classdef RunPanel < handle
             if ~isempty(obj.Studio) && isvalid(obj.Studio)
                 obj.Studio.setBusy(false);
                 obj.refreshControls();
-                obj.setStatus("The run failed: " + phasecont.app.RunPanel.plainError(err, true));
+                text = "The run failed: " + phasecont.app.RunPanel.plainError(err, true);
+                if ~isempty(obj.Reach)
+                    text = text + " " + unreached(obj.Reach.Branch);
+                end
+                obj.setStatus(text);
             end
+            obj.Reach = [];
         end
 
         function names = freeNames(obj)
@@ -3506,14 +3543,19 @@ classdef RunPanel < handle
             if hit.Branch <= numel(obj.BranchCalls)
                 call = obj.BranchCalls{hit.Branch};
             end
+            repeat = cell(1, 0);
             if special && any(label == ["BP" "BPC"]) && ~isempty(call) && ~isempty(types)
+                count = sum(string({br.Specials(1:hit.Special).Label}) == label);
+                [repeat, sw, reach] = obj.switchCall(br, hit, call, label + count);
+            end
+            if ~isempty(repeat)
                 % A branch point is not a start: repeat the run that made
                 % the branch and switch at this point.
-                count = sum(string({br.Specials(1:hit.Special).Label}) == label);
+                call = repeat;
                 obj.clearStart();
-                obj.Pending = struct("Call", {call}, "Switch", label + count, ...
+                obj.Pending = struct("Call", {call}, "Switch", sw, ...
                     "Branch", hit.Branch, "Run", obj.BranchRuns(hit.Branch), "Boxes", strings(1, 4), ...
-                    "More", "", "Free", obj.Free);
+                    "More", "", "Free", obj.Free, "Reach", reach);
                 % While the boxes are filled, no change of Free drops it.
                 waiting = obj.Pending;
                 obj.Pending = [];
@@ -3522,11 +3564,16 @@ classdef RunPanel < handle
                 obj.Pending.Boxes = obj.boxTexts();
                 obj.Pending.More = string(obj.Ui.More.Value);
                 obj.Pending.Free = obj.Free;
-                obj.Ui.Switch.Value = char(label + count);
+                obj.Ui.Switch.Value = char(sw);
                 obj.offerTypes(types);
                 obj.showSeed();
-                msg = msg + sprintf(" %s point: Start repeats the run of this branch and switches at %s%d.", ...
-                    label, label, count);
+                if isempty(reach)
+                    msg = msg + sprintf(" %s point: Start repeats the run of this branch and switches at %s.", ...
+                        label, sw);
+                else
+                    msg = msg + sprintf(" %s point: Start runs from a point of this branch before it and switches at this %s.", ...
+                        label, label);
+                end
                 if label == "BPC"
                     msg = msg + " Add SwitchDirection = 1 or -1 to More.";
                 end
@@ -3542,9 +3589,15 @@ classdef RunPanel < handle
                 obj.offerTypes([]);
                 obj.fillState();
                 obj.showSeed();
-                msg = msg + " " + label + " point: a session file does not keep how this " ...
-                    + "branch was run, so no switch can start here. Run it again from a " ...
-                    + "point before the " + label + ", then click the new " + label + ".";
+                if isempty(call)
+                    msg = msg + " " + label + " point: a session file does not keep how this " ...
+                        + "branch was run, so no switch can start here. Run it again from a " ...
+                        + "point before the " + label + ", then click the new " + label + ".";
+                else
+                    msg = msg + " " + label + " point: this branch point cannot be reached " ...
+                        + "this way. Start a run at a point of this branch, then click its " ...
+                        + label + ".";
+                end
             elseif isempty(types)
                 note = "";
                 if special
@@ -3675,6 +3728,59 @@ classdef RunPanel < handle
                 names = obj.Model.Parameters(:).';
                 at = [sp.P(find(names == parts(1), 1)), sp.P(find(names == parts(2), 1))];
             end
+        end
+
+        function [call, sw, reach] = switchCall(obj, br, hit, call, label)
+            % The run that a click on the BP or BPC HIT of the branch BR asks
+            % for, from the stored CALL of that branch, and SW, its Switch.
+            % LABEL counts the point on BR, and a call follows the first
+            % branch of its run. So on the switched branch of a run with a
+            % Switch the new run starts at a point of BR before the BP, half
+            % way from the special point before it, goes towards the BP and
+            % switches at the first BP it meets; REACH then holds the point
+            % that it has to switch at, else []. CALL is empty when BR has no
+            % such point.
+            sw = label;
+            reach = [];
+            names = lower(string(call(3:2:end)));
+            if ~any(names == "switch") ...
+                    || find(obj.BranchRuns == obj.BranchRuns(hit.Branch), 1) == hit.Branch
+                return
+            end
+            sp = br.Specials(hit.Special);
+            before = [br.Specials.Index];
+            from = max([1, before(before < sp.Index)]);
+            % A run of cycles starts at no point of a cycle branch.
+            if sp.Label ~= "BP" || sp.Index - from < 4
+                call = cell(1, 0);
+                return
+            end
+            i = round((from + sp.Index) / 2);
+            value = sp.P(br.FreeIndex);
+            way = value - br.Alpha(i);
+            if abs(way) <= 1e-8 * max(1, abs(value))
+                % The parameter stands still: Direction goes by the first
+                % state that moves.
+                du = sp.U(:) - br.U(i, :).';
+                way = du(find(abs(du) > 1e-8 * max(1, max(abs(sp.U))), 1));
+                if isempty(way)
+                    call = cell(1, 0);
+                    return
+                end
+            end
+            p = br.P;
+            p(br.FreeIndex) = br.Alpha(i);
+            start = phasecont.Point("U", br.U(i, :).', "P", p, "Label", "EP", ...
+                "Iterate", br.Iterate, "Model", obj.Model);
+            args = call(3:end);
+            for name = ["Params" "Iterate" "Switch"]
+                args = dropPair(args, name);
+            end
+            args = phasecont.app.RunPanel.mergePairs(args, ...
+                {"Direction", sign(way), "Switch", 'BP1'});
+            call = [{call{1}, start}, args];
+            sw = "BP1";
+            reach = struct("Alpha", value, "U", sp.U(:), "Branch", hit.Branch);
         end
 
         function fillFromCall(obj, call)
@@ -3881,6 +3987,21 @@ switch type
     otherwise
         style = ":";
 end
+end
+
+function tf = startsAt(br, point)
+% True when the branch BR starts at POINT, with Alpha and U, within the
+% tolerance of phasecont.session.replay.
+near = @(a, b) numel(a) == numel(b) && all(abs(a(:) - b(:)) <= 1e-8 * max(1, abs(b(:))));
+tf = ~isempty(br.Alpha) && near(br.Alpha(1, :), point.Alpha) && near(br.U(1, :), point.U);
+end
+
+function text = unreached(branch)
+% The status when the run for a BP of the switched branch BRANCH did not
+% switch at it.
+text = sprintf("This branch point cannot be reached this way: the run from a point " ...
+    + "of branch %d did not switch at it. Start a run at a point of this branch, " ...
+    + "then click its BP.", branch);
 end
 
 function tf = sameDrawing(a, b)

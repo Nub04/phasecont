@@ -98,6 +98,87 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        % ---- the next switch of a cascade ----
+
+        function aBpOfASwitchedBranchReachesTheNextBranch(testCase)
+            [st, r] = testCase.firstBranch(testCase.Prey, [0 0], [-1 3]);
+            testCase.switchAt(r, 1, 0);
+            testCase.assertNumElements(r.Branches, 3, st.Status);
+            testCase.clickBp(r, 3, 1);
+            testCase.verifySubstring(st.Status, "switches at this BP");
+            testCase.runIt(r);
+            testCase.assertNumElements(r.Branches, 5, st.Status);
+            br = r.Branches{5};
+            testCase.verifyGreaterThan(max(abs(br.U(:, 2))), 0.1, st.Status);
+            testCase.verifyEqual(br.Alpha(1), 1, AbsTol = 1e-8);
+            testCase.verifyEqual(br.U(1, :), [1 0], AbsTol = 1e-8);
+            call = r.BranchCalls{5};
+            testCase.verifyClass(call{2}, "phasecont.Point");
+            testCase.verifyEqual(string(testCase.option(call, "Switch")), "BP1");
+            testCase.verifyEmpty(testCase.option(call, "Params"));
+        end
+
+        function theScriptAndTheSessionHoldTheCallThatRan(testCase)
+            [st, r] = testCase.firstBranch(testCase.Cascade, [0 0], [-1 2]);
+            testCase.switchAt(r, 1, 0);
+            testCase.switchAt(r, 3, 0.5);
+            testCase.assertNumElements(r.Branches, 5, st.Status);
+            testCase.verifyGreaterThan(max(abs(r.Branches{5}.U(:, 2))), 0.5, st.Status);
+            txt = phasecont.app.StudioScript.text(st);
+            out = StudioRunHuntTest.evalScript(char(txt));
+            for k = 1:5
+                testCase.verifyTrue(isequaln(out.branches{k}.Alpha, r.Branches{k}.Alpha) ...
+                    && isequaln(out.branches{k}.U, r.Branches{k}.U), "branch " + k);
+            end
+            t = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            file = fullfile(string(t.Folder), "cascade.pcsession");
+            st.saveSession(file);
+            res = phasecont.session.replay(file);
+            testCase.verifyTrue(all([res.Pass]));
+            % A branch of a session file keeps no run to repeat.
+            r.loadBranches(r.Branches);
+            testCase.clickBp(r, 3, 0.5);
+            testCase.verifySubstring(st.Status, "a session file does not keep how this");
+        end
+
+        function aThreeStepCascadeIsReachedByClicking(testCase)
+            [st, r] = testCase.firstBranch(testCase.Cascade3, [0 0 0], [-1 2]);
+            testCase.switchAt(r, 1, 0);
+            testCase.switchAt(r, 3, 0.5);
+            testCase.switchAt(r, 5, 0.8);
+            testCase.assertNumElements(r.Branches, 7, st.Status);
+            testCase.verifyGreaterThan(max(abs(r.Branches{7}.U(:, 3))), 0.5, st.Status);
+            testCase.verifyEqual(r.Branches{7}.Alpha(1), 0.8, AbsTol = 1e-8);
+        end
+
+        function aBpOnTheOtherHalfOfASwitchedBranch(testCase)
+            [st, r] = testCase.open(testCase.Cascade);
+            r.setState([0 0]);
+            r.setFree("r");
+            r.setBounds([-1 2]);
+            r.setDirection(-1);
+            st.Plane.setParameter("r", 1.5);
+            r.setState([0 0]);
+            testCase.runIt(r);
+            testCase.switchAt(r, 1, 0);
+            testCase.assertLessThan(min(r.Branches{3}.U(:, 1)), -0.5, st.Status);
+            testCase.switchAt(r, 3, 0.5);
+            testCase.assertNumElements(r.Branches, 5, st.Status);
+            testCase.verifyGreaterThan(max(abs(r.Branches{5}.U(:, 2))), 0.5, st.Status);
+            testCase.verifyEqual(r.Branches{5}.U(1, :), [-sqrt(0.5) 0], AbsTol = 1e-8);
+        end
+
+        function aBpThatTheRunDoesNotReachIsSaidAndNothingIsKept(testCase)
+            [st, r] = testCase.firstBranch(testCase.Prey, [0 0], [-1 3]);
+            testCase.switchAt(r, 1, 0);
+            testCase.clickBp(r, 3, 1);
+            r.setBounds([-1 0.9]);
+            testCase.runIt(r);
+            testCase.verifyNumElements(r.Branches, 3);
+            testCase.verifySubstring(st.Status, "cannot be reached this way");
+            testCase.verifySubstring(st.Status, "click its BP");
+        end
+
         % ---- clicks while another job goes ----
 
         function closingTheWindowDuringAFitPrintsNothing(testCase)
