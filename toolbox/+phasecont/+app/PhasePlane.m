@@ -3154,10 +3154,15 @@ classdef PhasePlane < handle
             % What the Points list holds, for its tooltip and the opening
             % status.
             what = "equilibria";
+            one = "equilibrium";
             if app.Model.IsMap
                 what = "fixed points";
+                one = "fixed point";
             end
             text = "Points lists the " + what + " inside the window.";
+            if isempty(app.AutoEquilibria) && isempty(app.AutoSingular)
+                text = "The search found no " + one + " inside the window.";
+            end
             if app.lineText() ~= ""
                 text = text + " " + app.lineText();
             end

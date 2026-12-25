@@ -210,6 +210,23 @@ classdef StudioPlaneLastRoundTest < matlab.unittest.TestCase
             testCase.verifyEqual(p.Window, [-1.5 1.5 -1.5 1.5]);
             testCase.verifySubstring(join(p.Notes), "Not used: @ xmin, xmax, ymin, ymax, zmin, zmax");
         end
+
+        % ---- the status lines ----
+
+        function theOpeningStatusSaysWhenNoEquilibriumWasFound(testCase)
+            st = phasecont.app.Studio(Visible = "off");
+            testCase.addTeardown(@() delete(st));
+            st.openEdited(testCase.model("x'=1" + newline + "y'=x" + newline ...
+                + "init x=0,y=0" + newline + "done" + newline), true);
+            testCase.verifySubstring(st.Plane.Status, "The search found no equilibrium inside the window.");
+            testCase.verifyFalse(contains(st.Plane.Status, "Points lists"), st.Plane.Status);
+            b = testCase.one(st, "pc-btn-reset");
+            b.ButtonPushedFcn(b, struct());
+            testCase.verifySubstring(st.Plane.Status, "The search found no equilibrium inside the window.");
+            st.openEdited(testCase.model("x(t+1)=x+1" + newline + "y(t+1)=y" + newline ...
+                + "init x=0,y=0" + newline + "done" + newline), true);
+            testCase.verifySubstring(st.Plane.Status, "The search found no fixed point inside the window.");
+        end
     end
 end
 
