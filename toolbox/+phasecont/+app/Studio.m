@@ -547,7 +547,8 @@ classdef Studio < handle
             % when the window has no room for both.
             beside = ~open || (mode == "wide" && w - left - right - 2 * gap ...
                 - gap - column - side - 24 >= app.MinAxesWidth);
-            if beside && live && numel(app.Plane.Model.Variables) > 2
+            if beside && live && isvalid(app.Plane.Model) ...
+                    && numel(app.Plane.Model.Variables) > 2
                 % With three variables or more a cell of the Type column of
                 % the Points list holds more than the type: the column takes
                 % up to 420 pixels while the plane keeps 600.
