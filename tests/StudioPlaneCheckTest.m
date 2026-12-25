@@ -60,6 +60,20 @@ classdef StudioPlaneCheckTest < matlab.unittest.TestCase
             testCase.verifyEmpty(p.Figure.WindowButtonUpFcn);
         end
 
+        function everyRunLineKeepsItsRunThroughARedraw(testCase)
+            [~, p] = testCase.open(["x'=y" "y'=-x-0.2*y" "init x=1,y=0"]);
+            p.addTrajectory(0.5, 0.5);
+            p.addTrajectory(-1, 0.2);
+            p.refreshTheme();
+            lines = findobj(p.Axes, "Tag", "pc-trajectory");
+            testCase.assertNumElements(lines, numel(p.Items));
+            for h = reshape(lines, 1, [])
+                run = getappdata(h, "pcRun");
+                testCase.assertClass(run, "phasecont.Trajectory");
+                testCase.verifyEqual([h.XData(1) h.YData(1)], run.X(1, :));
+            end
+        end
+
         function theWheelOfThePlaneLeavesTheOtherViewsTheirZoom(testCase)
             [st, p] = testCase.open(["x'=y" "y'=-x-0.2*y" "init x=1,y=0"]);
             testCase.assertNotEmpty(p.Figure.WindowScrollWheelFcn);

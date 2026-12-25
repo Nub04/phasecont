@@ -4332,12 +4332,15 @@ classdef PhasePlane < handle
             if app.View == "delay"
                 return
             end
+            old = numel(app.Axes.Children);
             app.drawShapes(it);
             if isa(it, "phasecont.Trajectory")
                 % The Time tab gives a run the color it has here: each new
-                % line of a run keeps the run.
-                for h = reshape(findobj(app.Axes, "-regexp", "Tag", "^pc-(trajectory|cobweb)$"), 1, [])
-                    if ~isappdata(h, "pcRun")
+                % line of a run keeps the run. The newest children come
+                % first; only those are read, not every line of every run.
+                made = app.Axes.Children;
+                for h = reshape(made(1:numel(made) - old), 1, [])
+                    if any(strcmp(h.Tag, {'pc-trajectory', 'pc-cobweb'}))
                         setappdata(h, "pcRun", it);
                     end
                 end
