@@ -42,12 +42,12 @@ struct Mark {
 const SAME_PLACE: f64 = 1e-3;
 
 /// The text of each mark's node: the labels of all the marks at its place, at the first of them,
-/// and `None` for the others. Also whether any node names more than one label.
+/// and `None` for the others.
 fn joined_labels(
     series: &[Series],
     marks: &[Mark],
     places: &[(String, String)],
-) -> (Vec<Option<String>>, bool) {
+) -> Vec<Option<String>> {
     let reach = |all: &mut dyn Iterator<Item = f64>| {
         let (lo, hi) = all.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
             (lo.min(v), hi.max(v))
@@ -79,17 +79,15 @@ fn joined_labels(
         }
     }
     let mut out = vec![None; marks.len()];
-    let mut joined = false;
     for (_, _, i, names) in firsts {
         let names: Vec<String> = names
             .into_iter()
             .filter(|n| !n.is_empty())
             .map(label)
             .collect();
-        joined |= names.len() > 1;
         out[i] = Some(names.join(", "));
     }
-    (out, joined)
+    out
 }
 
 pub(crate) fn render(mut obj: Object) -> Result<Rendered, LatexError> {
@@ -143,8 +141,7 @@ pub(crate) fn render(mut obj: Object) -> Result<Rendered, LatexError> {
     // Marks at one place get one node, "BP, LP": each label once, in the order of the marks, as
     // the diagram of Studio writes them.
     let places: Vec<(String, String)> = marks.iter().map(|m| (fmt(m.x), fmt(m.y))).collect();
-    let (nodes, joined) = joined_labels(&series, &marks, &places);
-    let mut nodes = nodes.into_iter();
+    let mut nodes = joined_labels(&series, &marks, &places).into_iter();
     let data_name = |i: usize| format!("{}-s{}.dat", basename.as_deref().unwrap_or(""), i + 1);
 
     let mut body = String::new();
@@ -162,17 +159,13 @@ pub(crate) fn render(mut obj: Object) -> Result<Rendered, LatexError> {
     let points: usize = series.iter().map(|s| s.x.len()).sum();
     let note_at = body.len();
     let mut chars = 0usize;
-    // With the default clip mode a label at the right edge is cut, so LPC would print as LP.
+    // With the default clip mode pgfplots cuts a label at the edge of the axis: LPC would print as
+    // LP, and a joined label would lose whole names.
     body.push_str("\\begin{tikzpicture}\n\\begin{axis}[\n  clip mode=individual,\n");
     body.push_str(&format!("  xlabel={{{}}},\n", label(&xlabel)));
     body.push_str(&format!("  ylabel={{{}}},\n", label(&ylabel)));
     if let Some(t) = &title {
         body.push_str(&format!("  title={{{}}},\n", label(t)));
-    }
-    if joined {
-        // Without it pgfplots cuts a node at the edge of the axis, and a joined label loses
-        // whole names there.
-        body.push_str("  clip mode=individual,\n");
     }
     body.push_str("]\n");
 
