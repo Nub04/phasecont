@@ -308,12 +308,15 @@ impl Ctx<'_> {
     }
 
     /// Whether the pair `r`, which is below the floor of the whole linearization at `x`, is a
-    /// pair of one group of coupled equations and above the floor of that group: `factor` times
-    /// the size of the group's own matrices, or `factor` where that is zero. False when all the
-    /// equations are one group, and when the linearization fails.
+    /// pair of one group of coupled equations: above the floor of that group (`factor` times the
+    /// size of the group's own matrices, or `factor` where that is zero), and the group's own
+    /// count of unstable roots differs at the two `ends` of the bracket, the offsets along `v`
+    /// from `xk`. False when all the equations are one group, and when the linearization fails.
     fn pair_of_a_group(
         &mut self,
         x: &[f64],
+        [xk, v]: [&[f64]; 2],
+        ends: [f64; 2],
         r: CharRoot,
         factor: f64,
     ) -> Result<bool, EngineError> {
@@ -347,10 +350,36 @@ impl Ctx<'_> {
                 .iter()
                 .any(|m| m.im.abs() > floor && (m.re - r.re).hypot(m.im.abs() - w) <= 0.5 * w)
             {
-                return Ok(true);
+                // The floor alone does not show a crossing: where rounding of the whole system
+                // moves its count, a pair of this group that crosses nothing can lead.
+                let mut counts = [None; 2];
+                for (n_u, h) in counts.iter_mut().zip(ends) {
+                    if let Some(at) = self.correct_at(xk, v, h)? {
+                        *n_u = self.group_count(&at, group)?;
+                    }
+                }
+                if matches!(counts, [Some(a), Some(b)] if a != b) {
+                    return Ok(true);
+                }
             }
         }
         Ok(false)
+    }
+
+    /// The count of unstable roots of the equations of `group` alone at `x = (u, alpha)`, or
+    /// `None` where the linearization or the root search of the group fails.
+    fn group_count(&mut self, x: &[f64], group: &[usize]) -> Result<Option<usize>, EngineError> {
+        let n = x.len() - 1;
+        let mut p = self.setup.params.clone();
+        p[self.setup.free] = x[n];
+        let lin = match linearize(self.m, &x[..n], &p) {
+            Ok(lin) => lin,
+            Err(e) if e.is_call_limit() || e == EngineError::Cancelled => return Err(e),
+            Err(_) => return Ok(None),
+        };
+        self.check_cancel()?;
+        let found = characteristic_roots(&block(&lin, group), self.roots);
+        Ok(group_roots(found)?.map(|set| count(&set)))
     }
 
     /// `X(h)`: the solution of `G = 0` on the hyperplane `v^T (X - xk) = h`, or `None` when
@@ -700,7 +729,11 @@ pub fn continue_equilibrium(
             // The pair at `+-i omega` that crosses, when the lead root is one.
             let pair = match lead {
                 Some(r) if r.im.abs() > size * factor => Some(r),
-                Some(r) if r.im != 0.0 => ctx.pair_of_a_group(&x_end, r, factor)?.then_some(r),
+                Some(r) if r.im != 0.0 => {
+                    let ends = [b.lo - near, b.hi + near];
+                    ctx.pair_of_a_group(&x_end, [xk, &v], ends, r, factor)?
+                        .then_some(r)
+                }
                 _ => None,
             };
             match pair {

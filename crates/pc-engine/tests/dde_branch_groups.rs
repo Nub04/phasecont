@@ -145,3 +145,41 @@ fn a_double_zero_root_beside_a_fast_state_is_no_hopf_point() {
         }
     }
 }
+
+// Where a very fast state lets rounding change the count of unstable roots, the root with the
+// smallest positive real part can be one of a slow group that crosses nothing there: it is no
+// Hopf point, since the count of that group alone is the same on both sides.
+#[test]
+fn a_group_that_crosses_nothing_gives_no_hopf_point() {
+    for (law, h) in [
+        ("(a-1)*x-y+delay(y,1)", 0.037),
+        ("(a-1)*x-y+delay(y,1)", 0.1),
+        ("(a-1)*x+(delay(y,1)-y)*2", 0.037),
+    ] {
+        let src = format!("par a=0.5\nx'=y\ny'={law}\nf'=-1e12*f\ndone\n");
+        let mut map = SourceMap::new();
+        let top = map.add("t.ode", &src);
+        let l = load(top, &mut map, &mut MapLoader::new());
+        let mut m = build_dde(&l.expanded, &l.info, Evaluator::Jit).expect("model builds");
+        let setup = EpSetup::new(0, vec![0.5], vec![0.0; 3]);
+        let ro = RootOptions {
+            n: 20,
+            re_min: -1.5,
+        };
+        let opts = Options {
+            h0: h,
+            hmax: h,
+            bounds: (0.4, 1.6),
+            max_steps: 200,
+            direction: 1.0,
+            ..Options::default()
+        };
+        let b = dde_continue_equilibrium(&mut m, &setup, &ro, &opts, &AtomicBool::new(false))
+            .expect("branch");
+        let found: Vec<_> = b.specials.iter().map(|s| (s.label, s.alpha)).collect();
+        assert!(
+            found.iter().all(|(label, _)| *label != "H"),
+            "{law}, h = {h}: {found:?}"
+        );
+    }
+}
