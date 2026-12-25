@@ -100,9 +100,12 @@ function r = fit(m, x0, P, t, Y, options)
 %   since they can step over a short event.
 %
 %   A stop on the step test can leave a parameter unmoved when the observed
-%   variables differ very much in size, such as 1e7 to 1. Then the fit warns
-%   phasecont:fit:stoppedShort and names it; the estimates are as they are.
-%   A smaller StepTol lets the fit go on.
+%   variables differ very much in size, such as 1e7 to 1. A stop on the
+%   gradient test can do so too: GradTol is compared with J'*f as it is, so it
+%   is met early by data of small size, such as 1e-6. Then the fit warns
+%   phasecont:fit:stoppedShort and names the parameter; the estimates are as
+%   they are. A smaller StepTol or GradTol lets the fit go on, and a model
+%   with observed variables of similar size avoids it.
 %
 %   With Rtol and Atol a model that uses t takes steps of at most
 %   (T(end) - T0)/2000, as phasecont.ensemble does. MaxStep is not an
@@ -349,9 +352,11 @@ for k = 1:K
     results{k} = resultFields(S{k}, ctx, obsNames, t, nObs);
 end
 [dead, weak] = dataChecks(ctx, results);
-coarse = coarseEstimates(ctx, results, dead, weak);
+[coarse, finer] = coarseEstimates(ctx, results, dead, weak);
+judged = judgingJacobians(ctx, results, finer, stepTol);
 for k = 1:K
-    [results{k}.Warnings, ids{k}] = fitWarnings(results{k}, dead{k}, weak{k}, coarse{k}, ctx, stepTol);
+    [results{k}.Warnings, ids{k}] = fitWarnings(results{k}, judged{k}, dead{k}, weak{k}, ...
+        coarse{k}, ctx, stepTol);
 end
 failed = cellfun(@(s) s.stop == "failed", S);
 if ~given
@@ -394,19 +399,14 @@ for k = 1:numel(texts)
 end
 end
 
-function [texts, ids] = fitWarnings(v, dead, weak, coarse, ctx, stepTol)
+function [texts, ids] = fitWarnings(v, J, dead, weak, coarse, ctx, stepTol)
 % What to warn about the result fields V: the parameters DEAD that the data
 % do not depend on and WEAK that they cannot tell apart, or else the
 % parameters COARSE that a more accurate solution moves, and a parameter
-% that a stop on the step test left far from where the data point. The last
-% is judged by the undamped Gauss-Newton move from the estimate, the least
-% squares solution of J*d = -f with the columns of J at length 1. At a
-% minimum it is about zero; here the damping, sized by the largest column,
-% kept a step short.
-largeMove = 0.01;   % of abs(q) + StepTol
+% that a stop on the step or the gradient test left far from where the data
+% point, which stoppedShort judges with the Jacobian J.
 texts = strings(0, 1);
 ids = strings(0, 1);
-J = v.Jacobian;
 if any(dead)
     one = ["estimate is" "it"];
     if nnz(dead) > 1
@@ -433,8 +433,94 @@ if any(coarse)
         rtol, strjoin(v.Fit(coarse), ", "), rtol, atol);
     ids = "phasecont:fit:inaccurate";
 end
+late = stoppedShort(J, v, ctx, stepTol);
+% A step stop with estimates that a more accurate solution moves is the noise
+% of the step sizes in J, which the warning above has named, and not observed
+% variables of different size.
+if any(late) && ~(v.Stop == "step" && any(coarse) && ~sizesApart(ctx))
+    if v.Stop == "step"
+        why = "Observed variables of very different size do this. Set a smaller StepTol, " ...
+            + "such as 1e-14, or rescale them in the model, and fit again.";
+    else
+        why = "GradTol is compared with the gradient as it is, so data of small size meet " ...
+            + "it early. Set a much smaller GradTol, such as 1e-30, or rescale the model " ...
+            + "and the data so that the observed variables are of similar size, and fit again.";
+    end
+    texts = ["The fit stopped on its " + v.Stop + " test, but the data still move " ...
+        + strjoin(v.Fit(late), ", ") + ": the estimate may be far from the best one. " ...
+        + why; texts];
+    ids = ["phasecont:fit:stoppedShort"; ids];
+end
+end
+
+function J = judgingJacobians(ctx, results, finer, stepTol)
+% The Jacobian of every start that stoppedShort reads: that of the result, or
+% the one of FINER where coarseEstimates took it. With Rtol and Atol a change
+% of any parameter changes the steps, so a column can be noise. It can hide a
+% parameter, as where observed variables differ much in size and the noise of
+% one covers another, and it can show a move that is not there. In the first
+% case, and before a parameter is named, the Jacobian is taken with fixed
+% steps, one ensemble call for all starts, where those give the curve of the
+% fit.
+steps = 4000;     % of Runge-Kutta 4 from T0 to the last time
+margin = 100;     % times the tolerances, between the two curves
+K = numel(results);
+J = finer;
+for k = 1:K
+    if isempty(J{k})
+        J{k} = results{k}.Jacobian;
+    end
+end
+if any(strcmp(ctx.method(1:2:end), 'Dt'))
+    return
+end
+differ = sizesApart(ctx);
+use = false(1, K);
+blocks = cell(1, K);
+etas = cell(1, K);
+for k = 1:K
+    v = results{k};
+    if any(v.Stop == ["step" "gradient"]) && ~isempty(v.Jacobian) ...
+            && (differ || any(stoppedShort(J{k}, v, ctx, stepTol)))
+        [blocks{k}, etas{k}] = perturb(ctx, v.Estimate);
+        use(k) = true;
+    end
+end
+if ~any(use)
+    return
+end
+pm = [blocks{use}];
+res = phasecont.ensemble(ctx.m, repmat(ctx.x0, 1, size(pm, 2)), pm, ctx.tspan, ...
+    "Backend", "cpu", "Precision", "double", ...
+    "Dt", (ctx.tspan(end) - ctx.tspan(1)) / steps);
+at = 0;           % members of the starts before this one
+for k = find(use)
+    ev = unpack(ctx, res, at, etas{k});
+    at = at + numel(etas{k}) + 1;
+    if ev.ok0 && all(ev.okJ) && sameCurve(ctx, ev.model, results{k}.Fitted, margin)
+        J{k} = ev.J;
+    end
+end
+end
+
+function yes = sameCurve(ctx, model, fitted, margin)
+% Whether the curve MODEL is within MARGIN times Rtol and Atol of FITTED in
+% every observed variable.
+yes = all(max(abs(model - fitted), [], 1) <= margin ...
+    * (tolerance(ctx, "Rtol") * max(abs(fitted), [], 1) + tolerance(ctx, "Atol")));
+end
+
+function late = stoppedShort(J, v, ctx, stepTol)
+% The parameters that a stop on the step or the gradient test left far from
+% where the data point, judged by the undamped Gauss-Newton move from the
+% estimate. At a minimum it is about zero. The damping, sized by the largest
+% column, can keep a step short, and GradTol is compared with J'*f as it is,
+% which is small for data of small size.
+largeMove = 0.01;   % of abs(q) + StepTol
+late = false(numel(v.Estimate), 1);
 f = v.Residual(:);
-if v.Stop ~= "step" || isempty(J) || ~all(isfinite(J), "all") || ~all(isfinite(f))
+if ~any(v.Stop == ["step" "gradient"]) || isempty(J) || ~all(isfinite(J), "all") ...
+        || ~all(isfinite(f))
     return
 end
 move = gaussNewton(J, f);
@@ -445,13 +531,13 @@ end
 % part of the size FdScale that the step test and double precision can see.
 late = abs(move) > largeMove * (abs(v.Estimate) + stepTol) ...
     & abs(move) > max(stepTol, sqrt(eps)) * ctx.fdScale;
-if any(late)
-    texts = ["The fit stopped on its step test, but the data still move " ...
-        + strjoin(v.Fit(late), ", ") + ": the estimate may be far from the best one. " ...
-        + "Observed variables of very different size do this. Set a smaller StepTol, " ...
-        + "such as 1e-14, or rescale them in the model, and fit again."; texts];
-    ids = ["phasecont:fit:stoppedShort"; ids];
 end
+
+function yes = sizesApart(ctx)
+% Whether the observed variables differ much in size.
+apart = 1e3;    % the largest over the smallest size of an observed variable
+sizes = max(abs(ctx.Y), [], 1);
+yes = max(sizes) > apart * min(sizes);
 end
 
 function move = gaussNewton(J, f)
@@ -464,20 +550,22 @@ if all(d > 0)
 end
 end
 
-function coarse = coarseEstimates(ctx, results, dead, weak)
+function [coarse, finer] = coarseEstimates(ctx, results, dead, weak)
 % The parameters of every start that are not at a best fit of a more accurate
 % solution, that of checkTolerances. The solver sees a jump in t at
 % single stages of a step, so a short pulse can be wrong by far more than the
 % tolerances, and the forward difference of the fit can be noise of its step
 % sizes; both can end a fit away from the best estimates, with a small cost.
 % So the solution and the Jacobian are taken once more, one ensemble call for
-% all starts, only for a model with a switch in t.
+% all starts, only for a model with a switch in t. FINER holds the Jacobian of
+% that solution for each start that was checked.
 difference = 1e-3;    % relative step of the forward difference of the check
 part = 0.01;          % of abs(q): a larger move is reported
 least = 1e-4;         % of FdScale: an estimate near 0 is no size
 nf = numel(ctx.fitNames);
 K = numel(results);
 coarse = repmat({false(nf, 1)}, 1, K);
+finer = cell(1, K);
 if ~ctx.switched
     return
 end
@@ -521,6 +609,7 @@ for k = find(use)
     if ~(ev.ok0 && all(ev.okJ) && all(isfinite(ev.J), "all"))
         continue
     end
+    finer{k} = ev.J;
     move = gaussNewton(ev.J, ev.resid);
     if ~isempty(move)
         coarse{k} = abs(move) > part * abs(results{k}.Estimate) & abs(move) > least * ctx.fdScale;

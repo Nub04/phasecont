@@ -257,6 +257,53 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
             end
         end
 
+        function aParameterOfASmallStateThatStayedIsNamed(testCase)
+            % GradTol is compared with the gradient as it is, and with Rtol
+            % and Atol the column of c is noise of the large state.
+            m = testCase.model(testCase.Two);
+            t = (0.1:0.1:3).';
+            cases = {
+                [1; 1e-6], {"Dt", 0.01}, "gradient"
+                [1; 1e-6], {"Rtol", 1e-9, "Atol", 1e-15}, "gradient"
+                [1e6; 1e-6], {"Rtol", 1e-9, "Atol", 1e-18}, "step"
+                };
+            for i = 1:size(cases, 1)
+                [x0, method, test] = cases{i, :};
+                Y = x0.' .* exp(-t * [1 2]);
+                r = testCase.verifyWarning(@() testCase.fitOf(m, x0, struct(a = 1.3, c = 2.5), ...
+                    t, Y, ["a" "c"], "Observe", ["x" "y"], method{:}), ...
+                    "phasecont:fit:stoppedShort", "case " + i);
+                testCase.verifyEqual(r.Estimate(2), 2.5, "RelTol", 1e-2, "case " + i);
+                testCase.verifySubstring(strjoin(r.Warnings), ...
+                    "its " + test + " test, but the data still move c", "case " + i);
+            end
+            % What the warnings say works: a smaller GradTol, or a model
+            % whose states are of one size.
+            Y = [exp(-t) 1e-6 * exp(-2 * t)];
+            r = testCase.verifyWarningFree(@() phasecont.fit(m, [1; 1e-6], struct(a = 1.3, c = 2.5), ...
+                t, Y, Fit = ["a" "c"], Observe = ["x" "y"], T0 = 0, Dt = 0.01, FdStep = 1e-7, ...
+                FdScale = 1, Tau = 1e-3, GradTol = 1e-30, StepTol = 1e-10, MaxIter = 100));
+            testCase.verifyEqual(r.Estimate, [1; 2], "RelTol", 1e-6);
+            r = testCase.verifyWarningFree(@() testCase.fitOf(m, [1; 1], struct(a = 1.3, c = 2.5), ...
+                t, exp(-t * [1 2]), ["a" "c"], "Observe", ["x" "y"], "Rtol", 1e-9, "Atol", 1e-12));
+            testCase.verifyEqual(r.Estimate, [1; 2], "RelTol", 1e-6);
+        end
+
+        function rightFitsOfStatesOfDifferentSizeStaySilent(testCase)
+            m = testCase.model(testCase.Two);
+            t = (0.1:0.1:3).';
+            for x0 = [1 1; 1 1e-3; 1e4 1; 1e6 1e-6; 1e-6 1e-6].'
+                Y = x0.' .* exp(-t * [1 2]);
+                for method = {{"Dt", 0.01}, {"Rtol", 1e-9, "Atol", 1e-12 * min(x0)}}
+                    how = method{1};
+                    r = testCase.verifyWarningFree(@() testCase.fitOf(m, x0, struct(a = 1, c = 2), ...
+                        t, Y, ["a" "c"], "Observe", ["x" "y"], how{:}), ...
+                        mat2str(x0) + " " + how{1});
+                    testCase.verifyEqual(r.Estimate, [1; 2], "RelTol", 1e-6);
+                end
+            end
+        end
+
         function everyStartHasTheWarningsOfAFitFromItAlone(testCase)
             % The runs of the two checks are one call for all starts.
             two = testCase.model(testCase.Two);
