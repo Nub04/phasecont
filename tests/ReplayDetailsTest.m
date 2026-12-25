@@ -86,6 +86,42 @@ classdef ReplayDetailsTest < matlab.unittest.TestCase
             testCase.verifyTrue(r.Identical && r.Pass);
         end
 
+        function aCancelledRunPassesOnThePointsItStored(testCase)
+            [S, header, model] = testCase.hopfSession();
+            n = size(S.Records{1}.Points{1}, 2);
+            at = testCase.hopfIndex(S.Records{1}.Json);
+            % Before the Hopf point, just after it and all points.
+            for k = [at - 1, at + 2, n]
+                file = testCase.cancelled(S, header, model, k, @(rows) rows);
+                r = testCase.verifyWarning(@() phasecont.session.replay(file), ...
+                    "phasecont:session:cancelledRun");
+                testCase.verifyTrue(r.Pass && r.Identical, "at " + k);
+                testCase.verifyTrue(r.LabelsMatch && r.StopMatch);
+                testCase.verifyEqual(r.Rows.Stored, k);
+                testCase.verifyEqual(r.Rows.New, k);
+            end
+        end
+
+        function aCancelMayCutTheLastStepShort(testCase)
+            [S, header, model] = testCase.hopfSession();
+            file = testCase.cancelled(S, header, model, 6, @(rows) bumped(rows, 6));
+            [r, msg] = testCase.replayWithMessage(file);
+            testCase.verifyTrue(r.Pass);
+            testCase.verifyFalse(r.Identical);
+            testCase.verifySubstring(msg, "5 stored points compared");
+            % A point before the last one still counts.
+            file = testCase.cancelled(S, header, model, 6, @(rows) bumped(rows, 5));
+            r = testCase.replayWithMessage(file);
+            testCase.verifyFalse(r.Pass);
+        end
+
+        function aCancelledRunWithNothingStoredDoesNotPass(testCase)
+            [S, header, model] = testCase.hopfSession();
+            file = testCase.cancelled(S, header, model, 0, @(rows) rows);
+            [r, msg] = testCase.replayWithMessage(file);
+            testCase.verifyFalse(r.Pass);
+            testCase.verifySubstring(msg, "0 stored points");
+        end
     end
 
     methods
@@ -106,6 +142,40 @@ classdef ReplayDetailsTest < matlab.unittest.TestCase
         end
 
 
+        function [r, msg] = replayWithMessage(~, file)
+            lastwarn("");
+            r = phasecont.session.replay(file);
+            msg = string(lastwarn);
+        end
+
+        function at = hopfIndex(~, json)
+            st = jsondecode(json);
+            at = st.branches(1).specials(1).index;
+        end
+
+        function file = cancelled(testCase, S, header, model, n, edit)
+            % The session as if its run had been cancelled after N points.
+            rec = S.Records{1};
+            json = regexprep(rec.Json, '"state":"[a-z]+"', '"state":"cancelled"', "once");
+            json = regexprep(json, '"stop":"[A-Za-z]+"', '"stop":"Cancelled"', "once");
+            json = regexprep(json, '"points":\d+', '"points":' + string(n), "once");
+            points = {edit(rec.Points{1}(:, 1:n))};
+            specials = rec.Specials;
+            if testCase.hopfIndex(rec.Json) >= n
+                specials = {zeros(size(specials{1}, 1), 0)};
+                json = regexprep(json, '"specials":\[[^\[\]]*\]', '"specials":[]');
+            end
+            f = struct("Kind", rec.Kind, "Problem", rec.Problem, ...
+                "U0", rec.U0, "P", rec.P, "ModelSha", rec.ModelSha, ...
+                "Type", rec.Type, "Free", rec.Free, "Grid", rec.Grid, ...
+                "N", rec.N, "Json", json, "Points", {points}, ...
+                "Specials", {specials}, "Stride", rec.Stride);
+            S.Records{1} = phasecont.internal.RunRecord(f);
+            file = fullfile(testCase.Dir, "cancelled" + n + ".pcsession.json");
+            phasecont.internal.sessionCodec.writeFile(file, header, model, ...
+                S.Records, S.Items);
+        end
+
         function file = changed(testCase, S, header, model, json, name)
             % The session with JSON as the stored status of its first run.
             rec = S.Records{1};
@@ -122,3 +192,6 @@ classdef ReplayDetailsTest < matlab.unittest.TestCase
     end
 end
 
+function rows = bumped(rows, k)
+rows(2, k) = rows(2, k) + 0.5;
+end

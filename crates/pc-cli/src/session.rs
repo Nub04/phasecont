@@ -984,6 +984,125 @@ struct StatusCheck {
     details: bool,
 }
 
+/// A run that was cancelled holds the first points of its branch, and the rerun goes on to the
+/// end: cuts the rerun down to what the file holds, so that the two compare. A branch that
+/// stopped for another reason before the cancel stays whole. The last stored point of a
+/// cancelled branch can come from a step that the cancel cut short, so it may differ, and so
+/// may a special point found at it or left unrefined. Returns how many stored points are
+/// compared and a note for each last point that is not.
+fn cut_to_stored(
+    stored: &Value,
+    rec: &RunRec,
+    status: &mut Value,
+    new: &mut Executed,
+    tol: f64,
+) -> (usize, Vec<String>) {
+    let (mut compared, mut notes) = (0, Vec::new());
+    let empty = Vec::new();
+    let branches = stored["branches"].as_array().unwrap_or(&empty);
+    status["state"] = stored["state"].clone();
+    if let Some(fresh) = status["branches"].as_array_mut() {
+        fresh.truncate(branches.len());
+    }
+    new.rows.truncate(branches.len());
+    new.specials.truncate(branches.len());
+    for (b, (old, rows)) in branches.iter().zip(&rec.rows).enumerate() {
+        let n = rows.rows();
+        let cols = rows.cols();
+        compared += n;
+        if old["stop"] != "Cancelled"
+            || new
+                .rows
+                .get(b)
+                .is_none_or(|r| r.rows() < n || r.cols() != cols)
+        {
+            continue;
+        }
+        let mut data = new.rows[b].data()[..n * cols].to_vec();
+        if n > 0 {
+            let last = (n - 1) * cols;
+            let mut acc = Acc::new();
+            acc.add(
+                "",
+                &Block::row(rows.data()[last..].to_vec()),
+                &Block::row(data[last..].to_vec()),
+            );
+            if acc.max_rel > tol {
+                data[last..].copy_from_slice(&rows.data()[last..]);
+                compared -= 1;
+                notes.push(format!(
+                    "branch {}: the last stored point differs and is not compared, as a \
+                     cancel can cut its step short",
+                    b + 1
+                ));
+            }
+        }
+        new.rows[b] = Block::new(n, cols, data);
+        cut_specials(old, &rec.specials, status, new, b, n);
+        let branch = &mut status["branches"][b];
+        branch["points"] = json!(n);
+        branch["stop"] = old["stop"].clone();
+        branch["warnings"] = old["warnings"].clone();
+    }
+    (compared, notes)
+}
+
+/// The special points of the cut branch `b` of `n` points: for each stored one the point of
+/// the rerun with its label and index, or the stored one where the cancel excuses it; a point
+/// that the rerun finds before the last stored point and the file lacks stays, and so fails.
+fn cut_specials(
+    old: &Value,
+    stored: &[Block],
+    status: &mut Value,
+    new: &mut Executed,
+    b: usize,
+    n: usize,
+) {
+    let (Some(was), Some(rows)) = (old["specials"].as_array(), stored.get(b)) else {
+        return;
+    };
+    let fresh = status["branches"][b]["specials"].as_array();
+    let (Some(fresh), Some(new_rows)) = (fresh, new.specials.get(b)) else {
+        return;
+    };
+    let cols = new_rows.cols();
+    if rows.rows() != was.len() || new_rows.rows() != fresh.len() || rows.cols() != cols {
+        return;
+    }
+    let row = |block: &Block, k: usize| block.data()[k * cols..(k + 1) * cols].to_vec();
+    let same = |x: &Value, y: &Value| x["label"] == y["label"] && x["index"] == y["index"];
+    // Found at the last stored point, or past it.
+    let late = |x: &Value| {
+        x["index"]
+            .as_u64()
+            .is_some_and(|i| i.saturating_add(1) >= n as u64)
+    };
+    let (mut list, mut data) = (Vec::new(), Vec::new());
+    for (k, s) in was.iter().enumerate() {
+        match fresh.iter().position(|f| same(f, s)) {
+            Some(j) if fresh[j]["refined"] == s["refined"] => {
+                list.push(fresh[j].clone());
+                data.extend(row(new_rows, j));
+            }
+            found => {
+                // The rerun drops an unrefined BP that is no branch point.
+                if found.is_some() || late(s) || (s["label"] == "BP" && s["refined"] == false) {
+                    list.push(s.clone());
+                    data.extend(row(rows, k));
+                }
+            }
+        }
+    }
+    for (j, f) in fresh.iter().enumerate() {
+        if !late(f) && !was.iter().any(|s| same(f, s)) {
+            list.push(f.clone());
+            data.extend(row(new_rows, j));
+        }
+    }
+    new.specials[b] = Block::new(list.len(), cols, data);
+    status["branches"][b]["specials"] = Value::Array(list);
+}
+
 /// What a branch says about its special points and its run apart from labels, indexes and the
 /// numbers of the blocks: the coefficients of each special point and the warnings. A value the
 /// file does not store (absent or null) is not compared.
@@ -1523,6 +1642,8 @@ fn replay_run(model: &ModelHandle<'_>, rec: &RunRec, index: usize, tol: f64) -> 
     let mut notes = Vec::new();
     // The rerun of a continuation, for the comparison without phase.
     let mut rerun = None;
+    // The number of stored points a cancelled run compares.
+    let mut cancelled = None;
     let (labels, stops, structure, details) = if let Some(stored) = &rec.result {
         match model.equilibrium(&rec.problem, rec.u0.data(), rec.p.data()) {
             Ok(new) => {
@@ -1539,9 +1660,20 @@ fn replay_run(model: &ModelHandle<'_>, rec: &RunRec, index: usize, tol: f64) -> 
         }
     } else {
         match model.run(&replay_problem(&rec.problem), rec.u0.data(), rec.p.data()) {
-            Ok(new) => {
+            Ok(mut new) => {
                 let stored_status: Value = serde_json::from_str(&rec.status).unwrap_or(Value::Null);
-                let new_status: Value = serde_json::from_str(&new.status).unwrap_or(Value::Null);
+                let mut new_status: Value =
+                    serde_json::from_str(&new.status).unwrap_or(Value::Null);
+                if stored_status["state"] == "cancelled" {
+                    let (compared, late) =
+                        cut_to_stored(&stored_status, rec, &mut new_status, &mut new, tol);
+                    cancelled = Some((compared, late.is_empty()));
+                    notes.push(match compared {
+                        0 => "cancelled run: no stored points to compare".to_owned(),
+                        n => format!("cancelled run: {n} stored points compared"),
+                    });
+                    notes.extend(late);
+                }
                 let c = compare_status(&stored_status, &new_status, &mut notes);
                 if rec.rows.len() != new.rows.len() {
                     notes.push(format!(
@@ -1609,6 +1741,10 @@ fn replay_run(model: &ModelHandle<'_>, rec: &RunRec, index: usize, tol: f64) -> 
         } else {
             report.message = format!("{}; without phase {}", report.message, differs.join("; "));
         }
+    }
+    if let Some((compared, last_compared)) = cancelled {
+        report.identical &= last_compared;
+        report.pass &= compared > 0;
     }
     report
 }

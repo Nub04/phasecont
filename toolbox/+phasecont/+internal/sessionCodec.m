@@ -127,6 +127,9 @@ classdef sessionCodec
                     "eig_re", enc(real(ev)), "eig_im", enc(imag(ev)));
                 return
             end
+            if nargin < 5
+                tol = 1e-8;
+            end
             nb = rec.branchCount();
             rows = cell(1, nb);
             sp = cell(1, nb);
@@ -662,8 +665,13 @@ classdef sessionCodec
             % branch count, the points of each branch (Structure); the stop
             % reasons (Stops), the special points' label and index (Labels)
             % and their coefficients and the warnings (Details).
+            % NEWJSON may be the decoded status.
             import phasecont.internal.sessionCodec
-            ns = phasecont.internal.Run.decode(char(newJson));
+            if isstruct(newJson)
+                ns = newJson;
+            else
+                ns = phasecont.internal.Run.decode(char(newJson));
+            end
             ss = phasecont.internal.Run.decode(char(storedJson));
             same = @(k) isequal(sessionCodec.pick(ns, k), sessionCodec.pick(ss, k));
             c = struct("Structure", same("kind") && same("n") && same("stride") ...
@@ -742,19 +750,141 @@ classdef sessionCodec
             end
         end
 
-        function c = compareRun(rec, points, specials, json)
+        function [points, specials, ns, compared, late] = cutToStored(rec, points, specials, ns, ss, tol)
+            % A run that was cancelled holds the first points of its
+            % branch, and the rerun goes on to the end: cut the rerun down
+            % to what the file holds, so that the two compare. A branch
+            % that stopped for another reason before the cancel stays
+            % whole. The last stored point of a cancelled branch can come
+            % from a step that the cancel cut short, so it may differ, and
+            % so may a special point found at it or left unrefined.
+            % COMPARED counts the stored points that are compared and LATE
+            % notes each last point that is not.
+            import phasecont.internal.sessionCodec
+            compared = 0;
+            late = strings(0, 1);
+            ns.state = ss.state;
+            nb = numel(ss.branches);
+            ns.branches = ns.branches(1:min(end, nb));
+            points = points(1:min(end, nb));
+            specials = specials(1:min(end, nb));
+            for b = 1:min(nb, numel(rec.Points))
+                old = ss.branches(b);
+                rows = rec.Points{b};
+                n = size(rows, 2);
+                compared = compared + n;
+                if ~isequal(sessionCodec.pick(old, "stop"), 'Cancelled') ...
+                        || b > numel(points) || size(points{b}, 2) < n ...
+                        || size(points{b}, 1) ~= size(rows, 1)
+                    continue
+                end
+                data = points{b}(:, 1:n);
+                if n > 0
+                    r = sessionCodec.compareArrays(data(:, n), rows(:, n));
+                    if ~r.Same || r.MaxRelDiff > tol
+                        data(:, n) = rows(:, n);
+                        compared = compared - 1;
+                        late(end+1, 1) = sprintf("branch %d: the last stored point " ...
+                            + "differs and is not compared, as a cancel can cut " ...
+                            + "its step short", b); %#ok<AGROW>
+                    end
+                end
+                points{b} = data;
+                [ns.branches(b).specials, specials{b}] = sessionCodec.cutSpecials( ...
+                    old, rec.Specials{b}, ns.branches(b).specials, specials{b}, n);
+                ns.branches(b).points = n;
+                ns.branches(b).stop = old.stop;
+                ns.branches(b).warnings = sessionCodec.pick(old, "warnings");
+            end
+        end
+
+        function [list, data] = cutSpecials(old, rows, fresh, freshRows, n)
+            % The special points of a cut branch of N points: for each
+            % stored one the point of the rerun with its label and index,
+            % or the stored one where the cancel excuses it. A point that
+            % the rerun finds before the last stored point and the file
+            % lacks stays, and so fails.
+            import phasecont.internal.sessionCodec
+            pick = @sessionCodec.pick;
+            was = sessionCodec.pick(old, "specials");
+            list = fresh;
+            data = freshRows;
+            if numel(was) ~= size(rows, 2) || numel(fresh) ~= size(freshRows, 2) ...
+                    || size(rows, 1) ~= size(freshRows, 1)
+                return
+            end
+            same = @(x, y) isequal(pick(x, "label"), pick(y, "label")) ...
+                && isequal(pick(x, "index"), pick(y, "index"));
+            % Found at the last stored point, or past it.
+            isLate = @(x) pick(x, "index") + 1 >= n;
+            list = reshape(was, [], 1);
+            keep = false(numel(list), 1);
+            data = zeros(size(rows, 1), 0);
+            for k = 1:numel(list)
+                j = find(arrayfun(@(f) same(f, was(k)), fresh), 1);
+                if ~isempty(j) && isequal(pick(fresh(j), "refined"), pick(was(k), "refined"))
+                    for name = string(fieldnames(list)).'
+                        if isfield(fresh, name)
+                            list(k).(name) = fresh(j).(name);
+                        end
+                    end
+                    data(:, end+1) = freshRows(:, j); %#ok<AGROW>
+                    keep(k) = true;
+                elseif ~isempty(j) || isLate(was(k)) || (isequal(pick(was(k), "label"), 'BP') ...
+                        && isequal(pick(was(k), "refined"), false))
+                    % The rerun drops an unrefined BP that is no branch point.
+                    data(:, end+1) = rows(:, k); %#ok<AGROW>
+                    keep(k) = true;
+                end
+            end
+            list = list(keep);
+            for j = 1:numel(fresh)
+                if ~isLate(fresh(j)) && ~any(arrayfun(@(w) same(fresh(j), w), was))
+                    if isempty(list)
+                        list = fresh(j);
+                    else
+                        extra = list(end);
+                        extra.label = fresh(j).label;
+                        extra.index = fresh(j).index;
+                        list(end+1, 1) = extra; %#ok<AGROW>
+                    end
+                    data(:, end+1) = freshRows(:, j); %#ok<AGROW>
+                end
+            end
+        end
+
+        function c = compareRun(rec, points, specials, json, tol)
             % Compare a stored run with a rerun. POINTS and SPECIALS are
             % 1-by-nb cells of stride-by-k matrices and JSON is the final
             % status of the rerun. C has Same, MaxRelDiff and Identical over
             % all blocks, Structure, Labels and Stops from compareStatus,
-            % the point counts Stored and New per branch, and Notes.
+            % the point counts Stored and New per branch, and Notes. For a
+            % cancelled run the rerun is cut to what the file holds
+            % (cutToStored, TOL for its last point); Cancelled says so,
+            % Compared counts the stored points compared, and Points and
+            % Specials are the cut rerun.
             import phasecont.internal.sessionCodec
+            if nargin < 5
+                tol = 1e-8;
+            end
             nb = rec.branchCount();
             c = struct("Same", true, "MaxRelDiff", 0, "Identical", true, ...
                 "Structure", true, "Labels", true, "Stops", true, ...
+                "Numbers", false, "Details", true, ...
                 "Stored", cellfun(@(a) size(a, 2), rec.Points), ...
                 "New", cellfun(@(a) size(a, 2), points), ...
-                "Notes", strings(0, 1));
+                "Notes", strings(0, 1), "Cancelled", false, "Compared", 0);
+            ss = phasecont.internal.Run.decode(char(rec.Json));
+            if ss.state == "cancelled"
+                c.Cancelled = true;
+                [points, specials, json, c.Compared, late] = ...
+                    sessionCodec.cutToStored(rec, points, specials, ...
+                    phasecont.internal.Run.decode(char(json)), ss, tol);
+                c.Notes = [c.Notes; late];
+                c.Identical = isempty(late);
+            end
+            c.Points = points;
+            c.Specials = specials;
             if numel(points) ~= nb || numel(specials) ~= nb
                 c.Same = false;
                 c.MaxRelDiff = Inf;
