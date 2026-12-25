@@ -2586,13 +2586,14 @@ classdef RunPanel < handle
             n = numel(obj.Model.Variables);
             N = size(U, 1);
             v = find(obj.Model.Variables == obj.YAxis, 1);
-            if br.Type == "LC"
-                orbit = reshape(U.', n, [], N);
-                if obj.YAxis == "norm"
-                    w = reshape(sqrt(sum(orbit .^ 2, 1)), [], N);
-                else
-                    w = reshape(orbit(v, :, :), [], N);
-                end
+            if br.Type == "LC" && obj.YAxis ~= "norm"
+                % A row holds the orbit point after point, so every n-th
+                % column is the variable.
+                w = U(:, v:n:end);
+                hi = max(w, [], 2);
+                lo = min(w, [], 2);
+            elseif br.Type == "LC"
+                w = reshape(sqrt(sum(reshape(U.', n, [], N) .^ 2, 1)), [], N);
                 hi = max(w, [], 1).';
                 lo = min(w, [], 1).';
             else
