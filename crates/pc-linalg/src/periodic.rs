@@ -29,7 +29,8 @@ const STEPS: usize = 300;
 const EXCEPTIONAL_EVERY: usize = 10;
 
 /// Where no row has split after twice `EXCEPTIONAL_EVERY` steps, an entry under the diagonal
-/// counts as 0 up to n eps times the largest entry that the Hessenberg factor started with.
+/// counts as 0 up to n eps times the largest entry that the Hessenberg factor started with,
+/// and that much again for every further `EXCEPTIONAL_EVERY` steps.
 /// A multiplier that is there more than once leaves its block a multiple of the identity up
 /// to rounding of that size, which no step splits, and the reduction of the factor has
 /// rounded it by as much already.
@@ -228,10 +229,29 @@ impl Periodic {
         ]
     }
 
+    /// The first column of a step with both shifts 0, up to the factor t00: `H T H e_1`.
+    /// The product's own `P^2 e_1` is t00 times it, so it stands where t00 is as good as 0.
+    fn unshifted_column(&self, lo: usize) -> [f64; 3] {
+        let last = self.count - 1;
+        let h = |r: usize, c: usize| self.at(last, lo + r, lo + c);
+        let (t, _) = self.triangle(lo, 2);
+        let (y0, y1) = (t[0] * h(0, 0) + t[3] * h(1, 0), t[4] * h(1, 0));
+        [
+            h(0, 0) * y0 + h(0, 1) * y1,
+            h(1, 0) * y0 + h(1, 1) * y1,
+            h(2, 1) * y1,
+        ]
+    }
+
     /// One Francis step on the rows `lo..hi`, hi - lo >= 3.
     fn step(&mut self, lo: usize, hi: usize, exceptional: bool) {
         let last = self.count - 1;
         let mut x = self.shifted_column(lo, hi, exceptional);
+        // A column along e_1 makes the step the identity: the row of an eigenvalue near 0
+        // stands at the top of the block then, and zero shifts take it down.
+        if x[1].abs().max(x[2].abs()) <= f64::EPSILON * x[0].abs() {
+            x = self.unshifted_column(lo);
+        }
         if x.iter().any(|v| !v.is_finite()) || x == [0.0; 3] {
             x = [1.0, 0.5, 0.25];
         }
@@ -320,7 +340,7 @@ impl Periodic {
         let (mut hi, mut steps) = (n, 0);
         while hi > 0 {
             let stalled = if steps >= STALLED_AFTER {
-                n as f64 * f64::EPSILON * size
+                (n * (steps / EXCEPTIONAL_EVERY - 1)) as f64 * f64::EPSILON * size
             } else {
                 0.0
             };
@@ -582,6 +602,42 @@ mod tests {
                 spread,
                 1e-9,
             );
+        }
+    }
+
+    /// The row with the multiplier 0 stands at the top: the product has no coupling below it,
+    /// so a shifted step starts with e_1 and does nothing, however often.
+    #[test]
+    fn a_multiplier_of_nearly_zero_at_the_top_ends() {
+        // 40 factors diag(1e-8, 1, 1, 1), then an upper Hessenberg one. The product is
+        // [[h11 t, H12], [H21 t, H22]] with t = 1e-320: 0 and the eigenvalues of H22.
+        let h = [
+            [1.12, 0.66, -3.93, 0.3],
+            [-0.43, -0.26, 0.76, 0.2],
+            [0.0, -0.5, -1.99, 0.1],
+            [0.0, 0.0, 0.7, 0.5],
+        ];
+        let mut f = Vec::new();
+        for _ in 0..40 {
+            f.extend((0..16).map(|e| match (e % 4, e / 4) {
+                (0, 0) => 1e-8,
+                (r, c) if r == c => 1.0,
+                _ => 0.0,
+            }));
+        }
+        f.extend((0..16).map(|e| h[e % 4][e / 4]));
+        let low: Vec<f64> = (0..9).map(|e| h[1 + e % 3][1 + e / 3]).collect();
+        let got = product_eigenvalues(&f, 4).unwrap();
+        for want in eigenvalues(&low, 3)
+            .unwrap()
+            .into_iter()
+            .chain([(0.0, 0.0)])
+        {
+            let near = got
+                .iter()
+                .map(|g| (g.0 - want.0).hypot(g.1 - want.1))
+                .fold(f64::INFINITY, f64::min);
+            assert!(near <= 1e-12, "{want:?} in {got:?}");
         }
     }
 
