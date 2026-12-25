@@ -1,6 +1,7 @@
 # prefix-plus-index: Is a + before a bare index value read?
 # xpp: 1234
 # pc: ok
+# states: 2
 par a[1..2]=+[j]
 x[1..2]'=0
 x[1..2](0)=+[j+2]
