@@ -248,6 +248,31 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "stop Bounds (b reached To = 2)");
         end
 
+        % ---- delay ----
+
+        function aDelayCyclePointSaysToClickTheHopfPoint(testCase)
+            [st, r] = testCase.open(testCase.Delay);
+            r.setState([1 1]);
+            r.setFree("r");
+            r.setBounds([0.5 3]);
+            r.setRoots(30, -0.5);
+            testCase.runIt(r);
+            sp = r.Branches{1}.Specials;
+            h = find(string({sp.Label}) == "H", 1);
+            testCase.assertNotEmpty(h, st.Status);
+            r.pickSpecial(1, h);
+            r.setType("LC");
+            r.setMore("Eps = 0.1");
+            r.setSteps(4);
+            testCase.runIt(r);
+            testCase.assertNumElements(r.Branches, 2, st.Status);
+            r.pickPoint(2, 3);
+            b = testCase.one(st, "pc-run-start");
+            b.ButtonPushedFcn(b, struct());
+            testCase.verifyFalse(r.Busy);
+            testCase.verifySubstring(st.Status, "click the H point in the diagram");
+        end
+
         % ---- clicks while another job goes ----
 
         function closingTheWindowDuringAFitPrintsNothing(testCase)
