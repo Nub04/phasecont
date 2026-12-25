@@ -303,73 +303,156 @@ pub(crate) fn start_tangent_in_any_units(
 /// its terms is not on the curve to the accuracy that a point of a regular start has.
 const COARSE: f64 = 1e-8;
 
-/// For a curve whose start only the second test of [`start_tangent_in_any_units`] took: its
-/// equations have very different units, and `tol_x` and `tol_f`, which are absolute, can be
-/// far too coarse for some of them. Adds a warning that names the units where a point misses
-/// an equation by more than `COARSE` of its terms, or where the curve could not be followed.
-/// `n`, `rate` and `bordered_size` are those of the start test, taken at each point. A start
-/// that the plain test takes is not looked at.
-pub(crate) fn warn_coarse_units(
-    p: &mut dyn Problem,
-    branch: &mut Branch,
-    n: usize,
-    rate: &dyn Fn(&[f64]) -> f64,
-    bordered_size: &dyn Fn(&[f64], &[f64]) -> f64,
-    opts: &Options,
-) {
-    let m = p.dim() - 1;
-    let mut f = vec![0.0; m];
-    let mut jac = vec![0.0; m * (m + 1)];
-    let mut worst = 0.0_f64;
-    for point in &branch.points {
-        let x: Vec<f64> = point.u.iter().copied().chain([point.alpha]).collect();
-        // A problem that keeps vectors of the last evaluation takes those of this point.
-        let at = p
-            .codim2_tests(&x, &point.tangent, &point.eigenvalues)
-            .and_then(|_| p.residual(&x, &mut f))
-            .and_then(|()| p.jacobian(&x, &mut jac))
-            .and_then(|()| p.state_jacobian(&x));
-        let Ok(Some(a)) = at else {
-            continue;
-        };
+/// Below this size of its terms an equation that misses by more than `COARSE` of them can
+/// pass the default `tol_f` all the same: the absolute tolerance is too coarse for it.
+const SMALL_TERMS: f64 = 1e-10 / COARSE;
+
+/// Looks at the points of a curve run for one that misses an equation by more than `COARSE`
+/// of the size of its terms: `tol_x` and `tol_f` are absolute, and can be far too coarse for
+/// equations of small terms (SPEC section 6, "Start tangent in any units"). It keeps the
+/// residual and the Jacobian that the run has computed, so a point costs no evaluation of
+/// the model.
+#[derive(Default)]
+pub(crate) struct Watch {
+    /// The unknowns of the last residual, its values and the last Jacobian.
+    x: Vec<f64>,
+    f: Vec<f64>,
+    jac: Vec<f64>,
+    /// The power of two of each unknown, for one point.
+    unit: Vec<f64>,
+    /// The largest miss of one point so far, relative to the size of the terms there.
+    worst: f64,
+    /// For each equation the largest residual and the largest size of its terms so far.
+    most: Vec<(f64, f64)>,
+}
+
+impl Watch {
+    pub(crate) fn residual(&mut self, x: &[f64], f: &[f64]) {
+        x.clone_into(&mut self.x);
+        f.clone_into(&mut self.f);
+    }
+
+    pub(crate) fn jacobian(&mut self, jac: &[f64]) {
+        jac.clone_into(&mut self.jac);
+    }
+
+    /// Measures the point `x` of the curve, when the last residual is the one there. The
+    /// first `n` equations are those of the state. `sizes` gives the rate of the curve and
+    /// the size of the bordered matrix, as in [`start_tangent_in_any_units`].
+    pub(crate) fn point(&mut self, x: &[f64], n: usize, sizes: impl FnOnce() -> (f64, f64)) {
+        let m = self.f.len();
+        let same = self.x.len() == x.len()
+            && self
+                .x
+                .iter()
+                .zip(x)
+                .all(|(a, b)| a.to_bits() == b.to_bits());
+        if !same || m + 1 != x.len() || self.jac.len() != m * (m + 1) {
+            return;
+        }
         // A state that is zero up to the rounding of the largest unknown, as one at an
         // equilibrium in the origin, has no size of its own and counts as 0 does.
         let big = x.iter().fold(0.0_f64, |big, v| big.max(v.abs()));
-        let mut sizes = x.clone();
-        for v in sizes.iter_mut().take(n) {
-            if v.abs() <= f64::EPSILON * big {
-                *v = 0.0;
+        self.unit.clear();
+        self.unit.extend(x.iter().enumerate().map(|(i, v)| {
+            if i < n && v.abs() <= f64::EPSILON * big {
+                1.0
+            } else {
+                power_of_two(v.abs())
             }
-        }
-        let rows = row_sizes(&jac, &sizes, n, rate(&x), bordered_size(&x, &a));
-        for (f, row) in f.iter().zip(&rows) {
-            worst = worst.max(f.abs() / row);
+        }));
+        let mut sizes = Some(sizes);
+        let mut known = (0.0, 0.0);
+        self.most.resize(m, (0.0, 0.0));
+        for (i, f) in self.f.iter().enumerate() {
+            let top = largest_term(&self.jac, &self.unit, i);
+            // The rate and the bordered matrix only raise the size of an equation, so they
+            // are asked for only where the terms of the Jacobian leave a miss.
+            let most = &mut self.most[i];
+            most.0 = most.0.max(f.abs());
+            if f.abs() <= COARSE * power_of_two(top) && top != 0.0 {
+                most.1 = most.1.max(power_of_two(top));
+                continue;
+            }
+            if let Some(sizes) = sizes.take() {
+                known = sizes();
+            }
+            let (rate, bordered) = known;
+            let size = power_of_two(if i < n {
+                top.max(states_in(&self.jac, &self.unit, n, i) * rate)
+            } else {
+                top.max(bordered)
+            });
+            most.1 = most.1.max(size);
+            self.worst = self.worst.max(f.abs() / size);
         }
     }
-    let lost = matches!(
-        branch.stop,
-        StopReason::Singular | StopReason::StepTooSmall | StopReason::Error(_)
-    );
-    let found = if worst > COARSE {
-        format!(
-            "a point of this curve misses an equation by {worst:.0e} times the size of its terms"
-        )
-    } else if lost && branch.points.len() == 1 {
-        "the curve could not be followed beyond its first point".to_string()
-    } else if lost {
-        format!(
-            "the curve could not be followed beyond {} points",
-            branch.points.len()
-        )
+
+    /// Adds one warning that names the units where a point misses an equation. `any_units`
+    /// says that only the second test of [`start_tangent_in_any_units`] took the start:
+    /// the equations have very different units, so every equation is looked at, and a curve
+    /// that could not be followed is reported too.
+    pub(crate) fn warn(&self, branch: &mut Branch, any_units: bool, opts: &Options) {
+        // With the equations in very different units every point is judged by its own terms.
+        // A plain start is judged by the whole curve, so that a point where all terms of an
+        // equation vanish, as a cusp in the origin, does not count, and only for equations
+        // whose terms are small all along it.
+        let worst = if any_units {
+            self.worst
+        } else {
+            self.most
+                .iter()
+                .filter(|most| most.1 < SMALL_TERMS)
+                .fold(0.0_f64, |worst, most| worst.max(most.0 / most.1))
+        };
+        let lost = any_units
+            && matches!(
+                branch.stop,
+                StopReason::Singular | StopReason::StepTooSmall | StopReason::Error(_)
+            );
+        let found = if worst > COARSE {
+            format!(
+                "a point of this curve misses an equation by {worst:.0e} times the size of its \
+                 terms"
+            )
+        } else if lost && branch.points.len() == 1 {
+            "the curve could not be followed beyond its first point".to_string()
+        } else if lost {
+            format!(
+                "the curve could not be followed beyond {} points",
+                branch.points.len()
+            )
+        } else {
+            return;
+        };
+        branch.warnings.push(format!(
+            "{found}: the states or the time of this model are in units far from 1, where \
+             tol_x = {:e} and tol_f = {:e} are too coarse; measure the states and the time in \
+             units nearer to 1; lower tol_x and tol_f alone may not be enough",
+            opts.tol_x, opts.tol_f
+        ));
+    }
+}
+
+/// The largest term of equation `i`: the entries of its row in the curve Jacobian `jac`
+/// (column-major), each times the size of its unknown.
+fn largest_term(jac: &[f64], unit: &[f64], i: usize) -> f64 {
+    let m = unit.len() - 1;
+    (0..=m).fold(0.0_f64, |t, j| t.max((jac[i + m * j] * unit[j]).abs()))
+}
+
+/// The size of the states in the state equation `i`: its own, and at least that of the
+/// smallest state that enters it.
+fn states_in(jac: &[f64], unit: &[f64], n: usize, i: usize) -> f64 {
+    let m = unit.len() - 1;
+    let least = (0..n)
+        .filter(|&j| jac[i + m * j] != 0.0)
+        .fold(f64::INFINITY, |least, j| least.min(unit[j]));
+    if least.is_finite() {
+        unit[i].max(least)
     } else {
-        return;
-    };
-    branch.warnings.push(format!(
-        "{found}: the states or the time of this model are in units far from 1, where tol_x = \
-         {:e} and tol_f = {:e} are too coarse; measure the states and the time in units nearer \
-         to 1, or lower tol_x and tol_f",
-        opts.tol_x, opts.tol_f
-    ));
+        unit[i]
+    }
 }
 
 /// The size of the terms of every equation at `x`, rounded to powers of two, from the curve
@@ -383,18 +466,8 @@ fn row_sizes(jac: &[f64], x: &[f64], n: usize, rate: f64, bordered: f64) -> Vec<
             if i >= n {
                 return size;
             }
-            let top = (0..=m).fold(0.0_f64, |t, j| t.max((jac[i + m * j] * unit[j]).abs()));
-            // The size of the states in this equation: its own, and at least that of
-            // the smallest state that enters it.
-            let least = (0..n)
-                .filter(|&j| jac[i + m * j] != 0.0)
-                .fold(f64::INFINITY, |least, j| least.min(unit[j]));
-            let states = if least.is_finite() {
-                unit[i].max(least)
-            } else {
-                unit[i]
-            };
-            power_of_two(top.max(states * rate))
+            let top = largest_term(jac, &unit, i);
+            power_of_two(top.max(states_in(jac, &unit, n, i) * rate))
         })
         .collect()
 }

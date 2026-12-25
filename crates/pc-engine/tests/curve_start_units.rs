@@ -4,7 +4,7 @@
 
 use pc_engine::{
     Branch, CurveSetup, EngineError, Evaluator, ModelEval, Options, build, continue_hopf_curve,
-    continue_map_ns_curve, continue_map_pd_curve,
+    continue_lp_curve, continue_map_ns_curve, continue_map_pd_curve,
 };
 use pc_ode::{MapLoader, SourceMap, load as load_source};
 use std::sync::atomic::AtomicBool;
@@ -401,6 +401,139 @@ fn a_curve_that_stops_at_its_first_point_is_said_in_the_singular() {
     assert!(
         br.warnings.iter().any(|w| w.contains("first point")),
         "{:?}",
+        br.warnings
+    );
+}
+
+/// The largest relative error of the points of the predator-prey Hopf curve
+/// `m = (K - 1) / (K + 1)` of Rosenzweig and MacArthur, states in units `s`, time divided by `t`.
+fn predator_prey(s: f64, t: f64) -> Result<(Branch, f64), EngineError> {
+    let src = format!(
+        "par K=3, m=0.5\nx'={t:e}*((x/{s:e})*(1-(x/{s:e})/K)-(x/{s:e})*(y/{s:e})/(1+x/{s:e}))*{s:e}\n\
+         y'={t:e}*((y/{s:e})*((x/{s:e})/(1+x/{s:e})-m))*{s:e}\ndone\n"
+    );
+    let y = (1.0 - 1.0 / 3.0) * 2.0;
+    let setup = CurveSetup::new([0, 1], vec![3.0, 0.5], vec![s, y * s]);
+    let br = hopf(&src, &setup, &options_for(s))?;
+    let mut err = 0.0_f64;
+    for p in &br.points {
+        let (x, y, k, kappa, m) = (p.u[0] / s, p.u[1] / s, p.u[2], p.u[3], p.alpha);
+        err = err
+            .max(((k - 1.0) / (k + 1.0) / m - 1.0).abs())
+            .max((x - m / (1.0 - m)).abs())
+            .max((y - (1.0 - m / (1.0 - m) / k) * (1.0 + m / (1.0 - m))).abs())
+            .max((kappa / (t * t * m * y / ((1.0 + x) * (1.0 + x))) - 1.0).abs());
+    }
+    Ok((br, err))
+}
+
+/// The fold curve `a = b^2 / 4` of `x' = a + b x + x^2`, `x` in units `s`, time divided by `t`.
+fn fold_curve(s: f64, t: f64, opts: &Options) -> Result<(Branch, f64), EngineError> {
+    let mut m = model(&format!(
+        "par a=-0.25, b=1\nx'={t:e}*(a+b*(x/{s:e})+(x/{s:e})^2)*{s:e}\ny'=-{t:e}*(y-x)\ndone\n"
+    ));
+    let setup = CurveSetup::new([0, 1], vec![0.25, 1.0], vec![-0.5 * s, -0.5 * s]);
+    let cancel = AtomicBool::new(false);
+    let br = continue_lp_curve(&mut *m, &setup, opts, &cancel, &mut |_| {})?;
+    let mut err = 0.0_f64;
+    for p in &br.points {
+        let (x, a, b) = (p.u[0] / s, p.u[2], p.alpha);
+        err = err.max((a - b * b / 4.0).abs()).max((x + b / 2.0).abs());
+    }
+    Ok((br, err))
+}
+
+fn units_warnings(br: &Branch) -> usize {
+    br.warnings.iter().filter(|w| w.contains("units")).count()
+}
+
+/// The plain rank test takes these starts, and `tol_x` and `tol_f` are too coarse for them
+/// all the same: the curve is wrong, so it says so, once.
+#[test]
+fn a_wrong_curve_from_a_plain_start_in_far_units_names_the_units() {
+    for (name, run) in [
+        ("predator-prey s=1e-12 t=1e-6", predator_prey(1e-12, 1e-6)),
+        ("Brusselator s=1e-9 t=1e-6", brusselator_apart(1e-9, 1e-6)),
+        (
+            "fold s=1e-12 t=1e-9",
+            fold_curve(1e-12, 1e-9, &options_for(1e-12)),
+        ),
+        (
+            "fold s=1e-9 t=1e-9",
+            fold_curve(1e-9, 1e-9, &options_for(1e-9)),
+        ),
+        (
+            "fold s=1e-12 t=1e-12",
+            fold_curve(1e-12, 1e-12, &options_for(1e-12)),
+        ),
+        (
+            "fold s=1e-12 t=1e-6",
+            fold_curve(1e-12, 1e-6, &options_for(1e-12)),
+        ),
+        (
+            "fold s=1e-12 t=1e-3",
+            fold_curve(1e-12, 1e-3, &options_for(1e-12)),
+        ),
+        (
+            "fold s=1e-9 t=1e-12",
+            fold_curve(1e-9, 1e-12, &options_for(1e-9)),
+        ),
+        (
+            "fold s=1e-9 t=1e-6",
+            fold_curve(1e-9, 1e-6, &options_for(1e-9)),
+        ),
+    ] {
+        // Rounding drives these runs, so one may end in an error or come out right elsewhere.
+        if let Ok((br, err)) = run {
+            let right = br.points.len() == 21 && err < 1e-6;
+            assert!(
+                right || units_warnings(&br) == 1,
+                "{name}: error {err:e}, {:?}",
+                br.warnings
+            );
+        }
+    }
+}
+
+/// Curves that are right say nothing: in other units, on a model with one state, whose fold
+/// function has nothing but rounding in its matrix, and at tolerances that a caller has made
+/// coarse for a model in units near 1.
+#[test]
+fn a_right_curve_says_nothing_about_units() {
+    for s in [1.0, 1e3, 1e6] {
+        for t in [1e-3, 1.0, 1e3] {
+            let (br, err) = fold_curve(s, t, &options_for(s)).unwrap_or_else(|e| panic!("{e}"));
+            assert!(err < 1e-8, "fold s={s:e} t={t:e}: error {err:e}");
+            assert_eq!(br.warnings, Vec::<String>::new(), "fold s={s:e} t={t:e}");
+        }
+    }
+    let (br, err) = predator_prey(1.0, 1.0).unwrap_or_else(|e| panic!("{e}"));
+    assert!(err < 1e-8, "predator-prey: error {err:e}");
+    assert_eq!(br.warnings, Vec::<String>::new());
+    // One state: the fold curve of the cusp normal form, a = -2 v^3, b = 3 v^2.
+    let cancel = AtomicBool::new(false);
+    for t in [1e-6, 1.0, 1e6] {
+        let mut m = model(&format!("par a=2, b=3\nx'={t:e}*(a+b*x-x^3)\ndone\n"));
+        let setup = CurveSetup::new([0, 1], vec![2.0, 3.0], vec![-1.0]);
+        let opts = Options {
+            bounds: (-1.0, 4.0),
+            max_steps: 200,
+            ..Options::default()
+        };
+        let br = continue_lp_curve(&mut *m, &setup, &opts, &cancel, &mut |_| {})
+            .unwrap_or_else(|e| panic!("cusp t={t:e}: {e}"));
+        assert_eq!(units_warnings(&br), 0, "cusp t={t:e}: {:?}", br.warnings);
+    }
+    let coarse = Options {
+        tol_x: 1e-6,
+        tol_f: 1e-6,
+        ..options_for(1.0)
+    };
+    let (br, _) = fold_curve(1.0, 1.0, &coarse).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        units_warnings(&br),
+        0,
+        "coarse tolerances: {:?}",
         br.warnings
     );
 }
