@@ -231,6 +231,26 @@ classdef LastRunTest < matlab.unittest.TestCase
             testCase.verifyEmpty(findobj(st2.Figure, "Tag", "pc-diagram-seed"), "no ring");
         end
 
+        % ---- the y axis box ----
+
+        function theYAxisBoxFollowsTheView(testCase)
+            st = testCase.open(testCase.Fold);
+            r = st.Runner;
+            r.setState(-1.3247);
+            r.setFree("a");
+            r.setBounds([-2 2]);
+            testCase.runIt(st);
+            r.pickSpecial(1, testCase.special(st, 1, "LP"));
+            r.setType("LP");
+            r.setFree2("b");
+            r.setBounds([0 2]);
+            testCase.runIt(st);
+            box = testCase.one(st, "pc-diagram-var");
+            testCase.assertEqual(string(box.Enable), "off");
+            r.setView("branches");
+            testCase.verifyEqual(string(box.Enable), "on");
+        end
+
         % ---- Copy as script ----
 
         function theScriptOfAPeriodPointKeepsIterate(testCase)

@@ -1949,6 +1949,8 @@ classdef RunPanel < handle
             if ~obj.Busy
                 box.Enable = matlab.lang.OnOffSwitchState(~isempty(keys) || numel(names) > 1);
             end
+            % The y axis of a parameter plane is a parameter.
+            obj.Ui.YBox.Enable = matlab.lang.OnOffSwitchState(obj.View == "branches");
         end
 
         function checkBranch(obj, k)
