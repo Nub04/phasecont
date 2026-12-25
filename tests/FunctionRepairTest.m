@@ -145,6 +145,38 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(r.Estimate(1), 1, "RelTol", 1e-2);
         end
 
+        % ---- only a combination is fixed ----
+
+        function aProductIsNamedWhenTheFactorsDifferInSize(testCase)
+            m = testCase.model("par a=1, b=1" + newline + "x'=-a*b*x" + newline + ...
+                "init x=1" + newline + "done" + newline);
+            for p = [100 1e6 1e-6; 0.005 1e-6 1e6]
+                rate = p(1) * p(2);
+                t = linspace(0.1, 2, 20).' / rate;
+                for how = {{"Dt", 0.005 / rate}, {"Rtol", 1e-9, "Atol", 1e-12}}
+                    r = testCase.verifyWarning(@() testCase.fitOf(m, 1, struct(a = p(1), b = 2 * p(2)), ...
+                        t, exp(-rate * t), ["a" "b"], "Observe", "x", how{1}{:}), ...
+                        "phasecont:fit:notIdentifiable");
+                    testCase.verifySubstring(r.Warnings, "a, b apart");
+                end
+            end
+        end
+
+        function determinedFitsWithParametersOfVerySmallSizeStaySilent(testCase)
+            % Two parameters that the data fix, one far below FdScale = 1,
+            % and two that are nearly but not quite one over a short span.
+            m = testCase.model("par a=1, c=1" + newline + "x'=-a*x+c" + newline + ...
+                "init x=2" + newline + "done" + newline);
+            for p = [1e-6 1 1; 1e-5 1 1; 2 0.01 1e-3].'
+                % Columns: a, c, last data time.
+                [a, c, last] = deal(p(1), p(2), p(3));
+                t = linspace(last / 20, last, 20).';
+                Y = c / a + (2 - c / a) * exp(-a * t);
+                testCase.verifyWarningFree(@() testCase.fitOf(m, 2, struct(a = a, c = c), ...
+                    t, Y, ["a" "c"], "Observe", "x", "Dt", last / 400));
+            end
+        end
+
         % ---- merging equilibria ----
 
         function aLargeStateDoesNotMergeDistinctEquilibria(testCase)

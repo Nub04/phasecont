@@ -86,6 +86,11 @@ function r = fit(m, x0, P, t, Y, options)
 %   are estimated, but their values are arbitrary: when the Jacobian, with
 %   columns of length 1, has a singular value below 1e-6 of its largest, the
 %   fit warns phasecont:fit:notIdentifiable and names them.
+%   With FdScale far above abs(q_j) the forward difference bends column j and
+%   can hide this. So where the ratio of those singular values is below
+%   100*FdStep*s_j/abs(q_j) for such a parameter, the columns are taken once
+%   more with steps of FdStep*abs(q_j), one more ensemble call, and tested by
+%   the same limit. R.Jacobian and the estimates are those of the fit.
 %
 %   A parameter without effect on the data raises
 %   phasecont:fit:unidentifiable where its Jacobian column is zero (above).
@@ -396,7 +401,10 @@ end
 % A column that is only noise takes no part in the test of the others.
 weak = false(size(dead));
 if ~isempty(J)
-    weak(~dead) = phasecont.internal.weakParameters(J(:, ~dead));
+    [weak(~dead), ratio] = phasecont.internal.weakParameters(J(:, ~dead));
+    if ~any(weak)
+        weak = weakAtOwnSize(ctx, v, ~dead, ratio);
+    end
 end
 if any(weak)
     texts(end+1, 1) = "The data cannot tell " + strjoin(v.Fit(weak), ", ") + " apart here: only a " ...
@@ -462,6 +470,29 @@ base = observed(res, 1, ctx.obsIdx, ctx.nTimes, numel(ctx.obsIdx));
 for i = 1:numel(low)
     dead(low(i)) = res.Status(i + 1) == "ok" ...
         && isequal(observed(res, i + 1, ctx.obsIdx, ctx.nTimes, numel(ctx.obsIdx)), base);
+end
+end
+
+function weak = weakAtOwnSize(ctx, v, used, ratio)
+% The test of weakParameters with a step of each parameter's own size. The step
+% of the fit is FdStep*max(abs(q), FdScale): for a parameter far below FdScale
+% it is long, and the curve in that column hides that two columns are one.
+% USED marks the parameters to test, RATIO is the ratio of the fit's columns.
+margin = 100;     % times FdStep*FdScale/abs(q), the error that the step can give
+weak = false(size(used));
+q = v.Estimate;
+long = used & abs(q) < ctx.fdScale & q + ctx.fdStep * abs(q) ~= q;
+if v.Stop == "failed" || nnz(used) < 2 || ~any(long) ...
+        || ~(ratio < margin * ctx.fdStep * max(ctx.fdScale(long) ./ abs(q(long))))
+    return
+end
+ctx.fdScale(long) = abs(q(long));
+[pm, eta] = perturb(ctx, q);
+res = phasecont.ensemble(ctx.m, repmat(ctx.x0, 1, size(pm, 2)), pm, ctx.tspan, ...
+    "Backend", "cpu", "Precision", "double", ctx.method{:});
+ev = unpack(ctx, res, 0, eta);
+if ev.ok0 && all(ev.okJ)
+    weak(used) = phasecont.internal.weakParameters(ev.J(:, used));
 end
 end
 
