@@ -144,6 +144,20 @@ classdef CoordinatesEdgeTest < matlab.unittest.TestCase
             end
         end
 
+        function aViewWithoutItsEquilibriaSaysSo(testCase)
+            % r' = r (1 - r) (3 - r), theta' = sin(theta), z' = 50 - z: every
+            % equilibrium lies at z = 50, above the default window of z.
+            % With z' = 5 - z the window holds them, and nothing is said.
+            for z = [50 5]
+                app = testCase.makeApp("r'=r*(1-r)*(3-r)" + newline + "theta'=sin(theta)" + newline ...
+                    + "z'=" + z + "-z", "r=0.5,theta=1,z=10", Coordinates = "euclidean");
+                app.setCoordinates("cylindrical");
+                testCase.verifyEqual(isempty(app.AutoEquilibria), z == 50);
+                testCase.verifyEqual(count(app.Status, "The search found no equilibrium inside the window."), ...
+                    double(z == 50), app.Status);
+            end
+        end
+
         function pointsThatDifferInAnUnplottedVariableAreAllListed(testCase)
             % r' = r (1 - r), theta' = sin(theta), z' = sin(3 z) + r - 1 in the
             % polar plane: at each of (1, 0) and (-1, 0) every z = k pi / 3 is

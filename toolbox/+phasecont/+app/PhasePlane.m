@@ -1224,6 +1224,12 @@ classdef PhasePlane < handle
             msg = msg + app.tellPanels("coordinates");
             app.setStatus(msg);
             app.updateEquilibria(false);
+            % The new view can hold none of the equilibria: say so, since an
+            % empty Points list does not.
+            none = app.searchText();
+            if startsWith(none, "The search found no ") && ~contains(app.Status, ["search found no " "search failed"])
+                app.setStatus(app.Status + " " + none);
+            end
         end
 
         function setGrid(app, grid)
