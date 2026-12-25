@@ -273,6 +273,35 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "click the H point in the diagram");
         end
 
+        % ---- curve names ----
+
+        function theNameOfACurveStandsClearOfIt(testCase)
+            [st, r] = testCase.lpOfTheCusp(1.5);
+            st.Figure.Position = [10 10 1400 850];
+            st.applyLayout();
+            testCase.runIt(r);
+            drawnow;
+            r.setView(r.View);
+            names = findobj(st.Figure, "Tag", "pc-diagram-name");
+            testCase.assertNumElements(names, 1);
+            curve = findobj(st.Figure, "Tag", "pc-diagram-curve");
+            x = [];
+            y = [];
+            for c = curve.'
+                px = c.XData(:);
+                py = c.YData(:);
+                for k = 1:numel(px) - 1
+                    w = linspace(0, 1, 50).';
+                    x = [x; px(k) + w * (px(k+1) - px(k))]; %#ok<AGROW>
+                    y = [y; py(k) + w * (py(k+1) - py(k))]; %#ok<AGROW>
+                end
+            end
+            e = names.Extent;
+            inside = x > e(1) + 0.02 * e(3) & x < e(1) + 0.98 * e(3) ...
+                & y > e(2) + 0.05 * e(4) & y < e(2) + 0.95 * e(4);
+            testCase.verifyEqual(nnz(inside), 0, "points of the curve in its name");
+        end
+
         % ---- clicks while another job goes ----
 
         function closingTheWindowDuringAFitPrintsNothing(testCase)

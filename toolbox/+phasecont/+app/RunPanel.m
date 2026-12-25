@@ -3149,47 +3149,82 @@ classdef RunPanel < handle
         end
 
         function nameCurves(obj, curves)
-            % The name of each curve beside it, as far as it can be from
-            % the labels of the special points and from the other names.
+            % The name of each curve beside it, clear of its own line: the
+            % text starts 6 pixels along the normal of the curve there and
+            % reaches into the quarter that the line does not enter. Of some
+            % places along the curve and both sides it takes one whose text
+            % meets no part of the curve and lies in the axes, and then the
+            % one farthest from the labels of the special points and from the
+            % other names.
             ax = obj.Ui.Axes;
             [sx, sy] = obj.pixelScale();
             taken = zeros(0, 2);
             for t = findobj(ax, "Tag", "pc-diagram-label").'
                 taken(end+1, :) = t.UserData(1:2) .* [sx sy]; %#ok<AGROW>
             end
+            low = [ax.XLim(1) * sx, ax.YLim(1) * sy];
+            high = [ax.XLim(2) * sx, ax.YLim(2) * sy];
             for c = curves
                 p = [c.X(:) * sx, c.Y(:) * sy];
                 along = [0; cumsum(hypot(diff(p(:, 1)), diff(p(:, 2))))];
                 along(~isfinite(along)) = 0;
-                best = -1;
-                at = 1;
+                along = cummax(along);
+                % The line at every few pixels.
+                line = p;
+                [s, first] = unique(along);
+                if numel(s) > 1
+                    line = interp1(s, p(first, :), linspace(0, s(end), ...
+                        min(20000, ceil(s(end) / 3) + 1)).');
+                end
+                word = c.Type + " curve";
+                extent = [7 * strlength(word), 16];
+                best = [-1 -1 -1];
+                at = p(1, :);
+                corner = [1 1];
                 for f = [0.5 0.3 0.7 0.15 0.85]
                     i = find(along >= f * max(along), 1);
                     if isempty(i)
                         continue
                     end
+                    t = p(min(i + 1, end), :) - p(max(i - 1, 1), :);
+                    if ~all(isfinite(t)) || ~any(t)
+                        t = [1 0];
+                    end
                     d = Inf;
                     if ~isempty(taken)
                         d = min(hypot(taken(:, 1) - p(i, 1), taken(:, 2) - p(i, 2)));
                     end
-                    if c.X(i) < ax.XLim(1) || c.X(i) > ax.XLim(2) || c.Y(i) < ax.YLim(1) ...
-                            || c.Y(i) > ax.YLim(2)
-                        d = 0;
-                    end
-                    if min(d, 60) > best
-                        best = min(d, 60);
-                        at = i;
+                    for side = [1 -1]
+                        n = side * [-t(2), t(1)] / norm(t);
+                        q = 2 * (n >= 0) - 1;
+                        from = p(i, :) + 6 * n;
+                        lo = min(from, from + q .* extent);
+                        hi = lo + extent;
+                        score = [~any(all(line >= lo - 1 & line <= hi + 1, 2)), ...
+                            all(lo >= low & hi <= high), min(d, 60)];
+                        k = find(score ~= best, 1);
+                        if ~isempty(k) && score(k) > best(k)
+                            best = score;
+                            at = from;
+                            corner = q;
+                            anchor = p(i, :);
+                        end
                     end
                 end
-                side = "left";
-                if c.X(at) > mean(ax.XLim)
-                    side = "right";
+                if best(1) < 0
+                    continue
                 end
-                taken(end+1, :) = p(at, :); %#ok<AGROW>
-                % Six pixels to the side, clear of the line.
-                dx = 6 / sx * (1 - 2 * (side == "right"));
-                text(ax, c.X(at) + dx, c.Y(at), c.Type + " curve", Color = c.Color, ...
-                    HorizontalAlignment = side, VerticalAlignment = "top", ...
+                taken(end+1, :) = anchor; %#ok<AGROW>
+                horizontal = "left";
+                if corner(1) < 0
+                    horizontal = "right";
+                end
+                vertical = "bottom";
+                if corner(2) < 0
+                    vertical = "top";
+                end
+                text(ax, at(1) / sx, at(2) / sy, word, Color = c.Color, ...
+                    HorizontalAlignment = horizontal, VerticalAlignment = vertical, ...
                     Tag = "pc-diagram-name", PickableParts = "none", HitTest = "off");
             end
         end
