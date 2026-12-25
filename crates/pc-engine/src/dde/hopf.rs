@@ -46,7 +46,7 @@
 
 use super::eq::{check_params, check_state, field, linearize};
 use super::hopfhopf::hopf_hopf;
-use super::lyap::{check_omega_finite, check_omega_floor, lyapunov, matrix_size};
+use super::lyap::{check_omega_finite, check_omega_floor, lyapunov_sized, matrix_size};
 use super::lyap2::lyapunov2;
 use super::roots::{CharRoot, LinearDde, RootOptions, RootSet, SHIFT, characteristic_roots};
 use super::zerohopf::zero_hopf;
@@ -55,6 +55,7 @@ use crate::curve2::start_tangent;
 use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit, missing_reason};
 use crate::model::DdeModel;
+use crate::normal::{Noise, zero_to_rounding};
 use crate::palc::run_branch;
 use crate::problem::Problem;
 use pc_ir::DelayTime;
@@ -345,19 +346,20 @@ impl HopfProblem<'_> {
         Ok((p, lin))
     }
 
-    /// `l1` at `x`; NaN for `kappa <= 0` and where `lyapunov` refuses the point: `omega`
+    /// `l1` at `x` and the size of the terms that make it, for `zero_to_rounding`; NaN for
+    /// `kappa <= 0` and where `lyapunov` refuses the point: `omega`
     /// near 0, a null pair that does not normalise, or a singular `Delta(2 i omega)` or
     /// `Delta(0)`. A recursion cap error is returned and never becomes NaN (SPEC 8af-5).
-    fn l1_at(&mut self, x: &[f64]) -> Result<f64, EngineError> {
+    fn l1_at(&mut self, x: &[f64]) -> Result<(f64, f64), EngineError> {
         let n = self.n;
         let kappa = x[3 * n + 1];
         if kappa.is_nan() || kappa <= 0.0 {
-            return Ok(f64::NAN);
+            return Ok((f64::NAN, 0.0));
         }
         let p = self.declared(x[3 * n], x[3 * n + 2]);
         keep_call_limit(
-            lyapunov(self.m, &x[..n], &p, kappa.sqrt()).map(|l| l.l1),
-            |_| f64::NAN,
+            lyapunov_sized(self.m, &x[..n], &p, kappa.sqrt()).map(|(l, size)| (l.l1, size)),
+            |_| (f64::NAN, 0.0),
         )
     }
 
@@ -554,6 +556,13 @@ impl Problem for HopfProblem<'_> {
         _tangent: &[f64],
         _eigs: &[(f64, f64)],
     ) -> Result<Vec<f64>, EngineError> {
+        self.tests_at(x).map(|(tests, _)| tests)
+    }
+}
+
+impl HopfProblem<'_> {
+    /// The codim-2 tests at `x`, and the size of the terms of `l1` for `zero_to_rounding`.
+    fn tests_at(&mut self, x: &[f64]) -> Result<(Vec<f64>, f64), EngineError> {
         let kappa = x[3 * self.n + 1];
         let zh = if kappa > 0.0 {
             self.det_zero(x)?
@@ -561,13 +570,16 @@ impl Problem for HopfProblem<'_> {
             f64::NAN
         };
         let mut tests = vec![kappa, zh];
+        let mut size = 0.0;
         if self.lyapunov {
-            tests.push(self.l1_at(x)?);
+            let (l1, terms) = self.l1_at(x)?;
+            tests.push(l1);
+            size = terms;
         }
         if self.hh.is_some() {
             tests.push(self.hh_at(x)?);
         }
-        Ok(tests)
+        Ok((tests, size))
     }
 }
 
@@ -584,6 +596,31 @@ fn off_scale(kappa: f64) -> bool {
 /// converged, after it has failed the tolerances.
 const NOISE: f64 = 64.0;
 
+/// The index of `GH` among the codim-2 tests of a run with `l1`.
+const GH: usize = 2;
+
+/// What the `GH` test has seen in a run: the values of `l1` that are zero to rounding, and as
+/// the bits `SEEN` and `NONZERO` whether there was a value and one that is not.
+#[derive(Default)]
+struct GhSeen {
+    noise: Noise,
+    flags: u8,
+}
+
+impl GhSeen {
+    const SEEN: u8 = 1;
+    const NONZERO: u8 = 2;
+
+    fn note(&mut self, l1: f64, size: f64) {
+        if l1.is_nan() {
+            return;
+        }
+        self.noise.note(l1, size);
+        let nonzero = Self::NONZERO * u8::from(!zero_to_rounding(l1, size));
+        self.flags |= Self::SEEN | nonzero;
+    }
+}
+
 /// The system of `HopfProblem` with the frequency measured in a power of two `r` near its
 /// start value (SPEC section 8f, "Large frequencies"). The unknowns are `kappa / S` with
 /// `S` the power of two below `kappa` and `r` near `sqrt(S)`, and `b r`; the rows of
@@ -594,6 +631,7 @@ struct ScaledHopf<'a, 'm> {
     inner: &'a mut HopfProblem<'m>,
     s: f64,
     r: f64,
+    gh: GhSeen,
 }
 
 impl<'a, 'm> ScaledHopf<'a, 'm> {
@@ -607,7 +645,8 @@ impl<'a, 'm> ScaledHopf<'a, 'm> {
         } else {
             (1.0, 1.0)
         };
-        ScaledHopf { inner, s, r }
+        let gh = GhSeen::default();
+        ScaledHopf { inner, s, r, gh }
     }
 
     /// The unknowns of `HopfProblem` as these.
@@ -674,11 +713,20 @@ impl Problem for ScaledHopf<'_, '_> {
     fn codim2_tests(
         &mut self,
         x: &[f64],
-        tangent: &[f64],
-        eigs: &[(f64, f64)],
+        _tangent: &[f64],
+        _eigs: &[(f64, f64)],
     ) -> Result<Vec<f64>, EngineError> {
         let y = self.plain(x);
-        self.inner.codim2_tests(&y, tangent, eigs)
+        let (tests, size) = self.inner.tests_at(&y)?;
+        if self.inner.lyapunov {
+            self.gh.note(tests[GH], size);
+        }
+        Ok(tests)
+    }
+
+    fn crossing_ok(&self, i: usize, a: f64, b: f64) -> bool {
+        // A sign change of l1 between two values that are rounding noise is no GH.
+        i != GH || !self.inner.lyapunov || !self.gh.noise.both(a, b)
     }
 }
 
@@ -1112,6 +1160,7 @@ fn run_hopf(
         inner: &mut prob,
         s: 1.0,
         r: 1.0,
+        gh: GhSeen::default(),
     };
     if slow {
         system = ScaledHopf::new(system.inner, kappa);
@@ -1179,6 +1228,7 @@ fn run_hopf(
     );
     let hh_on = extras.hh.is_some();
     let s = system.s;
+    let gh_flat = system.gh.flags == GhSeen::SEEN;
     let point_of = |p: &Point| DdeHopfPoint {
         alpha: [p.u[3 * n], p.alpha],
         x: p.u[..n].to_vec(),
@@ -1259,6 +1309,13 @@ fn run_hopf(
                 }
             }
         }
+    }
+    if gh_flat && branch.points.len() > 2 {
+        warnings.push(
+            "GH is zero to rounding at every point of this curve, so no GH point can be placed \
+             on it"
+                .to_string(),
+        );
     }
     // At a ZH point l1 has a pole, so the sign change there is no GH point (SPEC section
     // 8g-2) and the failed location of one says nothing to the user.

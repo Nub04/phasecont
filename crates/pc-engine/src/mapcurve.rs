@@ -48,7 +48,7 @@
 //! no label.
 
 use crate::branch::{Branch, Options, Point, StopReason};
-use crate::curve2::{CurveSetup, Model2, dot, norm, start_tangent};
+use crate::curve2::{CurveSetup, Model2, dot, norm, start_tangent_in_any_units};
 use crate::cycle::{
     kappa_roots, nearest_pair, nearest_pair_is_complex, pair_factors, pair_product,
     pair_product_scaled, remove_nearest, rest_product, rest_product_scaled, split_factors,
@@ -754,12 +754,17 @@ impl Problem for MapNsProblem<'_> {
     }
 }
 
+/// The number of states and the size of the terms of the bordered matrix at the unknown `x`
+/// with the state Jacobian `A`, for `start_tangent_in_any_units`.
+type Units<'a> = (usize, &'a dyn Fn(&[f64], &[f64]) -> f64);
+
 /// Checks the start `x` of the curve `name`, corrects it at fixed `a2` (the last unknown),
 /// and follows the curve from there.
 fn follow(
     problem: &mut dyn Problem,
     x: Vec<f64>,
     name: &str,
+    (n, size): Units<'_>,
     opts: &Options,
     cancel: &AtomicBool,
     on_point: &mut dyn FnMut(&Point),
@@ -794,7 +799,7 @@ fn follow(
             )));
         }
     };
-    let tangent = start_tangent(problem, &x)?;
+    let tangent = start_tangent_in_any_units(problem, &x, n, &|a| size(&x, a))?;
     run_branch(problem, &x, Some(&tangent), opts, false, cancel, on_point)
 }
 
@@ -812,7 +817,10 @@ fn lp_pd(
     let mut problem = MapLpPdProblem::new(model, setup, sigma)?;
     let x = problem.start().to_vec();
     let name = problem.name;
-    let mut branch = follow(&mut problem, x, name, opts, cancel, on_point)?;
+    let n = problem.m.n;
+    // The bordered matrix is A + sigma I.
+    let size = |_: &[f64], a: &[f64]| a.iter().fold(0.0_f64, |m, v| m.max(v.abs())) + 1.0;
+    let mut branch = follow(&mut problem, x, name, (n, &size), opts, cancel, on_point)?;
     rounding_warning(&mut branch, &setup.params, &setup.free, &[], opts);
     Ok(branch)
 }
@@ -860,7 +868,19 @@ pub fn continue_map_ns_curve(
     }
     let mut problem = MapNsProblem::new(model, setup)?;
     let x = problem.start().to_vec();
-    let mut branch = follow(&mut problem, x, "NS", opts, cancel, on_point)?;
+    let n = problem.m.n;
+    // The terms of M = A^2 - 2 kappa A + I.
+    let size = move |x: &[f64], a: &[f64]| {
+        let a: Vec<f64> = a.iter().map(|v| v.abs()).collect();
+        let m = matmul(&a, &a, n);
+        let beside = 2.0 * x[n + 1].abs();
+        let top = m
+            .iter()
+            .zip(&a)
+            .fold(0.0_f64, |t, (m, a)| t.max(m + beside * a));
+        top + 1.0
+    };
+    let mut branch = follow(&mut problem, x, "NS", (n, &size), opts, cancel, on_point)?;
     branch.warnings.extend(problem.start_warning.take());
     // A point ends with a1 and kappa.
     rounding_warning(&mut branch, &setup.params, &setup.free, &[0], opts);
