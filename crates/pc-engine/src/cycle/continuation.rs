@@ -733,7 +733,7 @@ fn near_hopf(p: &mut Scaled<CycleProblem>, x: &[f64], eigs: &[(f64, f64)], perio
         .iter()
         .filter(|(re, im)| {
             let (sn, cs) = (im * period).sin_cos();
-            let size = (re * period).exp();
+            let size = pc_ir::hostmath::exp(re * period);
             near(size * cs, size * sn)
         })
         .count();
