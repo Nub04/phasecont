@@ -148,6 +148,24 @@ classdef RestWinTest < matlab.unittest.TestCase
             end
         end
 
+        function aTallWindowSharesTheTabBetweenTheTables(testCase)
+            % Three rows are a floor: a window that has room for more keeps
+            % its taller tables beside a problem.
+            st = phasecont.app.Studio(Visible = "off");
+            testCase.addTeardown(@() delete(st));
+            st.Figure.Position = [50 50 1100 999];
+            st.applyLayout();
+            testCase.assumeGreaterThanOrEqual(st.Figure.Position(4), 990);
+            ed = st.Editor;
+            ed.selectTab("Table");
+            ed.setTable(States = table("x", "-x + y", 0, ...
+                VariableNames = ["Name" "Rhs" "Init"]), ...
+                Params = table("a", 1, VariableNames = ["Name" "Value"]));
+            testCase.verifyFalse(ed.check());
+            p = settledPosition(testCase.one(st, "pc-editor-states"));
+            testCase.verifyGreaterThanOrEqual(p(4), 115);
+        end
+
         % ---- help texts ----
 
         function theHelpSaysThatADelayModelIsRefused(testCase)
