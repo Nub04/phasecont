@@ -1806,7 +1806,12 @@ classdef RunPanel < handle
 
         function at = labelAnchor(obj, at)
             % The point of the label of a special point that holds AT, else
-            % AT: a click on a label is a click on its point.
+            % AT: a click on a label is a click on its point. A label in axes
+            % that are not laid out yet seems to cover the whole range.
+            [~, laidOut] = obj.plotSize();
+            if ~laidOut
+                return
+            end
             for t = findobj(obj.Ui.Axes, "Tag", "pc-diagram-label").'
                 e = t.Extent;
                 if at(1) >= e(1) && at(1) <= e(1) + e(3) && at(2) >= e(2) && at(2) <= e(2) + e(4)
@@ -3290,20 +3295,22 @@ classdef RunPanel < handle
         end
 
         function [sx, sy] = pixelScale(obj)
-            % Pixels per data unit of the diagram axes (1 when the size is
-            % not known yet, as in a window that is not shown).
-            ax = obj.Ui.Axes;
-            sx = 1;
-            sy = 1;
-            try
-                pos = getpixelposition(ax);
-                dx = diff(ax.XLim);
-                dy = diff(ax.YLim);
-                if pos(3) > 0 && pos(4) > 0 && dx > 0 && dy > 0
-                    sx = pos(3) / dx;
-                    sy = pos(4) / dy;
-                end
-            catch
+            % Pixels per data unit of the diagram axes.
+            size = obj.plotSize();
+            sx = size(1) / diff(obj.Ui.Axes.XLim);
+            sy = size(2) / diff(obj.Ui.Axes.YLim);
+        end
+
+        function [size, laidOut] = plotSize(obj)
+            % Width and height of the diagram axes in pixels. A window that
+            % is not laid out yet, as one that is not shown, reports a few
+            % pixels or none; it counts as one of a usual size, since a click
+            % would else be near everything.
+            pos = getpixelposition(obj.Ui.Axes);
+            size = pos(3:4);
+            laidOut = all(size >= 100);
+            if ~laidOut
+                size = [500 300];
             end
         end
 

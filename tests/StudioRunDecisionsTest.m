@@ -543,6 +543,27 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
                 @(h) mat2str(h.Extent, 4), t, UniformOutput = false)), "; "));
         end
 
+        function aClickInAWindowThatIsNotLaidOutPicksItsPoint(testCase)
+            % Axes of 5 pixels: every point and label is within reach of the
+            % click when those pixels are taken as they are.
+            st = testCase.hopfDiagram();
+            br = st.Runner.Branches{1};
+            ax = findobj(st.Figure, "Tag", "pc-diagram-stable");
+            ax = ax(1).Parent;
+            g = ax.Parent;
+            g.RowHeight = repmat({5}, size(g.RowHeight));
+            g.ColumnWidth = repmat({5}, size(g.ColumnWidth));
+            drawnow;
+            pos = getpixelposition(ax);
+            testCase.assertLessThan(min(pos(3:4)), 100);
+            for k = [size(br.Alpha, 1), 1]
+                st.Figure.SelectionType = "normal";
+                ax.ButtonDownFcn(ax, struct("IntersectionPoint", [br.Alpha(k), br.U(k, 1), 0]));
+                st.Figure.WindowButtonUpFcn(st.Figure, struct());
+                testCase.verifyEqual(st.Plane.Params(1), br.Alpha(k), mat2str(round(pos)));
+            end
+        end
+
         % ---- questions ----
 
         function theClearButtonAsksOverUnsavedBranches(testCase)
