@@ -758,7 +758,8 @@ classdef RunPanel < handle
             % HIT = clickDiagram(obj, X, Y) is a click at the data point
             % (X, Y) of the diagram. It finds the nearest drawn point and
             % moves the plane there. A labeled point also becomes the seed
-            % (an H point sets Type to "LC"). HIT is a struct with Branch
+            % (an H point sets Type to "LC", on a delay model to "H", with
+            % "LC" offered beside it). HIT is a struct with Branch
             % (index into Branches), Index (point of the branch) and Special
             % (index into its Specials, 0 for an ordinary point), or empty
             % when no point is near.
