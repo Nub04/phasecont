@@ -8214,17 +8214,113 @@ function xy = nullclineLines(xs, ys, Z, evalAt)
 % 1-by-2 cell of N-by-2 arrays, one polyline after the other with NaN rows
 % between them. contourc finds the candidate crossings and every vertex is
 % refined on the true function (nullcline refinement in the P7b list of
-% docs/SPEC.md).
+% docs/SPEC.md). Lines that cross inside a cell are joined at the crossing.
 % EVALAT(PX, PY, W) returns the function W (1 or 2) at the points (PX, PY),
 % NaN where it is not finite.
 raw = cell(1, 2);
 for k = 1:2
     raw{k} = contourLines(xs, ys, Z{k});
 end
-xy = refineVertices(xs, ys, Z, raw, evalAt);
+xy = joinCrossings(xs, ys, Z, refineVertices(xs, ys, Z, raw, evalAt), evalAt);
 for k = 1:2
     xy{k} = [xy{k}; edgeLines(xs, ys, Z{k}, xy{k})];
 end
+end
+
+function xy = joinCrossings(xs, ys, Z, xy, evalAt)
+% Two lines of one zero set that cross between the nodes of the grid leave a
+% gap there: contourc joins each cut of an edge to the next one around its
+% cell, and an edge that both lines cut shows no sign change at all. The
+% crossing is a saddle point of the function with the value 0. Differences
+% on the grid give the candidates and two smaller stencils of the true
+% function refine them. Every vertex near it lies on one of the four rays
+% that leave the crossing, and a segment that misses it runs from one ray to
+% another; the point goes into each of these.
+% With the value f and the smaller curvature c in units of a cell, two lines
+% that do not meet pass each other at the distance 2 sqrt(2 f / c). They are
+% joined up to f / c = RATIO, a tenth of a cell, less than a pixel.
+RATIO = 1e-3;
+MOST = 400;                 % more crossings than this are finer than the grid
+nx = numel(xs);
+ny = numel(ys);
+P = zeros(0, 2);            % in cells from the first node
+w = zeros(0, 1);
+for k = 1:2
+    A = Z{k};
+    in = {2:ny-1, 2:nx-1};
+    [du, dv, ratio] = saddleOf(A(in{:}), ...
+        A(2:ny-1, 1:nx-2), A(2:ny-1, 3:nx), A(1:ny-2, 2:nx-1), A(3:ny, 2:nx-1), ...
+        A(1:ny-2, 1:nx-2), A(1:ny-2, 3:nx), A(3:ny, 1:nx-2), A(3:ny, 3:nx));
+    [j, i] = find(ratio <= 0.1 & abs(du) <= 1 & abs(dv) <= 1);
+    at = sub2ind(size(du), j, i);
+    % Neighbouring nodes find the same point.
+    Q = uniquetol([i(:) + du(at(:)), j(:) + dv(at(:))], 0.2, ByRows = true, DataScale = 1);
+    P = [P; Q]; %#ok<AGROW>
+    w = [w; repmat(k, size(Q, 1), 1)]; %#ok<AGROW>
+end
+if isempty(P) || size(P, 1) > MOST
+    return
+end
+hx = xs(2) - xs(1);
+hy = ys(2) - ys(1);
+su = [0 -1 1 0 0 -1 1 -1 1];
+sv = [0 0 0 -1 1 -1 -1 1 1];
+for r = [0.25 0.05 0.01]
+    U = P(:, 1) + r * su;
+    V = P(:, 2) + r * sv;
+    F = reshape(evalAt(xs(1) + hx * U(:), ys(1) + hy * V(:), repmat(w, 9, 1)), [], 9);
+    F = num2cell(F, 1);
+    [du, dv, ratio, along] = saddleOf(F{:});
+    ok = ratio * r^2 <= 0.1 & abs(du) * r <= 1 & abs(dv) * r <= 1;
+    if ~any(ok)
+        return
+    end
+    P = P(ok, :) + r * [du(ok), dv(ok)];
+    w = w(ok);
+    ratio = ratio(ok) * r^2;
+    along = along(ok, :);
+end
+for q = find(ratio <= RATIO).'
+    k = w(q);
+    D = [cos(along(q, :)); sin(along(q, :))];
+    angle = acos(min(abs(D(:, 1).' * D(:, 2)), 1));
+    D = [D, -D]; %#ok<AGROW>
+    R = [(xy{k}(:, 1) - xs(1)) / hx, (xy{k}(:, 2) - ys(1)) / hy] - P(q, :);
+    far = hypot(R(:, 1), R(:, 2));
+    [on, ray] = max(R * D, [], 2);
+    % A segment stays in one cell, so its ends are at most sqrt(2) apart, and
+    % lines at a small angle miss each other over several cells. A vertex
+    % counts only near its ray: other lines may pass here too.
+    near = far >= 1e-3 & far <= min(1 + 0.75 / sin(angle / 2), 30) & on >= far * cos(0.35 * angle);
+    i = find(near(1:end-1) & near(2:end) & ray(1:end-1) ~= ray(2:end));
+    for i = flipud(i).'
+        pt = [xs(1) + hx * P(q, 1), ys(1) + hy * P(q, 2)];
+        xy{k} = [xy{k}(1:i, :); pt; xy{k}(i+1:end, :)];
+    end
+end
+end
+
+function [du, dv, ratio, along] = saddleOf(f, l, r, b, t, lb, rb, lt, rt)
+% The saddle point of the quadratic through nine values: at the center,
+% left, right, bottom, top and the corners. DU, DV is its place from the
+% center in steps, RATIO is |value| over the smaller curvature (Inf where
+% there is no saddle), ALONG holds the angles of the two lines where the
+% quadratic has the value of the saddle.
+gu = (r - l) / 2;
+gv = (t - b) / 2;
+a = r - 2 * f + l;
+c = t - 2 * f + b;
+m = (rt - lt - rb + lb) / 4;
+d = a .* c - m.^2;
+du = (m .* gv - c .* gu) ./ d;
+dv = (m .* gu - a .* gv) ./ d;
+s = hypot((a - c) / 2, m);
+mid = (a + c) / 2;
+ratio = abs(f + (gu .* du + gv .* dv) / 2) ./ (s - abs(mid));
+ratio(~(d < 0) | isnan(ratio)) = Inf;
+turn = atan2(m, (a - c) / 2) / 2;
+half = atan2(sqrt(max(s + mid, 0)), sqrt(max(s - mid, 0)));
+along = [turn(:) + half(:), turn(:) - half(:)];
 end
 
 function add = edgeLines(xs, ys, Z, xy)
