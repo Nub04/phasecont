@@ -1115,7 +1115,6 @@ impl Condenser {
         }
         let s = self.shape;
         let n = s.n;
-        let (nm, ni) = (s.block_rows(), s.ni());
         let mut mono = vec![0.0; n * n];
         for i in 0..n {
             mono[i + n * i] = 1.0;
@@ -1124,25 +1123,7 @@ impl Condenser {
         let mut cr = vec![0.0; n * n];
         let mut next = vec![0.0; n * n];
         for (j, slot) in self.store.chunks(s.stride()).enumerate() {
-            let y = &slot[nm * ni..];
-            for q in 0..n {
-                for i in 0..n {
-                    cl[i + n * q] = y[ni + i + nm * q];
-                    cr[i + n * q] = y[ni + i + nm * (n + q)];
-                }
-            }
-            // The blocks of a scaled system act on the unknowns times their column
-            // scales, which the transfer of one interval takes out.
-            if let Some(sc) = &self.scale {
-                let at = |jj: usize| &sc.col[jj * s.m * n..][..n];
-                for (part, e) in [(&mut cl, at(j)), (&mut cr, at(j + 1))] {
-                    for (column, &e) in part.chunks_mut(n).zip(e) {
-                        for v in column {
-                            *v = times_pow2(*v, e);
-                        }
-                    }
-                }
-            }
+            self.interval_columns(j, slot, &mut cl, &mut cr);
             let lu = Lu::new(&cr, n)?;
             matmul(
                 MatMut::from_column_major_slice_mut(&mut next, n, n),
@@ -1161,6 +1142,54 @@ impl Condenser {
             return Err(LinalgError::NotFinite);
         }
         Ok(mono)
+    }
+
+    /// The condensed columns C_L and C_R of u_{jm} and u_{jm+m} of interval j, n by n
+    /// column-major, from its slot of the store.
+    fn interval_columns(&self, j: usize, slot: &[f64], cl: &mut [f64], cr: &mut [f64]) {
+        let s = self.shape;
+        let n = s.n;
+        let (nm, ni) = (s.block_rows(), s.ni());
+        let y = &slot[nm * ni..];
+        for q in 0..n {
+            for i in 0..n {
+                cl[i + n * q] = y[ni + i + nm * q];
+                cr[i + n * q] = y[ni + i + nm * (n + q)];
+            }
+        }
+        // The blocks of a scaled system act on the unknowns times their column scales,
+        // which the transfer of one interval takes out.
+        if let Some(sc) = &self.scale {
+            let at = |jj: usize| &sc.col[jj * s.m * n..][..n];
+            for (part, e) in [(cl, at(j)), (cr, at(j + 1))] {
+                for (column, &e) in part.chunks_mut(n).zip(e) {
+                    for v in column {
+                        *v = times_pow2(*v, e);
+                    }
+                }
+            }
+        }
+    }
+
+    /// ln |det| of the transfer matrix -C_R^-1 C_L of every interval, for the system of
+    /// [`Condenser::monodromy`]. Their sum is the logarithm of the modulus of the product
+    /// of the multipliers, without forming the product. The errors are those of
+    /// `monodromy`, and `Singular` also when some C_L is singular.
+    pub fn transfer_log_dets(&self) -> Result<Vec<f64>, LinalgError> {
+        if !self.valid {
+            return Err(LinalgError::BadShape);
+        }
+        let s = self.shape;
+        let n = s.n;
+        let mut cl = vec![0.0; n * n];
+        let mut cr = vec![0.0; n * n];
+        let mut out = Vec::with_capacity(s.nint);
+        for (j, slot) in self.store.chunks(s.stride()).enumerate() {
+            self.interval_columns(j, slot, &mut cl, &mut cr);
+            let d = Lu::new(&cl, n)?.log_abs_det() - Lu::new(&cr, n)?.log_abs_det();
+            out.push(d);
+        }
+        Ok(out)
     }
 }
 

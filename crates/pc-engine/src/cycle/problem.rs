@@ -168,6 +168,9 @@ pub struct CycleProblem<'a> {
     last: Vec<f64>,
     /// The (alpha, T) bits of the points whose multipliers `GATE` replaced or left out.
     pub(super) gated: std::collections::HashSet<(u64, u64)>,
+    /// The (alpha, T) bits of the points where `GATE` found a multiplier that the trace of
+    /// the Jacobian says is wrong (`far_from_trace`). Their multipliers are kept.
+    pub(super) off_trace: std::collections::HashSet<(u64, u64)>,
     /// Set by `crossing_ok` for `noise_bracket`: the larger of the LPC tests at the two ends
     /// of the step.
     lpc_size: std::cell::Cell<f64>,
@@ -191,6 +194,10 @@ pub(super) const ROUGH: u8 = 16;
 /// other one this close, relative to max(1, D), to D, the determinant by Liouville's
 /// formula.
 pub(super) const MULTIPLIER_TOL: f64 = 0.1;
+
+/// A multiplier of a smaller modulus than this, or a larger one than its inverse, is not
+/// checked against the trace of the Jacobian (`far_from_trace`).
+const OFF_TRACE_SMALL: f64 = 1e-3;
 
 /// How far the trivial multiplier of a planar cycle may be off 1 before 1 and D, both
 /// accurate there, are reported instead.
@@ -493,6 +500,7 @@ impl<'a> CycleProblem<'a> {
             modes: 0,
             last: Vec::new(),
             gated: std::collections::HashSet::new(),
+            off_trace: std::collections::HashSet::new(),
             lpc_size: std::cell::Cell::new(0.0),
             largest: 0.0,
         };
@@ -985,16 +993,82 @@ impl<'a> CycleProblem<'a> {
                     let off = (mu.0 - det).hypot(mu.1);
                     off <= MULTIPLIER_TOL * det.abs().max(1.0)
                 });
+        let k = self.profile_len();
+        let key = (x[x.len() - 1].to_bits(), x[k].to_bits());
         if trusted {
+            // A planar cycle has its determinant checked above.
+            if n > 2 && self.modes & ROUGH == 0 && self.far_from_trace(x, &eigs, near)? {
+                self.off_trace.insert(key);
+            }
             return Ok(Some(mono));
         }
-        let k = self.profile_len();
-        self.gated
-            .insert((x[x.len() - 1].to_bits(), x[k].to_bits()));
+        self.gated.insert(key);
         if det.is_finite() {
             return Ok(Some(vec![1.0, 0.0, 0.0, det]));
         }
         Ok(None)
+    }
+
+    /// Whether one of the multipliers `eigs` other than `eigs[near]`, the trivial one, is
+    /// wrong by the trace of the Jacobian (SPEC §7). The interval matrices of the monodromy
+    /// that was just formed should have ln |det| = h_j T int tr F_u. A direction that is
+    /// much faster than a mesh interval breaks this: Gauss collocation gives it a factor
+    /// near 1 or -1 per interval where the true one is near 0, or huge. Over K such
+    /// intervals, with a gap d in the sum, the multiplier mu it gives satisfies
+    /// d |ln |mu|| >= 2 m (m + 1) K^2 in the limit of a fast direction, by the (m, m) Pade
+    /// approximant of exp that the collocation is (and Cauchy-Schwarz over the intervals).
+    /// Half of that is asked, and only of a multiplier between `OFF_TRACE_SMALL` and its
+    /// inverse, since a smaller or larger one says the right thing about the stability
+    /// even where its value is wrong.
+    fn far_from_trace(
+        &mut self,
+        x: &[f64],
+        eigs: &[(f64, f64)],
+        near: usize,
+    ) -> Result<bool, EngineError> {
+        let Ok(dets) = self.condenser.transfer_log_dets() else {
+            return Ok(false);
+        };
+        let traces = self.trace_logs(x)?;
+        let (mut gap, mut bad) = (0.0_f64, 0_usize);
+        for (d, t) in dets.iter().zip(&traces) {
+            let e = d - t;
+            gap += e;
+            bad += usize::from(e.abs() > 1.0);
+        }
+        if bad == 0 || gap.is_nan() || gap.abs() <= 1.0 {
+            return Ok(false);
+        }
+        let m = self.basis.m() as f64;
+        let need = m * (m + 1.0) * (bad * bad) as f64;
+        Ok(eigs.iter().enumerate().any(|(i, mu)| {
+            // ln |mu|, with the sign that the gap needs: computed too large (gap > 0) is
+            // a modulus below 1, computed too small a modulus above 1.
+            let l = 0.5 * (mu.0 * mu.0 + mu.1 * mu.1).ln();
+            i != near && l.abs() <= -OFF_TRACE_SMALL.ln() && -gap * l >= need
+        }))
+    }
+
+    /// h_j T int tr F_u over every mesh interval, with the Gauss rule of the collocation
+    /// points.
+    fn trace_logs(&mut self, x: &[f64]) -> Result<Vec<f64>, EngineError> {
+        let (n, m) = (self.model.n(), self.basis.m());
+        let period = self.read_extras(x);
+        self.fill_evals(x, HAVE_J)?;
+        let weights = self.basis.weights();
+        let blocks = self.evals.jac_u.chunks_exact(m * n * n).take(self.ntst);
+        Ok(blocks
+            .enumerate()
+            .map(|(j, interval)| {
+                let h = self.mesh[j + 1] - self.mesh[j];
+                let sum: f64 = interval
+                    .chunks_exact(n * n)
+                    .enumerate()
+                    .map(|(i, a)| weights[i] * a.iter().step_by(n + 1).sum::<f64>())
+                    .sum();
+                period * h * sum
+            })
+            .collect())
     }
 
     /// The determinant of the monodromy matrix of a planar cycle by Liouville's formula,

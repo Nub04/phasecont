@@ -212,6 +212,7 @@ pub fn continue_cycle(
     let planar = p.inner.states() == 2;
     let off = p.inner.trivial_bound();
     gate_warnings(&mut branch, &p.inner.gated, planar, jumps, off);
+    trace_warning(&mut branch, &p.inner.off_trace);
     let (free, params, ncol) = match start {
         CycleStart::Orbit(s) => (s.free, &s.params, s.ncol),
         CycleStart::Hopf(h) => (h.free, &h.params, h.ncol),
@@ -928,6 +929,29 @@ pub(crate) fn zero_amplitude_warning(branch: &mut Branch, modes: u8) {
              periodic orbits ends; the branch stops at the last point before it"
                 .into(),
         );
+    }
+}
+
+/// The warning on the points where a multiplier is wrong by the trace of the Jacobian
+/// (`CycleProblem::far_from_trace`). `off` holds their (alpha, T) bits.
+fn trace_warning(branch: &mut Branch, off: &HashSet<(u64, u64)>) {
+    let count = branch
+        .points
+        .iter()
+        .filter(|pt| {
+            let period = pt.u.last().copied().unwrap_or(f64::NAN);
+            off.contains(&(pt.alpha.to_bits(), period.to_bits()))
+        })
+        .count();
+    if count > 0 {
+        let total = branch.points.len();
+        branch.warnings.push(format!(
+            "at {count} of {total} points a Floquet multiplier is wrong: the product of the \
+             multipliers is far from exp of the integral of the trace of the Jacobian. A \
+             direction much faster than a mesh interval can show a multiplier near 1 or -1 \
+             where it is near 0 or very large; increase NTST, which may need to be many times \
+             larger, and do not read the stability from such a multiplier"
+        ));
     }
 }
 
