@@ -1616,9 +1616,23 @@ classdef RunPanel < handle
             % the click filled is emptied with it; a Switch typed with no
             % such run stays.
             if ~isempty(obj.Pending)
+                obj.dirBack();
                 obj.Ui.Switch.Value = '';
                 obj.Pending = [];
             end
+        end
+
+        function dirBack(obj)
+            % A click on a BP wrote the direction of its run into Dir. The
+            % box gets its value from before the click back, unless it was
+            % changed since. A repeat of the switch keeps the direction of
+            % its run.
+            if isempty(obj.Pending) || string(obj.Ui.Direction.Value) ~= obj.Pending.DirSet
+                return
+            end
+            obj.Ui.Direction.Value = char(obj.Pending.DirWas);
+            obj.Pending.DirSet = obj.Pending.DirWas;
+            obj.Pending.Boxes(3) = obj.Pending.DirWas;
         end
 
         function freeChanged(obj)
@@ -2440,6 +2454,7 @@ classdef RunPanel < handle
                 obj.viewBack();
             end
             obj.Before = [];
+            obj.dirBack();
             % Without a new branch the diagram goes back to one that it has.
             names = obj.branchParameters();
             if isempty(br) && ~isempty(names) && ~any(names == obj.DiagramFree)
@@ -2633,6 +2648,9 @@ classdef RunPanel < handle
             end
             obj.Reach = [];
             obj.Before = [];
+            if ~isempty(obj.Studio) && isvalid(obj.Studio)
+                obj.dirBack();
+            end
         end
 
         function viewBack(obj)
@@ -3653,9 +3671,11 @@ classdef RunPanel < handle
                 % the branch and switch at this point.
                 call = repeat;
                 obj.clearStart();
+                dirWas = string(obj.Ui.Direction.Value);
                 obj.Pending = struct("Call", {call}, "Switch", sw, ...
                     "Branch", hit.Branch, "Run", obj.BranchRuns(hit.Branch), "Boxes", strings(1, 4), ...
-                    "More", "", "Free", obj.Free, "Reach", reach);
+                    "More", "", "Free", obj.Free, "Reach", reach, ...
+                    "DirWas", dirWas, "DirSet", "");
                 % While the boxes are filled, no change of Free drops it.
                 waiting = obj.Pending;
                 obj.Pending = [];
@@ -3664,6 +3684,7 @@ classdef RunPanel < handle
                 obj.Pending.Boxes = obj.boxTexts();
                 obj.Pending.More = string(obj.Ui.More.Value);
                 obj.Pending.Free = obj.Free;
+                obj.Pending.DirSet = string(obj.Ui.Direction.Value);
                 obj.Ui.Switch.Value = char(sw);
                 obj.offerTypes(types);
                 obj.showSeed();

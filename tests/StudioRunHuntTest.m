@@ -375,6 +375,32 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "Period 6.28");
             testCase.verifyEqual(r.Type, "LC");
         end
+
+        function dirGoesBackWhenTheSwitchIsDroppedOrHasRun(testCase)
+            [st, r] = testCase.open(["x'=r*x-x^3"; "par r=1"]);
+            r.setState(0);
+            r.setFree("r");
+            r.setBounds([-1 2]);
+            r.setDirection(-1);
+            testCase.runIt(r);
+            r.setDirection(1);
+            dir = testCase.one(st, "pc-run-direction");
+            testCase.clickBp(r, 1, 0);
+            testCase.assertEqual(string(dir.Value), "-1");
+            r.setState(0.1);
+            testCase.verifyEqual(string(dir.Value), "+1");
+            % Once the switch has run, the box goes back as well, and Start
+            % again still repeats that run.
+            r.setState("");
+            testCase.clickBp(r, 1, 0);
+            testCase.runIt(r);
+            testCase.verifyEqual(string(dir.Value), "+1");
+            first = r.LastCall;
+            testCase.runIt(r);
+            testCase.verifyEqual(testCase.option(r.LastCall, "Direction"), ...
+                testCase.option(first, "Direction"));
+            testCase.verifyEqual(testCase.option(r.LastCall, "Direction"), -1);
+        end
     end
 
     methods
