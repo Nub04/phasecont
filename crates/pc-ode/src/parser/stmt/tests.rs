@@ -2318,3 +2318,24 @@ fn a_blank_before_the_slash_of_a_range_derivative_stays_an_error() {
     assert_eq!(codes("dy[1..2] /dt=1"), vec![UNRECOGNIZED_STATEMENT]);
     assert_eq!(clean("dy[1..2]/dt=1").len(), 1);
 }
+
+#[test]
+fn a_blank_after_the_index_of_a_function_array_stays_an_error() {
+    // XPPAUT 8.5.2 refuses `f[1..2] (u)=u` (measured 2026-12-24).
+    check_one(
+        "f[1..2] (u)=u",
+        MALFORMED_STATEMENT,
+        (7, 8),
+        Some(((7, 8), "")),
+    );
+}
+
+#[test]
+fn the_writer_keeps_function_arrays_and_range_derivatives() {
+    let text = "f[1..3](u)=u*[j]\ndy[1..2]/dt=-y[j]\n%[1..2]\ng[j](u)=u\n%\n";
+    let (model, diags) = parse_all(text);
+    assert!(diags.is_empty(), "{diags:#?}");
+    let written = crate::writer::write(&model);
+    // The writer keeps the primed form.
+    assert_eq!(written, text.replace("dy[1..2]/dt", "y[1..2]'"));
+}

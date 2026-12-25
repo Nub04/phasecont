@@ -2566,16 +2566,32 @@ impl StmtParser<'_> {
                 }
             }
         }
-        // `g[2](u)=...` declares `g2`, like the other constant indices.
+        // `g[2](u)=...` declares `g2`, like the other constant indices. A range on the
+        // line, or `[j]` inside a block, declares one function for each index.
         if let Some(index) = name.index.as_deref()
             && !matches!(index, Index::Fixed { .. })
         {
-            let message = format!(
-                "a function name cannot have an index; write one function without `{}` and \
-                 pass the index as an argument, as in `f(u,j)=u*j` called as `f(u,[j])`",
-                self.quote(index.span())
-            );
-            self.report(MALFORMED_STATEMENT, index.span(), message, None);
+            let array = matches!(index, Index::Range { .. }) || self.in_block;
+            let gap = self.span(name.span.end(), self.tokens[open].span.start());
+            if !array {
+                let message = format!(
+                    "a function name cannot have an index; write one function without `{}` and \
+                     pass the index as an argument, as in `f(u,j)=u*j` called as `f(u,[j])`",
+                    self.quote(index.span())
+                );
+                self.report(MALFORMED_STATEMENT, index.span(), message, None);
+            } else if gap.start() < gap.end() {
+                // XPPAUT 8.5.2 refuses `f[1..2] (u)=`.
+                let message = format!(
+                    "XPPAUT 8.5.2 does not read a blank between `{}` and `(`; delete it",
+                    self.quote(name.span)
+                );
+                let fix = FixIt {
+                    span: gap,
+                    replacement: String::new(),
+                };
+                self.report(MALFORMED_STATEMENT, gap, message, Some(fix));
+            }
         }
         if !self.expect_eq(&format!("{}(..)", name.text)) {
             self.skip_line();

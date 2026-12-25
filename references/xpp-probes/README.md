@@ -130,6 +130,8 @@ In the status column, "matches" means PhaseCont agrees with XPPAUT (same value, 
 | `aux-read-aux` | Can a formula read an aux quantity by name (XPPAUT 8.2.2)? | `aux q=2*x`, `aux g=q` | error ("illegal expression", no output) | ODE0051 error | matches |
 | `fixed-forward-func` | What does a fixed quantity get from a function that reads a later fixed quantity? | `b=g(1)`, `c=5`, `g(u)=u+c` | 1 (c is still 0) | ODE0042 error | PhaseCont choice |
 | `fixed-forward` | What does a fixed quantity read from a later line? | `b=c+1` above `c=2` | 1 | ODE0042 error, fixed quantity defined on a later line | PhaseCont choice |
+| `fn-array-block` | Does `f[j](u)=u*[j]` in a `%[1..3]` block declare f1, f2 and f3? | `f[j](u)=u*[j]`, `x[j]'=f[j](1)`, `aux v=f1(1)+10*f2(1)+100*f3(1)` | v@1=321 (8.5.2) | no diagnostic; computes v@1=321 | matches |
+| `fn-array-range` | Does `f[1..3](u)=u*[j]` on a range line declare f1, f2 and f3? | `f[1..3](u)=u*[j]`, `aux v=f1(1)+10*f2(1)+100*f3(1)` | v@1=321 (8.5.2) | no diagnostic; computes v@1=321 | matches |
 | `fn-atan2` | Which argument order does atan2 use? | `atan2(1,0)`, `atan2(-1,-1)` | v1=1.5707964 v2=-2.3561945 | no diagnostic; computes v1=1.5707964 v2=-2.3561945 | matches |
 | `fn-basic` | What do the elementary builtins give? | `tan(1)`, `asin(1)`, `sinh(1)`, `erf(1)`, `min(3,2)`, `sign(-3)` and 12 more | 18 values, see the file | no diagnostic | matches |
 | `fn-bessel` | Is the order of besselj and bessely truncated toward zero? | `besselj(1.5,1)`, `besselj(-0.5,1)`, `bessely(1.5,1)` | equal to the integer order | no diagnostic | matches |

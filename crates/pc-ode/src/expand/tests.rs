@@ -1021,3 +1021,26 @@ fn a_range_on_a_d_dt_line_keeps_the_array_errors() {
         assert_eq!(codes(&diags), vec![code], "{text}");
     }
 }
+
+#[test]
+fn a_function_array_on_a_range_line_or_in_a_block_declares_one_function_each() {
+    // XPPAUT 8.5.2 runs each of these (measured 2026-12-24).
+    for (text, copies) in [
+        ("f[1..2](u)=u*[j]", "f1(u)=u*1\nf2(u)=u*2"),
+        ("f[3..2](u,v)=u*[j]+v", "f3(u,v)=u*3+v\nf2(u,v)=u*2+v"),
+        ("f[1..2](u)=u+f[j-1](u)", "f1(u)=u+f0(u)\nf2(u)=u+f1(u)"),
+        ("%[1..2]\nf[j](u)=u*[j]\n%", "f1(u)=u*1\nf2(u)=u*2"),
+        ("%[2..3]\ng[j+1](u)=u\n%", "g3(u)=u\ng4(u)=u"),
+    ] {
+        assert_eq!(plain(&clean(text)), flat(copies), "{text}");
+    }
+}
+
+#[test]
+fn a_function_array_keeps_the_array_errors() {
+    // XPPAUT 8.5.2 refuses it with a duplicate name.
+    let (_, diags) = run("%[1..2]\nf[1..2](u)=u\n%");
+    assert_eq!(codes(&diags), vec![RANGE_IN_BLOCK]);
+    let (_, diags) = run("f[1..2](u)=u*x[1..2]");
+    assert_eq!(codes(&diags), vec![MULTIPLE_RANGES]);
+}
