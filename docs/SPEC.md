@@ -1067,6 +1067,12 @@ The critical normal form is $\dot z_0 = g_{200}z_0^2 + g_{011}z_1\bar z_1 + g_{3
 $$s_{\rm product} = g_{200}\,g_{011},\qquad \theta = \frac{\operatorname{Re} g_{110}}{\operatorname{Re} g_{200}},\qquad e = \operatorname{Re}\Bigl[g_{210} + g_{110}\Bigl(\frac{\operatorname{Re} g_{021}}{g_{011}} - \frac32\,\frac{g_{300}}{g_{200}} + \frac{g_{111}}{2g_{011}}\Bigr) - \frac{g_{021}\,g_{200}}{g_{011}}\Bigr].$$
 The paper's $s$ is the sign of $s_{\rm product}$. DDE-BIFTOOL stores the product, and so does the result, with the sign `s` ($-1$, $0$ or $1$; $0$ when the product is exactly $0$) next to it. $\theta$ is `None` when $\operatorname{Re} g_{200} = 0$ and $e$ is `None` when it is not a finite number (for example $g_{011} = 0$).
 
+**Coefficients made of rounding** (`dde/unclear.rs`, also for the four of Section 8j). A coefficient can be what rounding leaves of a number that is 0, and $\theta = -1.7\cdot10^{15}$ follows from a $g_{200}$ of $-1.7\cdot10^{-16}$. Write $g = w\,p\,(w_1t_1 + w_2t_2 + \dots)$, with a left null vector $p$, a factor $w$ and forms $t_k$. Two tests look at the real part of $g_{200}$, $g_{110}$ and $g_{011}$.
+- *Cancelled.* $|\operatorname{Re} g| \le 10^{-10}\,|w| \sum_i |p_i| \sum_k |w_k t_{k,i}|$: the terms that were added up cancel. The real part counts as 0 in $s_{\rm product}$, $s$, $\theta$ and $e$ ($\theta$ is `None` where $g_{200}$ counts as 0 and 0 where only $g_{110}$ does; $e$ is `None` where $g_{200}$ or $g_{011}$ does). The printed $g$ keeps its computed value, the bit of the coefficient is set in `zeroed` and a warning names it. The limit $10^{-10}$ is the owner's value. In coordinates that mix a coefficient with larger terms, a true value below $10^{-10}$ of them reads as 0.
+- *Doubted.* $\operatorname{Re} g$ is zero to rounding (Section 6, $1024\,\varepsilon$) for a size that holds the rounding of the point and of the null vectors, built as that of $l_1$ on a delay curve (Section 8k): $|p_i|$ times the forms on the moduli of the vectors and how far the rounding of $x$ moves $B$, where a component of a vector, or of $p$, that is zero to rounding stands for the length of its vector. This test changes no value and no case: the bit is set in `doubted` and a warning names the coefficient. It sees a coefficient that is a single term, such as $g_{200}$ one bit of $x$ away from its zero, which the first test does not.
+
+Neither test sees rounding inside the expressions of the model (`crates/pc-engine/tests/dde_coef_zero.rs`).
+
 **The scale and the sign.** Replace $q_0 \to c\,q_0$ with $c \ne 0$ real and $p_0 \to p_0/c$, and $q_1 \to d\,q_1$ with $d \in \mathbb C\setminus\{0\}$ and $p_1 \to p_1/d$. The coefficients scale as $g_{200} \sim c$, $g_{110} \sim c$, $g_{011} \sim |d|^2/c$, $g_{300} \sim c^2$, $g_{111} \sim |d|^2$, $g_{210} \sim c^2$ and $g_{021} \sim |d|^2$, hence $s_{\rm product} \sim |d|^2$, $\theta$ is invariant and $e \sim c^2$ and does not depend on $d$. A phase of $q_1$ changes nothing, and $c = -1$ changes the sign of $g_{200}$, $g_{110}$ and $g_{011}$ only. So the magnitude of $s_{\rm product}$ is tied to $\|q_1\|_2 = 1$ and the magnitude of $e$ to $\|q_0\|_2 = 1$. The signs of $s_{\rm product}$ and $e$ and the value of $\theta$ are not.
 
 **The forms.** As in Sections 8g and 8h, through `model.eval` with `EntryKind::Dir`, orders 2 and 3. The vectors with a $\theta$ term carry their explicit delayed values (the columns above) in the hidden slots.
@@ -1080,7 +1086,7 @@ The paper's $s$ is the sign of $s_{\rm product}$. DDE-BIFTOOL stores the product
 
 The equilibrium residual $\|f(x,\dots,x,p)\|_\infty$ is returned and not checked.
 
-**Result.** `ZeroHopf { omega, g200, g110, g011, g300, g111, g210, g021 (each [re, im]), s_product, s, theta: Option<f64>, e: Option<f64>, null_residual_zero, null_residual_hopf, equilibrium_residual }`.
+**Result.** `ZeroHopf { omega, g200, g110, g011, g300, g111, g210, g021 (each [re, im]), s_product, s, theta: Option<f64>, e: Option<f64>, null_residual_zero, null_residual_hopf, equilibrium_residual, zeroed, doubted }`.
 
 **Command line.** `pc-cli dde-zh <problem.json>` reads
 ```json
@@ -1168,7 +1174,7 @@ $\theta$ is `None` when $\operatorname{Re} g_{0021} = 0$ and $\delta$ is `None` 
 
 The equilibrium residual $\|f(x,\dots,x,p)\|_\infty$ is returned and not checked.
 
-**Result.** `HopfHopf { omega1, omega2, g2100, g1011, g1110, g0021 (each [re, im]), theta: Option<f64>, delta: Option<f64>, product, sign, case: Option<HhCase> (Section 8j-2), null_residual_1, null_residual_2, equilibrium_residual }`.
+**Result.** `HopfHopf { omega1, omega2, g2100, g1011, g1110, g0021 (each [re, im]), theta: Option<f64>, delta: Option<f64>, product, sign, case: Option<HhCase> (Section 8j-2), null_residual_1, null_residual_2, equilibrium_residual, zeroed, doubted }`. A real part that counts as 0 by the rounding test of Section 8i is taken as 0 in $\theta$, $\delta$, the product, the sign and the case.
 
 **Command line.** `pc-cli dde-hh <problem.json>` reads
 ```json
@@ -1210,7 +1216,7 @@ Part 2 sorts the point of Section 8j into one of the twelve cases of the Guckenh
 - The order of the two oscillators. The table is for a normal form in which oscillator 1 is the one with $A = \operatorname{Re} g_{2100}$. Section 8j puts the larger frequency first ($\omega_1 > \omega_2$). The Scholarpedia article "Hopf-Hopf bifurcation" (Guckenheimer and Kuznetsov, doi:10.4249/scholarpedia.1856) uses the same order and the same $\theta = \operatorname{Re} g_{1011}/\operatorname{Re} g_{0021}$ and $\delta = \operatorname{Re} g_{1110}/\operatorname{Re} g_{2100}$, and it splits simple from difficult by the sign of $(\operatorname{Re} g_{2100})(\operatorname{Re} g_{0021})$. It prints no case table and sends the reader to Guckenheimer and Holmes, Section 7.5, for the diagrams. Du et al. list the frequencies the other way round and print the same algebraic table. The table is a function of $(A, B, C, D)$, so the order only decides which physical oscillator is number 1, and I did not find which order Guckenheimer and Holmes assume. Listing the two oscillators the other way round maps $(A, B, C, D)$ to $(D, C, B, A)$ and exchanges II with III and V with VIII. The other eight cases keep their letter (test 4). The label of a point is therefore conditional on this order, and that is an owner item.
 - The split into simple and difficult cases is the sign of the product of Section 8j. Two sources agree on that (STATUS, P22). For a difficult case (V to VIII) the third-order terms may not decide the unfolding. STATUS (P22) lists what a source search found about the fifth-order terms, and none of it is computed. The label names the case of the cubic amplitude system and no more.
 - Kuznetsov's book counts 5 simple and 6 difficult cases and uses another numbering. I did not map the two numberings case by case.
-- The decision at a boundary is an exact comparison of computed numbers, as for `sign` in Section 8j. Near a boundary (a coefficient near 0 or $\theta\delta$ near 1) the label is not reliable, and the function reports no margin.
+- The decision at a boundary is an exact comparison of computed numbers, as for `sign` in Section 8j, after the rounding test of Section 8i: a coefficient that has cancelled out counts as 0 and names no case. Near a boundary (a coefficient near 0 or $\theta\delta$ near 1) the label is not reliable, and the function reports no margin.
 
 **The amplitude system.** Truncated at third order and written in the moduli $r_k = |z_k|$, the normal form of Section 8j gives
 $$\dot r_1 = r_1(\nu_1 + A r_1^2 + B r_2^2),\qquad \dot r_2 = r_2(\nu_2 + C r_1^2 + D r_2^2),$$

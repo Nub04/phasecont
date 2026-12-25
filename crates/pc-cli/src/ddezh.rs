@@ -87,7 +87,12 @@ pub fn dde_zh(problem_file: &Path) -> ExitCode {
         Err(e) => return engine_error(&e, &shown.to_string()),
     };
     let value = match dde_zero_hopf(&mut model, &problem.x0, &params, problem.omega) {
-        Ok(r) => result_json(&r),
+        Ok(r) => {
+            for words in r.rounding_warnings() {
+                to_stderr(&format!("pc-cli: warning: {words}\n"));
+            }
+            result_json(&r)
+        }
         Err(e) => return engine_error(&e, &shown.to_string()),
     };
     let mut text = value.to_string();

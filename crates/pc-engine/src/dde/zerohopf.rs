@@ -29,7 +29,8 @@ use super::lyap::{
 };
 use super::lyap2::{Ctx, add, conj_all};
 use super::roots::LinearDde;
-use crate::error::EngineError;
+use super::unclear::{Mods, Sum, noisy, words};
+use crate::error::{EngineError, keep_call_limit};
 use crate::model::DdeModel;
 use pc_linalg::{null_right, singular_values};
 
@@ -59,6 +60,20 @@ pub struct ZeroHopf {
     pub null_residual_hopf: f64,
     /// The largest absolute entry of `f(x, ..., x, p)`.
     pub equilibrium_residual: f64,
+    /// The coefficients whose real part counts as 0, being below 1e-10 of the terms that were
+    /// added up, as bits: 1 `g200`, 2 `g110`, 4 `g011`. `s_product`, `s`, `theta` and `e` take
+    /// such a real part as 0.
+    pub zeroed: u8,
+    /// The coefficients whose real part may be nothing but rounding of the point and of the
+    /// null vectors, as bits of the same kind. Every number is computed from them as they are.
+    pub doubted: u8,
+}
+
+impl ZeroHopf {
+    /// The warnings for the coefficients of `zeroed` and `doubted`.
+    pub fn rounding_warnings(&self) -> Vec<String> {
+        words(self.zeroed, self.doubted, &["g200", "g110", "g011"])
+    }
 }
 
 /// The zero-Hopf coefficients of the point `(x, p, omega)`, where `p` holds the declared
@@ -111,7 +126,14 @@ fn zero_hopf_scaled(
     }
     let mut cx = Ctx::new(m, x, p).scaled(d);
     let g = compute(&mut cx, &lin, &v, omega)?;
-    let product = (g.g200 * g.g011).re;
+    let doubted = keep_call_limit(doubt(&mut cx, &v, &g), |_| 0)?;
+    // The bits of `ZeroHopf::zeroed`: g200, g110, g011.
+    let zero = |bits: u8| g.zeroed & bits != 0;
+    let product = if zero(0b101) {
+        0.0
+    } else {
+        (g.g200 * g.g011).re
+    };
     let s = if product > 0.0 {
         1
     } else if product < 0.0 {
@@ -119,8 +141,16 @@ fn zero_hopf_scaled(
     } else {
         0
     };
-    let theta = (g.g200.re != 0.0).then(|| g.g110.re / g.g200.re);
-    let e = {
+    let theta = (g.g200.re != 0.0 && !zero(0b001)).then(|| {
+        if zero(0b010) {
+            0.0
+        } else {
+            g.g110.re / g.g200.re
+        }
+    });
+    let e = if zero(0b101) {
+        None
+    } else {
         let inner = C::new(g.g021.re, 0.0).div(g.g011) - g.g300.div(g.g200).scale(1.5)
             + g.g111.div(g.g011.scale(2.0));
         let t = g.g210 + g.g110 * inner - (g.g021 * g.g200).div(g.g011);
@@ -143,7 +173,29 @@ fn zero_hopf_scaled(
         null_residual_zero: v.null_zero,
         null_residual_hopf: v.null_hopf,
         equilibrium_residual: residual(m, x, p)?,
+        zeroed: g.zeroed,
+        doubted,
     })
+}
+
+/// The bits of [`ZeroHopf::doubted`] for the coefficients `g` of the vectors `v`: none for
+/// those that count as 0 already.
+fn doubt(cx: &mut Ctx, v: &Vectors, g: &Coefficients) -> Result<u8, EngineError> {
+    let u = cx.point_moduli();
+    let (a0, a1) = (Mods::of(&v.q0), Mods::of(&v.q1));
+    let each: [(f64, &[C], f64, [&Mods; 2]); 3] = [
+        (g.g200.re, &v.p0, 0.5, [&a0, &a0]),
+        (g.g110.re, &v.p1, 1.0, [&a0, &a1]),
+        (g.g011.re, &v.p0, 1.0, [&a1, &a1]),
+    ];
+    let mut bits = 0;
+    for (i, (re, p, scale, args)) in each.into_iter().enumerate() {
+        if g.zeroed >> i & 1 == 0 {
+            let noise = noisy(cx, &u, re, p, scale, &[(1.0, &args)])?;
+            bits |= u8::from(noise) << i;
+        }
+    }
+    Ok(bits)
 }
 
 /// The two pairs of null vectors. `q0` and `p0` are real and are stored with zero imaginary
@@ -336,6 +388,8 @@ struct Coefficients {
     g111: C,
     g210: C,
     g021: C,
+    /// The bits of `ZeroHopf::zeroed`.
+    zeroed: u8,
     #[cfg(test)]
     h20000: Bordered,
     #[cfg(test)]
@@ -362,6 +416,9 @@ fn compute(
     let g200 = bilinear(&v.p0, &b00).scale(0.5);
     let g110 = bilinear(&v.p1, &b01);
     let g011 = bilinear(&v.p0, &b11b);
+    let zeroed = u8::from(Sum::of(&b00).cancels(g200.re, &v.p0, 0.5))
+        | u8::from(Sum::of(&b01).cancels(g110.re, &v.p1, 1.0)) << 1
+        | u8::from(Sum::of(&b11b).cancels(g011.re, &v.p0, 1.0)) << 2;
 
     let h20000 = bordered(lin, 0.0, &v.q0, &v.p0, &b00, g200.scale(-2.0))?;
     let h11000 = bordered(lin, omega, &v.q1, &v.p1, &b01, g110.scale(-1.0))?;
@@ -405,6 +462,7 @@ fn compute(
         g111,
         g210,
         g021,
+        zeroed,
         #[cfg(test)]
         h20000,
         #[cfg(test)]
