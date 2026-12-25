@@ -13,7 +13,7 @@ use pc_linalg::{Condenser, Lu, eigvecs};
 
 /// A multiplier whose modulus is smaller than this, or larger than its inverse, is not
 /// checked: it says the right thing about the stability even where its value is wrong.
-const SMALL: f64 = 1e-3;
+pub(super) const SMALL: f64 = 1e-3;
 
 /// A multiplier is in doubt when its direction, over the intervals where every Gauss point
 /// has it decay (or every one grow), stays short of the slowest of them by more than this
@@ -35,6 +35,9 @@ pub(super) struct Orbit<'a> {
     pub(super) period: f64,
     /// F_u at every Gauss point, n by n column-major.
     pub(super) jac_u: &'a [f64],
+    /// The matrix holds numbers far above 1. The multiplier of largest modulus is then checked
+    /// too when it lies outside the range: its eigenvector is the one the matrix gives well.
+    pub(super) large: bool,
 }
 
 impl Orbit<'_> {
@@ -66,7 +69,10 @@ impl Orbit<'_> {
         // One entry for a real multiplier and one for a complex pair.
         let blocks: Vec<(f64, f64)> = eigs.iter().copied().filter(|z| z.1 >= 0.0).collect();
         let in_range = |z: &(f64, f64)| z.0.hypot(z.1).ln().abs() <= -SMALL.ln();
-        if !blocks.iter().any(in_range) {
+        let size = |z: &(f64, f64)| z.0.hypot(z.1);
+        let largest = blocks.iter().map(size).fold(1.0 / SMALL, f64::max);
+        let dominant = |z: &(f64, f64)| self.large && size(z) >= largest;
+        if !blocks.iter().any(|z| in_range(z) || dominant(z)) {
             return None;
         }
         let vectors = eigvecs(mono, self.n, &blocks).ok()?;
@@ -104,12 +110,13 @@ impl Orbit<'_> {
                 let by_share = along(&columns[a]).total_cmp(&along(&columns[b]));
                 by_share.then(dist(&blocks[b]).total_cmp(&dist(&blocks[a])))
             });
-        columns
-            .into_iter()
-            .enumerate()
-            .filter(|(i, _)| Some(*i) != trivial && in_range(&blocks[*i]))
-            .find(|(i, v)| self.falls_short(condenser, lus, v, blocks[*i]))
-            .map(|(i, _)| blocks[i])
+        // Those that could be read on the wrong side first, then the large one.
+        let short = |i: &usize| {
+            Some(*i) != trivial && self.falls_short(condenser, lus, &columns[*i], blocks[*i])
+        };
+        let near = (0..blocks.len()).filter(|&i| in_range(&blocks[i]));
+        let far = (0..blocks.len()).filter(|&i| dominant(&blocks[i]));
+        near.chain(far).find(short).map(|i| blocks[i])
     }
 
     /// Whether the direction `v` (n by 1 or n by 2, orthonormal) of the multiplier `z`

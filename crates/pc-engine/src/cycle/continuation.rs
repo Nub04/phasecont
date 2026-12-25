@@ -10,6 +10,7 @@
 
 use super::basis::CollocationBasis;
 use super::codim2::nontrivial;
+use super::fast::SMALL;
 use super::mesh;
 use super::normal;
 use super::problem::{
@@ -26,7 +27,7 @@ use crate::palc::{Corrected, correct, num, run_branch_with, tangent_or_kernel};
 use crate::problem::Problem;
 use pc_ir::EntryKind;
 use pc_linalg::{eigenvalues, eigvec};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -912,6 +913,10 @@ fn mesh_reason(branch: &Branch, period: bool) -> String {
     format!("the mesh is too coarse, increase NTST or NCOL{grew}")
 }
 
+/// Why the multipliers are lost where their spread is the cause: no mesh helps with that.
+const SPREAD_REASON: &str = "the multipliers are too far apart for one matrix to hold them, and \
+                             a finer mesh does not help";
+
 /// [`floquet_warning_for`] without jumps and without periods.
 #[cfg(test)]
 fn floquet_warning(branch: &mut Branch, trivial: usize) {
@@ -949,6 +954,15 @@ fn doubt_warning(branch: &mut Branch, doubted: &HashMap<(u64, u64), (f64, f64)>)
     } else {
         format!("a pair of modulus {:.3e}", re.hypot(im))
     };
+    if re.hypot(im) > 1.0 / SMALL {
+        branch.warnings.push(format!(
+            "at {count} of {total} points a large Floquet multiplier is wrong (the first is the \
+             one shown as {first}): along its direction the Jacobian grows much faster than \
+             that number says, so a mesh interval is too long for it. Increase NTST; it lies \
+             far outside the unit circle either way, and its size does not spoil the others"
+        ));
+        return;
+    }
     branch.warnings.push(format!(
         "at {count} of {total} points a Floquet multiplier is wrong (the first is the one shown \
          as {first}): along its direction the Jacobian grows or decays much faster than that \
@@ -962,7 +976,7 @@ fn doubt_warning(branch: &mut Branch, doubted: &HashMap<(u64, u64), (f64, f64)>)
 /// `jumps` holds the jumping operations of the model (see the module `jumps`).
 fn gate_warnings(
     branch: &mut Branch,
-    gated: &HashSet<(u64, u64)>,
+    gated: &HashMap<(u64, u64), bool>,
     planar: bool,
     jumps: u8,
     off: f64,
@@ -971,7 +985,13 @@ fn gate_warnings(
         let period = pt.u.last().copied().unwrap_or(f64::NAN);
         (pt.alpha.to_bits(), period.to_bits())
     };
-    let gated = || branch.points.iter().filter(|pt| gated.contains(&key(pt)));
+    let spread = |pt: &Point| gated.get(&key(pt)) == Some(&true);
+    let gated = || {
+        branch
+            .points
+            .iter()
+            .filter(|pt| gated.contains_key(&key(pt)))
+    };
     let count = gated().count();
     if count > 0 {
         let total = branch.points.len();
@@ -1005,10 +1025,12 @@ fn gate_warnings(
             "at {count} of {total} points the monodromy matrix cannot give the Floquet \
              multipliers (no trivial Floquet multiplier within {off} of 1{second})"
         );
-        let why = if jumps == 0 {
-            mesh_reason(branch, true)
-        } else {
+        let why = if jumps != 0 {
             jump_reason(jumps)
+        } else if gated().all(spread) {
+            SPREAD_REASON.into()
+        } else {
+            mesh_reason(branch, true)
         };
         branch.warnings.push(format!("{head}; {what}; {why}"));
     }
@@ -1153,6 +1175,15 @@ impl<P: Problem> Problem for Scaled<P> {
     fn state_jacobian(&mut self, x: &[f64]) -> Result<Option<Vec<f64>>, EngineError> {
         self.load(x);
         self.inner.state_jacobian(&self.xp)
+    }
+
+    fn refine_eigenvalues(
+        &mut self,
+        x: &[f64],
+        eigs: &mut [(f64, f64)],
+    ) -> Result<(), EngineError> {
+        self.load(x);
+        self.inner.refine_eigenvalues(&self.xp, eigs)
     }
 
     fn ep_tests(&self) -> bool {

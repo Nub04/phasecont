@@ -32,7 +32,10 @@ use crate::error::EngineError;
 use crate::model::ModelEval;
 use crate::problem::Problem;
 use pc_ir::{EntryKind, Slot};
-use pc_linalg::{BlockSystem, CondenseShape, Condenser, LinalgError, Lu, eigenvalues, eigvec};
+use pc_linalg::{
+    BlockSystem, CondenseShape, Condenser, LinalgError, Lu, eigenvalues, eigvec,
+    product_eigenvalues,
+};
 
 /// Where and along which parameter a periodic orbit is computed.
 #[derive(Clone, Debug)]
@@ -167,14 +170,18 @@ pub struct CycleProblem<'a> {
     /// The orbit of the last accepted point on the present mesh. Empty before the first
     /// accept and without `ENDS_AT_ZERO`.
     last: Vec<f64>,
-    /// The (alpha, T) bits of the points whose multipliers `GATE` replaced or left out.
-    pub(super) gated: std::collections::HashSet<(u64, u64)>,
+    /// The (alpha, T) bits of the points whose multipliers `GATE` replaced or left out, and
+    /// whether it was the spread of the multipliers that failed there, not the mesh.
+    pub(super) gated: std::collections::HashMap<(u64, u64), bool>,
     /// The points, by their (alpha, T) bits, where `GATE` found a multiplier in doubt
     /// (the module `fast`), with the first such one. Their multipliers are kept.
     pub(super) doubted: std::collections::HashMap<(u64, u64), (f64, f64)>,
     /// The factorizations that the last monodromy matrix kept for that check, empty when
     /// there is nothing to check.
     transfers: Vec<Lu>,
+    /// The eigenvalues that the last `state_jacobian` found for its matrix, where they are not
+    /// those of the matrix itself, for `refine_eigenvalues`.
+    refined: Option<Vec<(f64, f64)>>,
     /// Set by `crossing_ok` for `noise_bracket`: the larger of the LPC tests at the two ends
     /// of the step.
     lpc_size: std::cell::Cell<f64>,
@@ -202,6 +209,34 @@ pub(super) const MULTIPLIER_TOL: f64 = 0.1;
 /// How far the trivial multiplier of a planar cycle may be off 1 before 1 and D, both
 /// accurate there, are reported instead.
 pub(super) const PLANAR_TOL: f64 = 0.01;
+
+/// The largest entry of a monodromy matrix from which its eigenvalues are taken from the
+/// intervals instead, 2^26: the rounding of the matrix is then 2^-27 beside the multiplier 1.
+/// PhaseCont value.
+const LARGE_ENTRY: f64 = 67_108_864.0;
+
+/// The values of the product are kept where each agrees with one of the intervals to 2^-26
+/// of its size, or of 1 over the largest modulus for one below that, so that no product
+/// mu_i mu_j moves by more than 2^-26 of 1. PhaseCont value.
+const AGREE: f64 = 1.0 / 67_108_864.0;
+
+fn large_entry(mono: &[f64]) -> bool {
+    mono.iter().any(|v| v.abs() >= LARGE_ENTRY)
+}
+
+/// Whether `product` has every value of `intervals`, each to [`AGREE`].
+fn agrees(product: &[(f64, f64)], intervals: &[(f64, f64)]) -> bool {
+    let size = |z: &(f64, f64)| z.0.hypot(z.1);
+    let floor = 1.0 / intervals.iter().map(size).fold(1.0, f64::max);
+    let mut left = product.to_vec();
+    intervals.len() == left.len()
+        && intervals.iter().all(|want| {
+            let tol = AGREE * size(want).max(floor);
+            let dist = |z: &(f64, f64)| (z.0 - want.0).hypot(z.1 - want.1);
+            let found = left.iter().position(|z| dist(z) <= tol);
+            found.map(|at| left.swap_remove(at)).is_some()
+        })
+}
 
 /// A sign change of the LPC test whose two ends are both at most this may be rounding
 /// noise. The test is the alpha component of the unit tangent; on the flat part of the
@@ -499,9 +534,10 @@ impl<'a> CycleProblem<'a> {
             periodic: true,
             modes: 0,
             last: Vec::new(),
-            gated: std::collections::HashSet::new(),
+            gated: std::collections::HashMap::new(),
             doubted: std::collections::HashMap::new(),
             transfers: Vec::new(),
+            refined: None,
             lpc_size: std::cell::Cell::new(0.0),
             largest: 0.0,
         };
@@ -977,44 +1013,74 @@ impl<'a> CycleProblem<'a> {
 
     /// The multipliers that a point of a cycle branch gets (SPEC §7): the monodromy matrix
     /// `mono` as it is when they can be trusted, diag(1, D) for a planar cycle where they
-    /// cannot, with D of `trace_det`, and `None` otherwise.
+    /// cannot, with D of `trace_det`, and `None` otherwise. Where the eigenvalues of `mono`
+    /// cannot be trusted and those of the intervals one by one can, the latter are left in
+    /// `refined`.
     fn gate(&mut self, x: &[f64], mono: Vec<f64>) -> Result<Option<Vec<f64>>, EngineError> {
         let n = self.model.n();
-        let Ok(eigs) = eigenvalues(&mono, n) else {
+        let Ok(product) = eigenvalues(&mono, n) else {
             return Ok(Some(mono));
         };
-        let dist = |z: &(f64, f64)| (z.0 - 1.0).hypot(z.1);
-        let Some(near) = (0..eigs.len()).min_by(|&a, &b| dist(&eigs[a]).total_cmp(&dist(&eigs[b])))
-        else {
+        if product.is_empty() {
             return Ok(Some(mono));
-        };
+        }
         let off = self.trivial_bound();
-        let trusted = dist(&eigs[near]) <= off;
         let det = if n == 2 { self.trace_det(x)? } else { f64::NAN };
-        // A determinant past the largest number stands for a multiplier that no product of
-        // blocks holds.
-        let trusted = trusted
-            && (n != 2
-                || det.is_finite() && {
-                    let mu = eigs[1 - near];
-                    let off = (mu.0 - det).hypot(mu.1);
-                    off <= MULTIPLIER_TOL * det.abs().max(1.0)
-                });
+        let passes = |eigs: &[(f64, f64)]| {
+            let dist = |z: &(f64, f64)| (z.0 - 1.0).hypot(z.1);
+            let near = (0..eigs.len()).min_by(|&a, &b| dist(&eigs[a]).total_cmp(&dist(&eigs[b])));
+            near.is_some_and(|near| {
+                // A determinant past the largest number stands for a multiplier that no
+                // product of blocks holds.
+                dist(&eigs[near]) <= off
+                    && (n != 2
+                        || det.is_finite() && {
+                            let mu = eigs[1 - near];
+                            (mu.0 - det).hypot(mu.1) <= MULTIPLIER_TOL * det.abs().max(1.0)
+                        })
+            })
+        };
+        let by_product = passes(&product);
+        // The product is in doubt where its rounding is large beside 1, and, with three or
+        // more states, where it has lost the multiplier 1. A planar cycle that fails has the
+        // two values above, so there the intervals only tell what failed.
+        let large = large_entry(&mono);
+        let asked = large || (n > 2 && !by_product);
+        let mut intervals = if asked {
+            self.interval_multipliers()
+        } else {
+            None
+        };
+        let spread = (n == 2 && !by_product && intervals.as_deref().is_some_and(passes))
+            || (large && intervals.is_none());
+        if n == 2 && !by_product {
+            intervals = None;
+        }
+        let eigs = intervals.as_deref().unwrap_or(&product);
         let k = self.profile_len();
         let key = (x[x.len() - 1].to_bits(), x[k].to_bits());
-        if trusted {
+        if passes(eigs) {
             if !self.transfers.is_empty()
-                && let Some(mu) = self.doubtful(x, &mono, &eigs)
+                && let Some(mu) = self.doubtful(x, &mono, eigs, large)
             {
                 self.doubted.insert(key, mu);
             }
+            self.refined = intervals.filter(|v| !agrees(&product, v));
             return Ok(Some(mono));
         }
-        self.gated.insert(key);
+        self.gated.insert(key, spread);
         if det.is_finite() {
             return Ok(Some(vec![1.0, 0.0, 0.0, det]));
         }
         Ok(None)
+    }
+
+    /// The eigenvalues of the monodromy matrix from the matrices of the intervals, which are
+    /// not multiplied (`product_eigenvalues`), or `None` where that fails. The condenser
+    /// holds the intervals of the x of the matrix.
+    fn interval_multipliers(&self) -> Option<Vec<(f64, f64)>> {
+        let transfers = self.condenser.interval_transfers().ok()?;
+        product_eigenvalues(&transfers, self.model.n()).ok()
     }
 
     /// The orbit on its mesh, with the Jacobians of the last `fill_evals`.
@@ -1026,12 +1092,19 @@ impl<'a> CycleProblem<'a> {
             ntst: self.ntst,
             period,
             jac_u: &self.evals.jac_u,
+            large: false,
         }
     }
 
     /// The first multiplier of `eigs`, the eigenvalues of `mono`, that is in doubt (the
     /// module `fast`). `jac_u` and `transfers` belong to the x of `mono`.
-    fn doubtful(&mut self, x: &[f64], mono: &[f64], eigs: &[(f64, f64)]) -> Option<(f64, f64)> {
+    fn doubtful(
+        &mut self,
+        x: &[f64],
+        mono: &[f64],
+        eigs: &[(f64, f64)],
+        large: bool,
+    ) -> Option<(f64, f64)> {
         let (n, m) = (self.model.n(), self.basis.m());
         let period = self.read_extras(x);
         // u'(0) of the collocation polynomial of the first interval.
@@ -1047,7 +1120,11 @@ impl<'a> CycleProblem<'a> {
             })
             .collect();
         let bound = self.trivial_bound();
-        self.orbit(period).doubted(
+        let orbit = Orbit {
+            large,
+            ..self.orbit(period)
+        };
+        orbit.doubted(
             &self.condenser,
             &self.transfers,
             mono,
@@ -1257,6 +1334,7 @@ impl Problem for CycleProblem<'_> {
     }
 
     fn state_jacobian(&mut self, x: &[f64]) -> Result<Option<Vec<f64>>, EngineError> {
+        self.refined = None;
         if self.modes & GATE == 0 {
             return self.monodromy(x).map(Some);
         }
@@ -1275,6 +1353,19 @@ impl Problem for CycleProblem<'_> {
             self.condenser.monodromy()?
         };
         self.gate(x, mono)
+    }
+
+    fn refine_eigenvalues(
+        &mut self,
+        _x: &[f64],
+        eigs: &mut [(f64, f64)],
+    ) -> Result<(), EngineError> {
+        if let Some(values) = self.refined.take()
+            && values.len() == eigs.len()
+        {
+            eigs.copy_from_slice(&values);
+        }
+        Ok(())
     }
 
     fn ep_tests(&self) -> bool {

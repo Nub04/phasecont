@@ -1158,6 +1158,32 @@ impl Condenser {
         Ok(mono)
     }
 
+    /// The matrices -C_R^-1 C_L of the intervals, n by n column-major one after another,
+    /// whose product is [`Condenser::monodromy`], for a caller that must not multiply them.
+    /// `BadShape` before a solve, `Singular` when some C_R is singular.
+    pub fn interval_transfers(&self) -> Result<Vec<f64>, LinalgError> {
+        if !self.valid {
+            return Err(LinalgError::BadShape);
+        }
+        let s = self.shape;
+        let n = s.n;
+        let mut out = Vec::new();
+        out.try_reserve_exact(s.nint * n * n)
+            .map_err(|_| LinalgError::OutOfMemory)?;
+        let mut cl = vec![0.0; n * n];
+        let mut cr = vec![0.0; n * n];
+        for (j, slot) in self.store.chunks(s.stride()).enumerate() {
+            self.interval_columns(j, slot, &mut cl, &mut cr);
+            let lu = Lu::new(&cr, n)?;
+            for col in cl.chunks_mut(n) {
+                col.iter_mut().for_each(|v| *v = -*v);
+                lu.solve(col)?;
+            }
+            out.extend_from_slice(&cl);
+        }
+        Ok(out)
+    }
+
     /// The condensed columns C_L and C_R of u_{jm} and u_{jm+m} of interval j, n by n
     /// column-major, from its slot of the store.
     fn interval_columns(&self, j: usize, slot: &[f64], cl: &mut [f64], cr: &mut [f64]) {
@@ -1594,6 +1620,34 @@ mod tests {
             mono = next;
         }
         mono
+    }
+
+    #[test]
+    fn the_interval_transfers_multiply_to_the_monodromy() {
+        let mut rng = Rng(6);
+        for (n, m, nint, k) in SHAPES {
+            let s = CondenseShape::new(n, m, nint, k).unwrap();
+            let sys = Sys::random(&s, &mut rng);
+            let mut c = Condenser::new(s).unwrap();
+            assert_eq!(c.interval_transfers(), Err(LinalgError::BadShape));
+            let mut x = vec![0.0; s.dim()];
+            c.solve(&sys.view(), &sys.rhs, &mut x, false).unwrap();
+            let t = c.interval_transfers().unwrap();
+            assert_eq!(t.len(), nint * n * n);
+            let mut prod = t[..n * n].to_vec();
+            for a in t.chunks_exact(n * n).skip(1) {
+                prod = (0..n * n)
+                    .map(|e| {
+                        (0..n)
+                            .map(|l| a[e % n + n * l] * prod[l + n * (e / n)])
+                            .sum()
+                    })
+                    .collect();
+            }
+            let mono = c.monodromy().unwrap();
+            let err = max_diff(&mono, &prod);
+            assert!(err <= 1e-9 * max_abs(&mono), "{n} {m} {nint} {k}: {err}");
+        }
     }
 
     #[test]
