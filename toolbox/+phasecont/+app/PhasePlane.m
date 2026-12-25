@@ -127,9 +127,9 @@ classdef PhasePlane < handle
     % equilibria on screen with a margin of 5%. A run that has not settled,
     % or that stopped early, counts only until it leaves a box ten times as
     % wide as the window the model opens with, widened to the start of every
-    % run, every clicked point and the state that a diagram click marked. The
-    % window on screen does not count, and an equilibrium inside that margin
-    % does not widen the window, so a second press keeps it.
+    % run, every clicked point and the state that a diagram click marked. An
+    % equilibrium of the search counts when it lies outside the margin of the
+    % rest. So a second press keeps the window.
     %
     % Phase line. An ODE with one variable draws x across and x' up: the
     % graph of the right-hand side (not for a model that uses t), the zero
@@ -2918,6 +2918,104 @@ classdef PhasePlane < handle
                 E = [E; s.Display(1:d)]; %#ok<AGROW>
             end
             E = E(all(isfinite(E), 2), :);
+        end
+
+        function [w, zw] = fittedWindow(app)
+            % The window and z range that fitWindow sets; W is empty when
+            % there is nothing to fit.
+            [box, zbox] = app.fitBox();
+            P = app.shownPoints(box, zbox);
+            % The state that a diagram click marked, and its cycle. The
+            % opening window does not count them (shownPoints).
+            if ~isempty(app.Moved)
+                Q = app.axisRows([app.Moved.U(:).'; app.Moved.Orbit]);
+                P = [P; Q(all(isfinite(Q), 2), :)];
+            end
+            % The data and the curve of the Fit tab. The opening window does not
+            % count them either.
+            for h = reshape(findobj(app.Axes, "-regexp", "Tag", "^pc-fit-(data|curve)$"), 1, [])
+                Q = [h.XData(:) h.YData(:)];
+                if size(P, 2) == 3
+                    Q(:, 3) = h.ZData(:);
+                end
+                Q = Q(:, 1:size(P, 2));
+                P = [P; Q(all(isfinite(Q), 2), :)]; %#ok<AGROW>
+            end
+            % An equilibrium of the search inside the margin of the runs and
+            % points is in sight already and does not widen the window. The
+            % search finds others in every window: counting those would move
+            % the window on the next press.
+            E = app.foundRows(size(P, 2));
+            if ~isempty(P)
+                out = false(size(E, 1), 1);
+                for k = 1:size(P, 2)
+                    r = paddedRange(P(:, k));
+                    out = out | E(:, k) < r(1) | E(:, k) > r(2);
+                end
+                E = E(out, :);
+            end
+            P = [P; E];
+            zw = app.ZWindow;
+            w = [];
+            if isempty(P)
+                return
+            end
+            switch app.View
+                case "cobweb"
+                    r = paddedRange(P);
+                    w = [r r];
+                case "line"
+                    r = paddedRange(P);
+                    w = [r app.lineRange(r)];
+                otherwise
+                    w = [paddedRange(P(:, 1)) paddedRange(P(:, 2))];
+                    if size(P, 2) == 3
+                        zw = paddedRange(P(:, 3));
+                    end
+            end
+        end
+
+        function [w, zw] = fitBox(app)
+            % The box by which Fit cuts a run that has not settled: the
+            % window the model opens with, widened to the start of every run,
+            % every clicked point and the state a diagram click marked. It
+            % does not depend on the window on screen.
+            w = app.defaultWindow(app.XIndex, app.YIndex);
+            zw = app.ZWindow;
+            if app.ZIndex > 0
+                if app.Coordinates == "spherical"
+                    zw = w(1:2);
+                else
+                    zw = app.defaultZWindow(app.ZIndex);
+                end
+            end
+            S = zeros(0, numel(app.Model.Variables));
+            for k = 1:numel(app.Items)
+                it = app.Items{k};
+                if isa(it, "phasecont.Trajectory")
+                    S(end+1, :) = it.X(1, :); %#ok<AGROW>
+                elseif isa(it, "phasecont.Point")
+                    S(end+1, :) = it.U(:).'; %#ok<AGROW>
+                end
+            end
+            if ~isempty(app.Moved)
+                S = [S; app.Moved.U(:).'];
+            end
+            if isempty(S)
+                return
+            end
+            Q = app.axisRows(S);
+            Q = Q(all(isfinite(Q), 2), :);
+            for k = 1:size(Q, 2)
+                side = 2 * k + [-1 0];
+                box = [w, zw];
+                r = [min([box(side(1)); Q(:, k)]), max([box(side(2)); Q(:, k)])];
+                if k == 3
+                    zw = r;
+                else
+                    w(side) = r;
+                end
+            end
         end
 
         function w = openingWindow(app, P, loose)
@@ -6721,104 +6819,6 @@ classdef PhasePlane < handle
                 end
             end
             app.Marks = bitand(app.Marks, bitcmp(app.YGivenBit));
-        end
-
-        function [w, zw] = fittedWindow(app)
-            % The window and z range that fitWindow sets; W is empty when
-            % there is nothing to fit.
-            [box, zbox] = app.fitBox();
-            P = app.shownPoints(box, zbox);
-            % The state that a diagram click marked, and its cycle. The
-            % opening window does not count them (shownPoints).
-            if ~isempty(app.Moved)
-                Q = app.axisRows([app.Moved.U(:).'; app.Moved.Orbit]);
-                P = [P; Q(all(isfinite(Q), 2), :)];
-            end
-            % The data and the curve of the Fit tab. The opening window does not
-            % count them either.
-            for h = reshape(findobj(app.Axes, "-regexp", "Tag", "^pc-fit-(data|curve)$"), 1, [])
-                Q = [h.XData(:) h.YData(:)];
-                if size(P, 2) == 3
-                    Q(:, 3) = h.ZData(:);
-                end
-                Q = Q(:, 1:size(P, 2));
-                P = [P; Q(all(isfinite(Q), 2), :)]; %#ok<AGROW>
-            end
-            % An equilibrium of the search inside the margin of the runs and
-            % points is in sight already and does not widen the window. The
-            % search finds others in every window: counting those would move
-            % the window on the next press.
-            E = app.foundRows(size(P, 2));
-            if ~isempty(P)
-                out = false(size(E, 1), 1);
-                for k = 1:size(P, 2)
-                    r = paddedRange(P(:, k));
-                    out = out | E(:, k) < r(1) | E(:, k) > r(2);
-                end
-                E = E(out, :);
-            end
-            P = [P; E];
-            zw = app.ZWindow;
-            w = [];
-            if isempty(P)
-                return
-            end
-            switch app.View
-                case "cobweb"
-                    r = paddedRange(P);
-                    w = [r r];
-                case "line"
-                    r = paddedRange(P);
-                    w = [r app.lineRange(r)];
-                otherwise
-                    w = [paddedRange(P(:, 1)) paddedRange(P(:, 2))];
-                    if size(P, 2) == 3
-                        zw = paddedRange(P(:, 3));
-                    end
-            end
-        end
-
-        function [w, zw] = fitBox(app)
-            % The box by which Fit cuts a run that has not settled: the
-            % window the model opens with, widened to the start of every run,
-            % every clicked point and the state a diagram click marked. It
-            % does not depend on the window on screen.
-            w = app.defaultWindow(app.XIndex, app.YIndex);
-            zw = app.ZWindow;
-            if app.ZIndex > 0
-                if app.Coordinates == "spherical"
-                    zw = w(1:2);
-                else
-                    zw = app.defaultZWindow(app.ZIndex);
-                end
-            end
-            S = zeros(0, numel(app.Model.Variables));
-            for k = 1:numel(app.Items)
-                it = app.Items{k};
-                if isa(it, "phasecont.Trajectory")
-                    S(end+1, :) = it.X(1, :); %#ok<AGROW>
-                elseif isa(it, "phasecont.Point")
-                    S(end+1, :) = it.U(:).'; %#ok<AGROW>
-                end
-            end
-            if ~isempty(app.Moved)
-                S = [S; app.Moved.U(:).'];
-            end
-            if isempty(S)
-                return
-            end
-            Q = app.axisRows(S);
-            Q = Q(all(isfinite(Q), 2), :);
-            for k = 1:size(Q, 2)
-                side = 2 * k + [-1 0];
-                box = [w, zw];
-                r = [min([box(side(1)); Q(:, k)]), max([box(side(2)); Q(:, k)])];
-                if k == 3
-                    zw = r;
-                else
-                    w(side) = r;
-                end
-            end
         end
 
         function g = stripGrid(app)
