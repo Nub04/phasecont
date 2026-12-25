@@ -4,6 +4,7 @@
 
 use pc_engine::{
     Branch, CurveSetup, EngineError, Evaluator, ModelEval, Options, build, continue_hopf_curve,
+    continue_map_ns_curve, continue_map_pd_curve,
 };
 use pc_ode::{MapLoader, SourceMap, load as load_source};
 use std::sync::atomic::AtomicBool;
@@ -112,5 +113,88 @@ fn a_start_without_a_unique_tangent_stays_refused_in_every_unit() {
                 );
             }
         }
+    }
+}
+
+/// The `PD` curve of the logistic map and the `NS` curve of the delayed logistic map with
+/// the states times `s`.
+#[test]
+fn map_curves_with_states_in_large_and_small_units() {
+    let opts = Options {
+        bounds: (-5.0, 5.0),
+        hmax: 0.05,
+        max_steps: 20,
+        ..Options::default()
+    };
+    let cancel = AtomicBool::new(false);
+    // Below 1e-10 the states are under the default tol_x, which then limits the accuracy.
+    for s in [1e-10, 1e-9, 1e-6, 1.0, 1e6, 1e9] {
+        // PD: x = s z with z = (r + 1) / (2 r) and d = z - r z (1 - z).
+        let mut m = model(&format!(
+            "par r=3, d=0\nx(t+1)=r*x*(1-x/{s:e})+d*{s:e}\ndone\n"
+        ));
+        let setup = CurveSetup::new([0, 1], vec![3.0, 0.0], vec![2.0 / 3.0 * s]);
+        let br = continue_map_pd_curve(&mut *m, &setup, &opts, &cancel, &mut |_| {})
+            .unwrap_or_else(|e| panic!("PD, s = {s:e}: {e}"));
+        assert_eq!(br.points.len(), 21, "PD, s = {s:e}: {:?}", br.stop);
+        for p in &br.points {
+            let (z, r, d) = (p.u[0] / s, p.u[1], p.alpha);
+            assert!(
+                (z - (r + 1.0) / (2.0 * r)).abs() < 1e-8,
+                "s = {s:e}: z = {z}"
+            );
+            assert!(
+                (d - z + r * z * (1.0 - z)).abs() < 1e-8,
+                "s = {s:e}: d = {d}"
+            );
+        }
+        // NS: a = 2, x = y = s (1 + d) / 2 and cos(theta) = (1 - d) / 2.
+        let mut m = model(&format!(
+            "par a=2, d=0\nx(t+1)=a*x*(1-y/{s:e})+d*y\ny(t+1)=x\ndone\n"
+        ));
+        let setup = CurveSetup::new([0, 1], vec![2.0, 0.0], vec![0.5 * s, 0.5 * s]);
+        let br = continue_map_ns_curve(&mut *m, &setup, &opts, &cancel, &mut |_| {})
+            .unwrap_or_else(|e| panic!("NS, s = {s:e}: {e}"));
+        assert_eq!(br.points.len(), 21, "NS, s = {s:e}: {:?}", br.stop);
+        for p in &br.points {
+            let (x, y, a, kappa, d) = (p.u[0] / s, p.u[1] / s, p.u[2], p.u[3], p.alpha);
+            assert!((a - 2.0).abs() < 1e-8, "s = {s:e}: a = {a}");
+            assert!((x - 0.5 * (1.0 + d)).abs() < 1e-8, "s = {s:e}: x = {x}");
+            assert!((x - y).abs() < 1e-8, "s = {s:e}: y = {y}");
+            assert!((kappa - 0.5 * (1.0 - d)).abs() < 1e-8, "s = {s:e}: {kappa}");
+        }
+    }
+}
+
+/// Map curve starts without a unique tangent stay refused in every unit: two parameters
+/// that enter no equation, and a map whose pair of multipliers has the modulus 1 at every
+/// parameter.
+#[test]
+fn a_map_start_without_a_unique_tangent_stays_refused_in_every_unit() {
+    let opts = Options {
+        max_steps: 10,
+        ..Options::default()
+    };
+    let cancel = AtomicBool::new(false);
+    for s in [1e-9, 1.0, 1e6, 1e9] {
+        let mut m = model(&format!(
+            "par r=3, p=0, q=0\nx(t+1)=r*x*(1-x/{s:e})\ndone\n"
+        ));
+        let setup = CurveSetup::new([1, 2], vec![3.0, 0.0, 0.0], vec![2.0 / 3.0 * s]);
+        let e = continue_map_pd_curve(&mut *m, &setup, &opts, &cancel, &mut |_| {})
+            .expect_err("unused parameters")
+            .to_string();
+        assert!(
+            e.contains(DEFICIENT) || e.contains("did not converge"),
+            "PD, s = {s:e}: {e}"
+        );
+        let mut m = model(&format!(
+            "par a=1, b=0\nx(t+1)=0.6*x-0.8*a*y\ny(t+1)=0.8*x/a+0.6*y+b*{s:e}\ndone\n"
+        ));
+        let setup = CurveSetup::new([0, 1], vec![1.0, 0.0], vec![0.0, 0.0]);
+        let e = continue_map_ns_curve(&mut *m, &setup, &opts, &cancel, &mut |_| {})
+            .expect_err("a family on the circle")
+            .to_string();
+        assert!(e.contains(DEFICIENT), "NS, s = {s:e}: {e}");
     }
 }
