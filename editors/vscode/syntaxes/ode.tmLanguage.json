@@ -165,8 +165,8 @@
       ]
     },
     "declaration": {
-      "comment": "For these ten declarations only the first letter counts (pzz a=2 declares a parameter). numbers is left to no rule here. The word is a keyword only when a blank or the end of the line follows and the next non-blank character is not =.",
-      "match": "(?i)^[ \\t]*((?!numbers(?![A-Za-z0-9_.]))[mnpwtaibgd][A-Za-z0-9_.]*)(?=[ \\t]*$|[ \\t]+[^=\\s])",
+      "comment": "For these ten declarations only the first letter counts (pzz a=2 declares a parameter). The word is a keyword only when a blank or the end of the line follows and the next non-blank character is not =.",
+      "match": "(?i)^[ \\t]*([mnpwtaibgd][A-Za-z0-9_.]*)(?=[ \\t]*$|[ \\t]+[^=\\s])",
       "captures": { "1": { "name": "keyword.control.declaration.ode" } }
     },
     "word-statement": {
