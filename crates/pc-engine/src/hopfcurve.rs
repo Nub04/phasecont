@@ -307,10 +307,6 @@ pub(crate) fn settle_gh(
         // The special points of the steps from point `lo` to point `hi`.
         let (lo, hi) = (left.unwrap_or(0), end.min(n - 1));
         let within = |s: &SpecialPoint, a: usize, b: usize| s.index > a && s.index <= b;
-        // The sign change over a ZH point is the pole of l1.
-        if (branch.specials.iter()).any(|s| s.label == "ZH" && within(s, lo, hi)) {
-            continue;
-        }
         // The last point with a sign, and the next one of the other sign.
         let l1 = |i: usize| branch.points[i].codim2[gh];
         let mut last = None::<usize>;
@@ -324,6 +320,10 @@ pub(crate) fn settle_gh(
             last = Some(i);
         }
         for (a, b) in changes {
+            // The sign change over a ZH point is the pole of l1.
+            if (branch.specials.iter()).any(|s| s.label == "ZH" && within(s, a, b)) {
+                continue;
+            }
             branch.warnings.retain(|w| !about_gh_step(w, a, b));
             if (branch.specials.iter()).any(|s| s.label == "GH" && within(s, a, b)) {
                 continue;

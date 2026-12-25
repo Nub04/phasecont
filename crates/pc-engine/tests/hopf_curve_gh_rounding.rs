@@ -169,3 +169,29 @@ fn gh_points_that_share_a_stretch_of_small_values_are_all_placed() {
         );
     }
 }
+
+/// A zero-Hopf point inside the stretch of small values explains a change of sign over its
+/// own step only: the `GH` point elsewhere in the stretch is still placed.
+#[test]
+fn a_gh_point_in_a_stretch_with_a_zero_hopf_point_is_kept() {
+    for (k, e) in [(3e6, 0.2), (4e6, 0.2), (4e6, -0.2)] {
+        let src = format!(
+            "par b1=0, b2=-0.5, k={k:e}\nx2=y-k*x^2\nr2=x^2+x2^2\n\
+             f1=b1*x-x2+b2*x*r2+x*r2^2\nx'=f1\ny'=x+b1*x2+b2*x2*r2+x2*r2^2+2*k*x*f1\n\
+             z'=(b2-({e}))*z\ndone\n"
+        );
+        let setup = CurveSetup::new([0, 1], vec![0.0, -0.52, k], vec![0.0, 0.0, 0.0]);
+        let br = run(&src, &setup, (-1.0, 1.0));
+        let labels: Vec<&str> = br.specials.iter().map(|s| s.label.as_str()).collect();
+        let at = format!("k = {k:e}, e = {e}: {labels:?}, {:?}", br.warnings);
+        assert!(labels.contains(&"ZH"), "{at}");
+        let gh: Vec<f64> = br
+            .specials
+            .iter()
+            .filter(|s| s.label == "GH")
+            .map(|s| s.point.alpha)
+            .collect();
+        assert_eq!(gh.len(), 1, "{at}");
+        assert!(gh[0].abs() < 1e-2, "{at}: b2 = {}", gh[0]);
+    }
+}
