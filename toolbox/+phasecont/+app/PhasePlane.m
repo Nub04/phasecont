@@ -3261,6 +3261,11 @@ classdef PhasePlane < handle
                             data{j, c} = v;
                         end
                         long = max(long, strlength(compose("%.5g", v)));
+                        % The list pads a number with decimals to four of
+                        % them: 1.5 is shown as 1.5000.
+                        if v ~= round(v) && abs(v) < 1e5
+                            long = max(long, strlength(compose("%.4f", v)));
+                        end
                     end
                 end
                 widths{c} = max(34, 7 * long + 12);

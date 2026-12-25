@@ -60,6 +60,16 @@ classdef StudioPlaneCheckTest < matlab.unittest.TestCase
             testCase.verifyEmpty(p.Figure.WindowButtonUpFcn);
         end
 
+        function aValueWithDecimalsHasRoomInThePointsList(testCase)
+            [st, p] = testCase.open(["x'=1.5*x-x*y" "y'=x*y-3*y" "init x=1,y=1"]);
+            p.setWindow([-1 6 -1 4]);
+            tbl = findobj(st.Figure, "Tag", "pc-auto-table");
+            testCase.assertEqual(size(tbl.Data, 1), 2);
+            testCase.assertTrue(any(abs([tbl.Data{:, 2}] - 1.5) < 1e-9));
+            % The list shows 1.5 as 1.5000, six characters.
+            testCase.verifyGreaterThanOrEqual(tbl.ColumnWidth{2}, 50);
+        end
+
         function theTitleOfAPopOutOfALongModelIsBroken(testCase)
             [~, p] = testCase.open([ ...
                 "membrane'=(current-sodium*(membrane-50)-potassium*(membrane+77))/capacity" ...
