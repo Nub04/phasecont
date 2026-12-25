@@ -432,7 +432,9 @@ LPC, PD and NS only:
 IVP and ITER only:
   tspan     for IVP [t0, t1], the time span; for ITER [n0, n1], the first and
             last iterate, integers with n0 < n1 and at most 1000000 iterates
-            (required). ITER refuses options
+            (required). ITER refuses options. Without the option hmax nothing limits
+            the step of IVP, so a short pulse in a model that uses t can be
+            stepped over; the MATLAB functions take at most (t1 - t0)/2000 there
   aux       true to add the values of the model's aux quantities after the
             state in every row, at that row's time (or iterate); default
             false
