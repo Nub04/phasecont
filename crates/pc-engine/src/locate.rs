@@ -17,11 +17,13 @@
 use crate::branch::{Extras, Options, Point, SpecialPoint, StopReason};
 use crate::cycle::times_two_500;
 use crate::error::EngineError;
+use crate::normal::zero_to_rounding;
 use crate::palc::{
     Corrected, classify, correct, det_is_noise, tangent_or_kernel, unless_cancelled,
 };
 use crate::problem::Problem;
 use crate::tests_fn::{self, BP, H, HopfZero, LP, Pair, classify_h_zero_without, value_at};
+use pc_linalg::singular_values;
 use std::sync::atomic::AtomicBool;
 
 /// A located zero of a codim-2 test counts only if its value is at most this fraction of the
@@ -217,6 +219,64 @@ fn label(p: &dyn Problem, t: usize, eigs: &[(f64, f64)], left: Without) -> Optio
         },
         _ => p.codim2_label_without(t - 3, eigs, left.factors),
     }
+}
+
+/// [`label`] of a zero of test `t` at the point `pt`, `ends` the other points of its step. A
+/// zero of psi_H is judged with the Jacobian there too (`hopf_pair`).
+fn label_at(
+    p: &mut dyn Problem,
+    t: usize,
+    pt: &Point,
+    ends: &[&Point],
+    left: Without,
+) -> Result<Option<&'static str>, StopReason> {
+    if t != H {
+        return Ok(label(&*p, t, &pt.eigenvalues, left));
+    }
+    let Some(pair) = tests_fn::critical_values(&pt.eigenvalues, left.pairs) else {
+        return Ok(None);
+    };
+    Ok(Some(if hopf_pair(p, pt, ends, pair)? {
+        "H"
+    } else {
+        "NSA"
+    }))
+}
+
+/// A pair of another point of the step whose imaginary part is within this factor of that of
+/// the critical pair counts as the same pair there.
+const SAME_PAIR: f64 = 4.0;
+
+/// The singular values of the Jacobian at `pt`, `None` for a problem without one.
+fn singular_at(p: &mut dyn Problem, pt: &Point) -> Result<Option<Vec<f64>>, StopReason> {
+    let Some(a) = p.state_jacobian(&unknown(pt)).map_err(classify)? else {
+        return Ok(None);
+    };
+    let n = a.len().isqrt();
+    Ok(singular_values(&a, n, n).ok())
+}
+
+/// Whether the critical pair `a`, `b` of psi_H at `pt` is a pair off the real axis (SPEC
+/// section 5). A pair above the floor of `conjugate_pair` is one. Below it, as in slow units
+/// of time, the pair has to be told from rounding noise: it is there at the other points of
+/// the step too, and the Jacobian is farther than rounding from a singular one.
+fn hopf_pair(
+    p: &mut dyn Problem,
+    pt: &Point,
+    ends: &[&Point],
+    [a, b]: Pair,
+) -> Result<bool, StopReason> {
+    if tests_fn::conjugate_pair(a, b) {
+        return Ok(true);
+    }
+    let w = a.1.abs();
+    let same = |z: &(f64, f64)| z.1 > 0.0 && z.1 <= SAME_PAIR * w && w <= SAME_PAIR * z.1;
+    if !(a.0 == b.0 && a.1 == -b.1 && w > 0.0)
+        || !ends.iter().all(|e| e.eigenvalues.iter().any(same))
+    {
+        return Ok(false);
+    }
+    Ok(singular_at(p, pt)?.is_some_and(|s| !zero_to_rounding(s[s.len() - 1], s[0])))
 }
 
 fn special(label: &str, index: usize, point: Point) -> SpecialPoint {
@@ -698,7 +758,7 @@ fn detect_inner(
             && a != 0.0
             && b != 0.0
             && a.abs() <= ROUND_END * b.abs()
-            && let Some(l) = label(&*p, t, &pk.eigenvalues, without)
+            && let Some(l) = label_at(p, t, pk, &[pk1], without)?
         {
             found.push((0.0, special(l, 0, pk.clone())));
             continue;
@@ -707,7 +767,7 @@ fn detect_inner(
             && a == 0.0
             && !b.is_nan()
             && b != 0.0
-            && let Some(l) = label(&*p, t, &pk.eigenvalues, without)
+            && let Some(l) = label_at(p, t, pk, &[pk1], without)?
         {
             found.push((0.0, special(l, 0, pk.clone())));
         }
@@ -716,7 +776,7 @@ fn detect_inner(
             continue;
         }
         if b == 0.0 {
-            if let Some(l) = label(&*p, t, &pk1.eigenvalues, without) {
+            if let Some(l) = label_at(p, t, pk1, &[pk], without)? {
                 found.push((1.0, special(l, k + 1, pk1.clone())));
             }
         } else if opposite(a, b) {
@@ -742,12 +802,14 @@ fn detect_inner(
             // from the trial it left is one more point of this step. It is not sought where
             // the search found an H and one pair of eigenvalues crossed the axis.
             let unstable = |pt: &Point| pt.eigenvalues.iter().filter(|e| e.0 > 0.0).count();
+            // What the located point is; both places below ask.
+            let name = match &located {
+                Some((_, pt, _)) => label_at(p, t, pt, &[pk, pk1], without)?,
+                None => None,
+            };
             if t == H
                 && let Some(from) = left
-                && !(unstable(pk).abs_diff(unstable(pk1)) == 2
-                    && located.as_ref().is_some_and(|(_, pt, _)| {
-                        label(&*p, t, &pt.eigenvalues, without) == Some("H")
-                    }))
+                && !(unstable(pk).abs_diff(unstable(pk1)) == 2 && name == Some("H"))
                 && let Some(x) = p
                     .hopf_from(&from, sitting, opts, cancel)
                     .map_err(classify)?
@@ -756,7 +818,7 @@ fn detect_inner(
                 found.push((s, special("H", k + 1, from)));
             }
             match located {
-                Some((s, pt, unfinished)) => match label(&*p, t, &pt.eigenvalues, without) {
+                Some((s, pt, unfinished)) => match name {
                     Some(l) => {
                         // A codim-2 point is polished unless that changes what it is.
                         let polished = if t >= 3 {
