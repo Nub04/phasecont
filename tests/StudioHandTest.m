@@ -230,6 +230,20 @@ classdef StudioHandTest < matlab.unittest.TestCase
             testCase.verifyEqual(extractBefore(testCase.pointNames(st), " "), ["P1" "P2" "P3"]);
         end
 
+        % ---- polar names ----
+
+        function polarAxesDoNotRepeatAVariableName(testCase)
+            cm = phasecont.internal.coordMap;
+            testCase.verifyEqual(cm.labels("polar", "math", ["x" "y"]), ...
+                ["X = x cos(y)" "Y = x sin(y)"]);
+            testCase.verifyEqual(cm.labels("cylindrical", "math", ["x" "y" "z"]), ...
+                ["X = x cos(y)" "Y = x sin(y)" "z = z"]);
+            testCase.verifyEqual(cm.labels("spherical", "math", ["x" "y" "z"]), ...
+                ["X = x sin(z) cos(y)" "Y = x sin(z) sin(y)" "Z = x cos(z)"]);
+            testCase.verifyEqual(cm.labels("polar", "math", ["r" "th"]), ...
+                ["x = r cos(th)" "y = r sin(th)"]);
+        end
+
     end
 end
 

@@ -57,16 +57,29 @@ classdef coordMap
 
         function s = labels(sys, conv, vars)
             % The axis labels of the display coordinates, where VARS are
-            % the names of the model variables in role order.
+            % the names of the model variables in role order. A display
+            % coordinate is x, y or z; it is X, Y or Z when the model has a
+            % variable of that name, so no letter stands for two things.
             vars = string(vars);
+            x = "x = ";
+            y = "y = ";
+            z = "z = ";
+            if any(vars == "x" | vars == "y")
+                x = "X = ";
+                y = "Y = ";
+            end
             switch sys
                 case "polar"
-                    s = ["x = " + vars(1) + " cos(" + vars(2) + ")", ...
-                        "y = " + vars(1) + " sin(" + vars(2) + ")"];
+                    s = [x + vars(1) + " cos(" + vars(2) + ")", ...
+                        y + vars(1) + " sin(" + vars(2) + ")"];
                 case "cylindrical"
-                    s = ["x = " + vars(1) + " cos(" + vars(2) + ")", ...
-                        "y = " + vars(1) + " sin(" + vars(2) + ")", ...
-                        "z = " + vars(3)];
+                    % z = z says one thing; z = w beside a variable z, two.
+                    if vars(3) ~= "z" && any(vars == "z")
+                        z = "Z = ";
+                    end
+                    s = [x + vars(1) + " cos(" + vars(2) + ")", ...
+                        y + vars(1) + " sin(" + vars(2) + ")", ...
+                        z + vars(3)];
                 case "spherical"
                     if conv == "iso"
                         pol = vars(2);
@@ -75,9 +88,14 @@ classdef coordMap
                         pol = vars(3);
                         az = vars(2);
                     end
-                    s = ["x = " + vars(1) + " sin(" + pol + ") cos(" + az + ")", ...
-                        "y = " + vars(1) + " sin(" + pol + ") sin(" + az + ")", ...
-                        "z = " + vars(1) + " cos(" + pol + ")"];
+                    if any(vars == "x" | vars == "y" | vars == "z")
+                        x = "X = ";
+                        y = "Y = ";
+                        z = "Z = ";
+                    end
+                    s = [x + vars(1) + " sin(" + pol + ") cos(" + az + ")", ...
+                        y + vars(1) + " sin(" + pol + ") sin(" + az + ")", ...
+                        z + vars(1) + " cos(" + pol + ")"];
                 otherwise
                     s = vars;
             end
