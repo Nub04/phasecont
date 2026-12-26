@@ -418,7 +418,8 @@ const COARSE: f64 = 1e-8;
 const SMALL_TERMS: f64 = 1e-10 / COARSE;
 
 /// A point whose Newton step is more than this part of the size of an unknown is not on its
-/// curve.
+/// curve, with the default `tol_x` and `tol_f` or tighter ones. With looser ones the part is
+/// that much larger.
 const FINE: f64 = 1e-7;
 
 /// A state smaller than this can be off by more than `FINE` of itself in a point that passes
@@ -587,7 +588,7 @@ impl Watch {
                 "a point of this curve misses an equation by {worst:.0e} times the size of its \
                  terms"
             )
-        } else if step > FINE {
+        } else if step > FINE * (opts.tol_x.max(opts.tol_f) / 1e-10).max(1.0) {
             format!(
                 "a point of this curve is off it by {step:.0e} times the size of a state or parameter"
             )

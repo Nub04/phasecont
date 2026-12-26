@@ -822,3 +822,21 @@ fn a_curve_off_in_a_parameter_names_the_units() {
         assert_eq!(br.warnings, Vec::<String>::new());
     }
 }
+
+/// With looser tolerances a point may be that much further off its curve, which says nothing
+/// about the units of the model.
+#[test]
+fn a_start_within_loose_tolerances_is_not_said_to_be_off() {
+    let src = "par a=1.3, b=2.69\nx'=a-(b+1)*x+x^2*y\ny'=b*x-x^2*y\ndone\n";
+    for tol in [1e-6, 1e-4] {
+        let opts = Options {
+            max_steps: 10,
+            tol_x: tol,
+            tol_f: tol,
+            ..Options::default()
+        };
+        let setup = CurveSetup::new([1, 0], vec![1.3, 2.69], vec![1.3 + 3e-7, 2.69 / 1.3]);
+        let br = hopf(src, &setup, &opts).unwrap_or_else(|e| panic!("tol = {tol:e}: {e}"));
+        assert_eq!(br.warnings, Vec::<String>::new(), "tol = {tol:e}");
+    }
+}
