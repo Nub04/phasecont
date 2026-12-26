@@ -405,17 +405,24 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
             testCase.assertEqual(string(dir.Value), "-1");
             r.setState(0.1);
             testCase.verifyEqual(string(dir.Value), "+1");
-            % Once the switch has run, the box goes back as well, and Start
-            % again still repeats that run.
+            % Once the switch has run, Start again repeats that run, so Dir
+            % keeps showing its direction until the switch is dropped.
             r.setState("");
             testCase.clickBp(r, 1, 0);
             testCase.runIt(r);
-            testCase.verifyEqual(string(dir.Value), "+1");
-            first = r.LastCall;
+            testCase.verifyEqual(string(dir.Value), "-1");
             testCase.runIt(r);
-            testCase.verifyEqual(testCase.option(r.LastCall, "Direction"), ...
-                testCase.option(first, "Direction"));
             testCase.verifyEqual(testCase.option(r.LastCall, "Direction"), -1);
+            % A direction picked now is the one that runs.
+            r.setDirection(1);
+            testCase.runIt(r);
+            testCase.verifyEqual(testCase.option(r.LastCall, "Direction"), 1);
+            % Another click drops the switch: the box goes back to the value
+            % from before the click on the BP.
+            testCase.clickBp(r, 1, 0);
+            testCase.assertEqual(string(dir.Value), "-1");
+            r.pickPoint(1, 2);
+            testCase.verifyEqual(string(dir.Value), "+1");
         end
 
         function aNeutralCycleIsNotCalledStableOrUnstable(testCase)
