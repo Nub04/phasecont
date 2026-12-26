@@ -2,7 +2,9 @@ classdef TimeView < handle
     % The Time tab of the phase plane in phasecont.app.Studio: the chosen
     % variables of every trajectory of the plane against t (on a map the
     % iterates as dots against n). The list beside the plot chooses the
-    % variables (at first all, up to four). phasecont.app.PhasePlane builds
+    % variables (at first all, up to four). The aux quantities of the file
+    % are in the list too, marked (aux); their values at the rows of a run
+    % are computed when one is chosen. phasecont.app.PhasePlane builds
     % one for its window and calls refresh when its items change. The
     % contents are made the first time the tab is shown and are drawn only
     % while it is shown.
@@ -50,6 +52,15 @@ classdef TimeView < handle
         Cut (1,1) logical = false
         % True while draw sets the limits, which it does not follow.
         Drawing (1,1) logical = false
+        % The names of the list: the variables, then the aux quantities.
+        All (1,:) string = strings(1, 0)
+        % The runs whose aux columns are kept, and those columns.
+        AuxRuns (1,:) cell = cell(1, 0)
+        AuxValues (1,:) cell = cell(1, 0)
+        % True while aux columns are computed, which lets callbacks in, and
+        % whether one of them asked for a draw.
+        Busy (1,1) logical = false
+        Again (1,1) logical = false
     end
 
     methods (Hidden)
@@ -82,6 +93,8 @@ classdef TimeView < handle
             % filled next.
             obj.Wanted = names;
             obj.Names = strings(1, 0);
+            obj.AuxRuns = cell(1, 0);
+            obj.AuxValues = cell(1, 0);
         end
 
         function fig = popOut(obj)
@@ -154,6 +167,7 @@ classdef TimeView < handle
     methods (Access = private)
         function drawn(obj)
             obj.Drawing = false;
+            obj.Busy = false;
         end
 
         function limitsChanged(obj)
@@ -195,7 +209,7 @@ classdef TimeView < handle
             if ~(xr(2) > xr(1))
                 xr = xr(1) + [0 1];
             end
-            yr = obj.cutLimits(runs, 1);
+            yr = obj.cutLimits(runs, cellfun(@(r) r.X, runs, UniformOutput = false), 1);
             if ~isempty(yr)
                 return
             end
@@ -392,27 +406,121 @@ classdef TimeView < handle
         end
 
         function draw(obj)
-            obj.Drawing = true;
+            if obj.Busy
+                obj.Again = true;
+                return
+            end
+            % The aux columns come first: computing them lets callbacks in,
+            % which can change the runs.
+            obj.Busy = true;
             free = onCleanup(@() obj.drawn());
+            obj.Again = true;
+            while obj.Again
+                obj.Again = false;
+                obj.fillList();
+                obj.computeAux();
+                if ~isvalid(obj.Plane) || ~isvalid(obj.Ui.Axes)
+                    return
+                end
+            end
+            obj.Drawing = true;
+            obj.paint();
+        end
+
+        function fillList(obj)
+            % The list of the variables and aux quantities of the model.
+            m = obj.Plane.Model;
+            vars = reshape(m.Variables, 1, []);
+            aux = reshape(m.AuxNames, 1, []);
+            aux = aux(~ismember(lower(aux), lower(vars)));
+            if isequal(obj.Names, vars) && isequal(obj.All, [vars aux])
+                return
+            end
+            list = obj.Ui.List;
+            obj.Names = vars;
+            obj.All = [vars aux];
+            obj.AuxRuns = cell(1, 0);
+            obj.AuxValues = cell(1, 0);
+            list.ItemsData = [];
+            list.Items = cellstr([vars, aux + " (aux)"]);
+            if ~isempty(aux)
+                list.ItemsData = cellstr(obj.All);
+            end
+            pick = obj.All(ismember(obj.All, obj.Wanted));
+            if isempty(pick)
+                pick = vars(1:min(4, numel(vars)));
+            end
+            list.Value = cellstr(pick);
+            obj.Wanted = strings(1, 0);
+        end
+
+        function runs = shownRuns(obj)
+            items = obj.Plane.Items;
+            runs = items(cellfun(@(c) isa(c, "phasecont.Trajectory"), items));
+        end
+
+        function computeAux(obj)
+            % The aux columns of each run, when an aux quantity is chosen.
+            % A held slider computes none: they follow when it is let go.
+            p = obj.Plane;
+            chosen = string(obj.Ui.List.Value);
+            if ~any(ismember(obj.All(numel(obj.Names)+1:end), chosen)) || p.knobHeld()
+                return
+            end
+            runs = obj.shownRuns();
+            have = cellfun(@(r) any(cellfun(@(c) c == r, obj.AuxRuns)), runs);
+            said = "";
+            for k = find(~have)
+                [A, why] = phasecont.internal.auxColumns(p.Model, runs{k});
+                if ~isvalid(p) || obj.Again
+                    return
+                end
+                if why ~= ""
+                    said = why;
+                end
+                obj.AuxRuns{end+1} = runs{k};
+                obj.AuxValues{end+1} = A;
+            end
+            if said ~= ""
+                p.say("The aux quantities of a run are left out: " + said + ".");
+            end
+        end
+
+        function Y = columns(obj, runs)
+            % The values of each run against its times, one column per name
+            % of the list: its states, then its aux quantities, NaN where
+            % they are not there.
+            na = numel(obj.All) - numel(obj.Names);
+            aux = reshape(obj.Plane.Model.AuxNames, 1, []);
+            [~, pick] = ismember(obj.All(numel(obj.Names)+1:end), aux);
+            Y = cell(1, numel(runs));
+            kept = false(1, numel(obj.AuxRuns));
+            for k = 1:numel(runs)
+                A = nan(numel(runs{k}.T), na);
+                j = find(cellfun(@(c) c == runs{k}, obj.AuxRuns), 1);
+                if ~isempty(j)
+                    kept(j) = true;
+                    if ~isempty(obj.AuxValues{j})
+                        A = obj.AuxValues{j}(:, pick);
+                    end
+                end
+                Y{k} = [runs{k}.X, A];
+            end
+            % Columns of runs that are gone go.
+            obj.AuxRuns = obj.AuxRuns(kept);
+            obj.AuxValues = obj.AuxValues(kept);
+        end
+
+        function paint(obj)
             p = obj.Plane;
             ax = obj.Ui.Axes;
-            list = obj.Ui.List;
             m = p.Model;
-            vars = reshape(m.Variables, 1, []);
-            if ~isequal(obj.Names, vars)
-                obj.Names = vars;
-                list.Items = cellstr(vars);
-                pick = vars(ismember(vars, obj.Wanted));
-                if isempty(pick)
-                    pick = vars(1:min(4, numel(vars)));
-                end
-                list.Value = cellstr(pick);
-                obj.Wanted = strings(1, 0);
-            end
-            chosen = string(list.Value);
+            vars = obj.All;
+            chosen = string(obj.Ui.List.Value);
             at = find(ismember(vars, chosen));
             delete(findobj(ax, "-regexp", "Tag", "^pc-time-(series|stop|empty|equilibrium|field)$"));
-            runs = p.Items(cellfun(@(c) isa(c, "phasecont.Trajectory"), p.Items));
+            runs = obj.shownRuns();
+            Y = obj.columns(runs);
             % With two or more runs the color says which run, the line
             % style which variable.
             several = numel(runs) > 1;
@@ -432,13 +540,14 @@ classdef TimeView < handle
             colors = ax.ColorOrder;
             % The slope field goes under the curves, so it is drawn first,
             % over limits that are known before they are.
-            slopes = ~m.IsMap && ~m.IsDelay && isscalar(vars);
+            slopes = ~m.IsMap && ~m.IsDelay && isscalar(obj.Names);
             obj.Ui.Slopes.Visible = slopes;
             obj.Ui.Slopes.Tooltip = "Short lines with the slope " + vars(1) + "' at each point. " ...
                 + "Every solution follows them.";
             xr = [];
             yr = [];
-            if slopes && obj.Ui.Slopes.Value && ~isempty(at)
+            % The field is that of the variable alone.
+            if slopes && obj.Ui.Slopes.Value && isequal(at, 1)
                 [xr, yr] = obj.fieldRange(runs);
                 obj.drawField(xr, yr);
             end
@@ -464,7 +573,7 @@ classdef TimeView < handle
                         color = own;
                     end
                     % plot, not line: only its curves take data tips with names.
-                    h = plot(ax, tr.T, tr.X(:, i), Color = color, Tag = "pc-time-series", ...
+                    h = plot(ax, tr.T, Y{k}(:, i), Color = color, Tag = "pc-time-series", ...
                         UserData = vars(i));
                     if tips
                         obj.nameTips(h, vars(i));
@@ -478,16 +587,16 @@ classdef TimeView < handle
                         h.LineStyle = obj.RunStyles(1 + mod(j - 1, numel(obj.RunStyles)));
                     end
                     if tr.Stop ~= "End"
-                        line(ax, tr.T(end), tr.X(end, i), Color = color, LineStyle = "none", ...
+                        line(ax, tr.T(end), Y{k}(end, i), Color = color, LineStyle = "none", ...
                             Marker = "x", MarkerSize = 9, LineWidth = 1.5, Tag = "pc-time-stop", ...
                             PickableParts = "none");
-                        ends(end+1, :) = [tr.T(end), tr.X(end, i)]; %#ok<AGROW>
+                        ends(end+1, :) = [tr.T(end), Y{k}(end, i)]; %#ok<AGROW>
                     end
                 end
             end
             obj.drawEquilibria();
             obj.Stopped = 0;
-            limits = obj.cutLimits(runs, at);
+            limits = obj.cutLimits(runs, Y, at);
             if ~isempty(limits)
                 ax.YLim = limits;
             end
@@ -557,7 +666,7 @@ classdef TimeView < handle
             title(ax, head);
         end
 
-        function limits = cutLimits(obj, runs, at)
+        function limits = cutLimits(obj, runs, Y, at)
             % The y limits when a run that blows up would flatten the others,
             % else []. Such a run (stopped with Error or StepTooSmall) counts
             % only until it leaves a box ten times as wide as the window, or
@@ -570,9 +679,12 @@ classdef TimeView < handle
             lo = zeros(1, numel(at));
             hi = lo;
             for j = 1:numel(at)
-                v = cellfun(@(r) r.X(:, at(j)), runs(~blown), UniformOutput = false);
+                v = cellfun(@(q) q(:, at(j)), Y(~blown), UniformOutput = false);
                 v = [vertcat(v{:}); obj.usualRange(at(j))];
                 v = v(isfinite(v));
+                if isempty(v)
+                    return
+                end
                 lo(j) = min(v);
                 hi(j) = max(v);
             end
@@ -581,7 +693,7 @@ classdef TimeView < handle
             seen = cell(numel(runs), 1);
             cut = false;
             for k = 1:numel(runs)
-                Q = runs{k}.X(:, at);
+                Q = Y{k}(:, at);
                 if blown(k)
                     far = any(~(abs(Q - center) <= reach), 2);
                     Q = Q(1:find([far; true], 1) - 1, :);
@@ -605,7 +717,10 @@ classdef TimeView < handle
             % The range of variable I before any run: the window of the
             % plane, or its start value +/- max(1, |value|).
             p = obj.Plane;
-            if p.Coordinates == "euclidean" && i == p.XIndex
+            if i > numel(p.Slice)
+                % An aux quantity has no window.
+                r = zeros(0, 1);
+            elseif p.Coordinates == "euclidean" && i == p.XIndex
                 r = p.Window(1:2).';
             elseif p.Coordinates == "euclidean" && i == p.YIndex
                 r = p.Window(3:4).';

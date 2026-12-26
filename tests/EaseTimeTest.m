@@ -214,5 +214,37 @@ classdef EaseTimeTest < matlab.unittest.TestCase
             box = findobj(st.Figure, "Tag", "pc-time-slopes");
             testCase.verifyFalse(logical(box.Visible));
         end
+
+        % ---- the aux quantities ----
+
+        function anAuxQuantityIsDrawnAgainstTime(testCase)
+            [st, p] = testCase.open(testCase.Aux);
+            tr = p.addTrajectory(1, 1);
+            testCase.showTime(st);
+            list = testCase.one(st, "pc-time-vars");
+            testCase.verifyEqual(string(list.Items), ["x" "y" "q (aux)"]);
+            testCase.verifyEqual(string(list.Value), ["x" "y"]);
+            testCase.choose(st, ["x" "q"]);
+            h = testCase.series(st, "q");
+            testCase.assertNumElements(h, 1);
+            testCase.verifyEqual(h.XData(:), tr.T);
+            testCase.verifyEqual(h.YData(:), 2 * tr.X(:, 1) + tr.X(:, 2), AbsTol = 1e-12);
+            % The run is as it was.
+            testCase.verifyEmpty(tr.Output);
+            testCase.verifyEqual(string(p.Items{1}.Record.Problem), string(tr.Record.Problem));
+        end
+
+        function anAuxQuantityFollowsAParameterAfterTheDrag(testCase)
+            [st, p] = testCase.open(testCase.Aux);
+            p.addTrajectory(1, 1);
+            testCase.showTime(st);
+            testCase.choose(st, "q");
+            p.dragParameter("a", 5, false);
+            p.dragParameter("a", 5, true);
+            tr = p.Items{1};
+            h = testCase.series(st, "q");
+            testCase.assertNumElements(h, 1);
+            testCase.verifyEqual(h.YData(:), 5 * tr.X(:, 1) + tr.X(:, 2), AbsTol = 1e-12);
+        end
     end
 end
