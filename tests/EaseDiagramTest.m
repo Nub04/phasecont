@@ -442,6 +442,51 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             testCase.verifyEqual(marks.XData, 0.6);
         end
 
+        function deletingTheLastCycleBranchLeavesThePeriodAxis(testCase)
+            st = testCase.open(EaseDiagramTest.Brusselator);
+            st.Plane.selectPoint(1);
+            r = st.Runner;
+            r.setFree("b");
+            r.setBounds([0.5 3]);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            r.pickSpecial(1, find([r.Branches{1}.Specials.Label] == "H", 1));
+            r.setSteps(10);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            r.setMarks("1.75");
+            r.setYAxis("period");
+            r.pickPoint(2, 3);
+            r.deleteBranch(2);
+            testCase.verifyEqual(r.YAxis, "x");
+            testCase.verifySubstring(st.Status, "The y axis shows x again");
+            ax = testCase.diagramAxes(st);
+            testCase.verifyNumElements(findobj(ax, "Tag", "pc-diagram-mark"), 1);
+            r.clearDiagram();
+            testCase.verifyEmpty(findobj(ax, "Tag", "pc-diagram-mark"));
+        end
+
+        function theDeleteButtonSaysWhyItIsGreyWhileARunGoes(testCase)
+            st = testCase.open(EaseDiagramTest.Brusselator);
+            st.Plane.selectPoint(1);
+            r = st.Runner;
+            r.setFree("b");
+            r.setBounds([0.5 3]);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            r.pickPoint(1, 3);
+            r.setSteps(100000);
+            r.setMore("Hmax = 1e-5, H0 = 1e-5");
+            r.start();
+            testCase.assertTrue(r.Busy, "the run ended at once");
+            b = testCase.one(st, "pc-diagram-delete");
+            testCase.verifyFalse(logical(b.Enable));
+            testCase.verifySubstring(b.Tooltip, "a run goes");
+            r.cancel();
+            testCase.assertTrue(r.waitRun(90));
+            testCase.verifyFalse(contains(string(b.Tooltip), "a run goes"));
+        end
+
         function theScriptGivesACycleBranchWhoseParentWasDeleted(testCase)
             st = testCase.open(EaseDiagramTest.Brusselator);
             st.Plane.selectPoint(1);

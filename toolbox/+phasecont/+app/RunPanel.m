@@ -1086,6 +1086,7 @@ classdef RunPanel < handle
             % A start that a click on this branch picked goes with it.
             clicked = k == obj.PickedBranch && obj.SeedRun == obj.BranchRuns(k) ...
                 && obj.SeedRun > 0;
+            way = obj.cycleAxis();
             obj.Images = obj.Images([]);
             obj.LastPick = double.empty(1, 0);
             obj.Branches(k) = [];
@@ -1130,6 +1131,10 @@ classdef RunPanel < handle
                 text = text + " The diagram is empty.";
             else
                 text = text + " " + counted(left, "branch is", "branches are") + " left.";
+            end
+            if way ~= "" && obj.cycleAxis() == ""
+                text = text + " The y axis shows " + obj.YAxis ...
+                    + " again, since no branch of cycles is left.";
             end
             obj.setStatus(text);
         end
@@ -3295,6 +3300,9 @@ classdef RunPanel < handle
             tip = "Click a point of a branch in the diagram first";
             if picked
                 tip = sprintf("Delete branch %d, the one of the last click", obj.PickedBranch);
+            end
+            if picked && obj.Busy
+                tip = "Not while a run goes: press Cancel to stop it";
             end
             ui.Delete.Tooltip = char(tip);
             n = sum(cellfun(@(b) numel(b.Warnings), obj.Branches));
