@@ -358,7 +358,8 @@ impl Coverage {
         match self.first_gap() {
             None => Ok(()),
             Some(at) => Err(EnsembleError::BadJob(format!(
-                "multi-device merge: member {at} was never written"
+                "multi-device merge: member {} was never written",
+                at + 1
             ))),
         }
     }
