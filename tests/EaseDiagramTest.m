@@ -149,6 +149,55 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "Cancelled");
         end
 
+        function theButtonDeletesTheBranchThatWasClicked(testCase)
+            st = testCase.open(EaseDiagramTest.Pitchfork);
+            testCase.range(st, -1, 2);
+            x = arrayfun(@(p) p.U(1), st.Plane.AutoEquilibria);
+            st.Plane.selectPoint(find(x > 0.5));
+            testCase.press(st);
+            r = st.Runner;
+            b = testCase.one(st, "pc-diagram-delete");
+            testCase.verifyFalse(logical(b.Enable));
+            testCase.verifySubstring(b.Tooltip, "Click a point");
+            keep = r.Branches{1}.U;
+            r.pickPoint(2, 3);
+            testCase.verifyTrue(logical(b.Enable));
+            testCase.verifySubstring(b.Tooltip, "branch 2");
+            b.ButtonPushedFcn(b, struct());
+            testCase.assertNumElements(r.Branches, 1);
+            testCase.verifyEqual(r.Branches{1}.U, keep);
+            testCase.verifySubstring(st.Status, "Deleted branch 2 (EP in r");
+            testCase.verifySubstring(st.Status, "1 branch is left");
+            testCase.verifyFalse(logical(b.Enable));
+            testCase.verifyError(@() r.deleteBranch(2), "phasecont:app:badPoint");
+            testCase.verifyError(@() r.deleteBranch(0.5), "phasecont:app:badPoint");
+            testCase.scriptGivesTheSameBranches(st);
+            r.deleteBranch(1);
+            testCase.verifyEmpty(r.Branches);
+            testCase.verifySubstring(st.Status, "The diagram is empty");
+        end
+
+        function theScriptStillGivesTheBranchesAfterADelete(testCase)
+            st = testCase.open(EaseDiagramTest.Pitchfork);
+            st.Plane.setParameter("r", -1);
+            testCase.range(st, -2, 2);
+            testCase.press(st);
+            r = st.Runner;
+            testCase.assertNumElements(r.Branches, 4);
+            file = fullfile(testCase.applyFixture( ...
+                matlab.unittest.fixtures.TemporaryFolderFixture).Folder, "ease.mat");
+            st.saveSession(file);
+            r.deleteBranch(1);
+            testCase.scriptGivesTheSameBranches(st);
+            % Branches read from a file keep their place in it.
+            other = testCase.open(EaseDiagramTest.Pitchfork);
+            other.openSession(file);
+            testCase.assertNumElements(other.Runner.Branches, 4);
+            other.Runner.deleteBranch(1);
+            testCase.verifySubstring(other.scriptText(), "branches{1} = fromFile{2};");
+            testCase.scriptGivesTheSameBranches(other);
+        end
+
         function atMostTwentyEquilibriaAreFollowedAndTheStatusSaysSo(testCase)
             st = testCase.open("par r=1" + newline + "x'=sin(pi*x)" + newline + "y'=r-y" ...
                 + newline + "init x=1, y=1" + newline + "done" + newline);

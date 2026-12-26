@@ -115,7 +115,8 @@ classdef RunPanel < handle
     %   on) and the status line names them; From, To and Steps of their own
     %   boxes win, and the options of other run types are left out. The
     %   button Clear asks when a branch is not saved; clearDiagram does not
-    %   ask.
+    %   ask. Delete branch in the Run tab removes the branch of the last
+    %   click; it is greyed until a branch is clicked.
     %
     % The seed and a change of the parameters
     %   When a parameter of the plane changes (table, box, slider, case,
@@ -213,6 +214,8 @@ classdef RunPanel < handle
         TickLog (1,:) double = double.empty(1, 0)
         % The session file the loaded branches came from, or "".
         SourceFile (1,1) string = ""
+        % The branches of that file as they were loaded, for Copy as script.
+        LoadedList (1,:) cell = cell(1, 0)
         % How often the other points of a branch of F^K were computed.
         ImagesComputed (1,1) double = 0
     end
@@ -896,6 +899,7 @@ classdef RunPanel < handle
             obj.requireIdle();
             obj.Images = obj.Images([]);
             obj.Branches = list;
+            obj.LoadedList = list;
             obj.LastPick = double.empty(1, 0);
             obj.BranchCalls = repmat({cell(1, 0)}, 1, numel(list));
             obj.BranchRuns = zeros(1, numel(list));
@@ -946,6 +950,7 @@ classdef RunPanel < handle
             end
             obj.Images = obj.Images([]);
             obj.Branches = cell(1, 0);
+            obj.LoadedList = cell(1, 0);
             obj.LastPick = double.empty(1, 0);
             obj.BranchCalls = cell(1, 0);
             obj.BranchRuns = zeros(1, 0);
@@ -1001,6 +1006,71 @@ classdef RunPanel < handle
     end
 
     methods (Hidden)
+        function deleteBranch(obj, k)
+            % deleteBranch(OBJ, K) removes branch K of the diagram (the
+            % button Delete branch). A branch that the run of another one
+            % started from stays until that one is deleted.
+            obj.requireIdle();
+            n = numel(obj.Branches);
+            if ~(isnumeric(k) && isscalar(k) && k == round(k) && k >= 1 && k <= n)
+                error("phasecont:app:badPoint", "The diagram has %s, so give a " ...
+                    + "whole number from 1 to %d, as in deleteBranch(1).", ...
+                    counted(n, "branch", "branches"), n);
+            end
+            br = obj.Branches{k};
+            for j = [1:k-1, k+1:n]
+                call = obj.BranchCalls{j};
+                if ~isempty(call) && isa(call{2}, "phasecont.Branch") && call{2} == br
+                    error("phasecont:app:badPoint", "Branch %d was started from " ...
+                        + "branch %d. Delete branch %d first.", j, k, j);
+                end
+            end
+            obj.Images = obj.Images([]);
+            obj.LastPick = double.empty(1, 0);
+            obj.Branches(k) = [];
+            obj.BranchCalls(k) = [];
+            obj.BranchRuns(k) = [];
+            obj.PickedBranch = 0;
+            if ~isempty(obj.Pending) && obj.Pending.Branch == k
+                obj.dropPending();
+            elseif ~isempty(obj.Pending) && obj.Pending.Branch > k
+                obj.Pending.Branch = obj.Pending.Branch - 1;
+            end
+            if obj.SeedBranch == k
+                obj.clearStart();
+                obj.SeedAt = double.empty(1, 0);
+                obj.SeedP = double.empty(1, 0);
+            elseif obj.SeedBranch > k
+                obj.SeedBranch = obj.SeedBranch - 1;
+            end
+            if isempty(obj.Branches)
+                obj.markSaved();
+                obj.SourceFile = "";
+                obj.LoadedList = cell(1, 0);
+            end
+            names = obj.branchParameters();
+            if ~any(names == obj.DiagramFree)
+                obj.DiagramFree = "";
+                if ~isempty(names)
+                    obj.DiagramFree = names(end);
+                end
+            end
+            obj.refreshViews();
+            obj.Studio.diagramChanged();
+            obj.showSeed();
+            obj.refreshControls();
+            obj.drawAll();
+            left = numel(obj.Branches);
+            text = sprintf("Deleted branch %d (%s in %s, %s).", k, br.Type, ...
+                strjoin(br.Free, ", "), counted(size(br.Alpha, 1), "point", "points"));
+            if left == 0
+                text = text + " The diagram is empty.";
+            else
+                text = text + " " + counted(left, "branch is", "branches are") + " left.";
+            end
+            obj.setStatus(text);
+        end
+
         function note = seedChanged(obj)
             % NOTE = seedChanged(obj) is called when the parameter values of
             % the plane changed. A Run seed that is an equilibrium (label EP)
@@ -2491,6 +2561,20 @@ classdef RunPanel < handle
             end
         end
 
+        function askDelete(obj)
+            % The Delete branch button: it takes the branch of the last click
+            % and asks when that would lose an unsaved branch.
+            k = obj.PickedBranch;
+            if k < 1 || k > numel(obj.Branches)
+                obj.setStatus("Click a point of a branch in the diagram first, then press Delete branch.");
+                return
+            end
+            if obj.Studio.mayDiscard(sprintf("Branch %d is not in a saved session. " ...
+                    + "Delete it?", k)) && isvalid(obj)
+                obj.deleteBranch(k);
+            end
+        end
+
         function showWarnings(obj)
             % The button Warnings: every warning of the branches in the
             % diagram, in a window of its own.
@@ -2832,6 +2916,11 @@ classdef RunPanel < handle
                 ButtonPushedFcn = @(~, ~) obj.guard(@() obj.showWarnings()));
             ui.Warn.Layout.Row = 8;
             ui.Warn.Layout.Column = [5 6];
+            ui.Delete = uibutton(g, Text = "Delete branch", Tag = "pc-diagram-delete", ...
+                Enable = "off", Tooltip = "Click a point of a branch in the diagram first", ...
+                ButtonPushedFcn = @(~, ~) obj.guard(@() obj.askDelete()));
+            ui.Delete.Layout.Row = 6;
+            ui.Delete.Layout.Column = [5 6];
             for h = g.Children.'
                 h.Layout.Column = h.Layout.Column + 2;
             end
@@ -2899,6 +2988,13 @@ classdef RunPanel < handle
             ui.Cancel.Enable = matlab.lang.OnOffSwitchState(obj.Busy);
             ui.YBox.Enable = matlab.lang.OnOffSwitchState(obj.View == "branches");
             ui.Clear.Enable = on;
+            picked = obj.PickedBranch >= 1 && obj.PickedBranch <= numel(obj.Branches);
+            ui.Delete.Enable = flag(picked);
+            tip = "Click a point of a branch in the diagram first";
+            if picked
+                tip = sprintf("Delete branch %d, the one of the last click", obj.PickedBranch);
+            end
+            ui.Delete.Tooltip = char(tip);
             n = sum(cellfun(@(b) numel(b.Warnings), obj.Branches));
             ui.Warn.Visible = matlab.lang.OnOffSwitchState(idle && n > 0);
             ui.Warn.Text = sprintf('Warnings (%d)', n);
@@ -4638,6 +4734,7 @@ classdef RunPanel < handle
             if ~isempty(plane) && isvalid(plane)
                 msg = msg + plane.outsideNote();
             end
+            obj.refreshControls();
             obj.setStatus(msg);
             if moved
                 % After the status: a run polls, so a later click can come

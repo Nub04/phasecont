@@ -89,7 +89,7 @@ classdef StudioScript
             if ~isempty(runner) && isvalid(runner)
                 source = runner.SourceFile;
             end
-            loaded = 0;
+            read = false;
             done = zeros(1, 0);
             for k = 1:numel(branches)
                 if isempty(calls{k})
@@ -98,14 +98,17 @@ classdef StudioScript
                         L(end+1, 1) = sprintf("%% Read it with phasecont.Session.load. branches{%d} stays empty here.", k); %#ok<AGROW>
                         continue
                     end
-                    % The loaded branches are the first of the diagram, in
-                    % the order of the file.
-                    if loaded == 0
+                    % Which branch of the file it is: one may have been deleted.
+                    loaded = find(cellfun(@(b) b == branches{k}, runner.LoadedList), 1);
+                    if isempty(loaded)
+                        continue
+                    end
+                    if ~read
                         L(end+1, 1) = "% It is read from that file, which has to be there unchanged."; %#ok<AGROW>
                         L(end+1, 1) = "session = phasecont.Session.load(" + val(source) + ");"; %#ok<AGROW>
                         L(end+1, 1) = "fromFile = session.Items(cellfun(@(c) isa(c, ""phasecont.Branch""), session.Items));"; %#ok<AGROW>
+                        read = true;
                     end
-                    loaded = loaded + 1;
                     L(end+1, 1) = sprintf("branches{%d} = fromFile{%d};", k, loaded); %#ok<AGROW>
                     filled(k) = true;
                     continue
@@ -150,7 +153,7 @@ classdef StudioScript
                         nth(i) = branches{mine(i)}.RunBranch;
                     end
                 end
-                if isequal(nth, 1)
+                if isequal(nth, 1) && ~any(strcmpi(args(1:2:end), "Switch"))
                     code = string(sprintf("branches{%d} = %s;", mine, text));
                 else
                     code = string(sprintf("run%d = %s;", id, text));
