@@ -265,6 +265,14 @@ In the status column, "matches" means PhaseCont agrees with XPPAUT (same value, 
 | `name-11` | Can a single 11-character parameter be used in a formula? | `par abcdefghijk=5`, `aux v=abcdefghijk` | error (no output) | ODE0013 warning, XPPAUT 8.0 rejects this | PhaseCont choice |
 | `name-arg1-outside` | What does arg1 read as outside a function? | `arg1` | 0 | ODE0050 error, `arg1` outside a function | PhaseCont choice |
 | `name-t-outside` | What does t read as in an aux at t=0? | `t` | 0 | no diagnostic; computes 0 | matches |
+| `name-set-par` | Can a parameter be named `set` (XPPAUT 8.5.2)? | `par set=9` | error (no output, "duplicate name") | ODE0013 warning, the model's own name | PhaseCont choice |
+| `name-sum-state` | Can a variable be named `sum` (XPPAUT 8.5.2)? | `sum'=0` | error (no output) | ODE0013 warning | PhaseCont choice |
+| `name-of-par` | Can a parameter be named `of` (XPPAUT 8.5.2)? | `par of=9` | error (no output) | ODE0013 warning | PhaseCont choice |
+| `name-end-fixed` | Can a fixed quantity be named `end` (XPPAUT 8.5.2)? | `end=9` | error (no output) | ODE0013 warning | PhaseCont choice |
+| `name-ishift-par` | Can a parameter be named `ishift` (XPPAUT 8.5.2)? | `par ishift=9` | error (no output) | ODE0013 warning | PhaseCont choice |
+| `name-arg10-par` | Can a parameter be named `arg10` (XPPAUT 8.5.2)? | `par arg10=9` | error (no output); the same for `arg11` to `arg20`, not for `arg21` | ODE0013 warning | PhaseCont choice |
+| `name-set-formal` | Can a function argument be named `set` (XPPAUT 8.5.2)? | `f(set)=set+2` | error ("Illegal syntax"); the same for `sum`, `of`, `end`, `ishift`, not for `arg10` | ODE0013 warning | PhaseCont choice |
+| `name-aux-set` | Does XPPAUT 8.5.2 load an aux quantity named `set`? | `aux set=3` | 3 (loads, reports a duplicate name) | ODE0013 warning; computes 3 | matches |
 | `num-dot-exp` | Is 1.e2 a number? | `1.e2` | 100 | no diagnostic; computes 100 | matches |
 | `num-exp-dot` | Is 1e2.5 accepted? | `1e2.5` | error (no output) | ODE0001 error, malformed number | matches |
 | `num-exp-plus` | Is 1e+2 a number? | `1e+2` | 100 | no diagnostic; computes 100 | matches |

@@ -1,0 +1,8 @@
+# name-aux-set: Does XPPAUT 8.5.2 load an aux quantity named set?
+# xpp: 3 3
+# pc: ODE0013
+x'=0
+x(0)=3
+aux set=3
+@ total=0,dt=1
+done

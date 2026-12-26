@@ -499,3 +499,12 @@ fn a_name_is_renamed_on_set_lines_with_blanks_and_semicolons() {
         assert_eq!(got.as_deref(), Ok(want.as_str()), "{set}");
     }
 }
+
+/// A name that the reader reports as one XPPAUT refuses is not given by a rename.
+#[test]
+fn a_rename_to_a_name_that_xppaut_keeps_is_refused() {
+    for new in ["set", "Sum", "of", "end", "ishift", "arg10"] {
+        refused("par |a=1\nx'=-a*x\ndone\n", new, "XPPAUT 8.5.2");
+        refused("f(|u)=u\nx'=-f(x)\ndone\n", new, "XPPAUT 8.5.2");
+    }
+}

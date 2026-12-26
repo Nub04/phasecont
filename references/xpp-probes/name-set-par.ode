@@ -1,0 +1,9 @@
+# name-set-par: Can a parameter be named set (XPPAUT 8.5.2)?
+# xpp: error
+# pc: ODE0013
+x'=0
+x(0)=3
+par set=9
+aux v=set
+@ total=0,dt=1
+done

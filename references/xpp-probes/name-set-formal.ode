@@ -1,0 +1,9 @@
+# name-set-formal: Can a function argument be named set (XPPAUT 8.5.2)?
+# xpp: error
+# pc: ODE0013
+x'=0
+x(0)=3
+f(set)=set+2
+aux v=f(1)
+@ total=0,dt=1
+done

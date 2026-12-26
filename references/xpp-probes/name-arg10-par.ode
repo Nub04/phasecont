@@ -1,0 +1,9 @@
+# name-arg10-par: Can a parameter be named arg10 (XPPAUT 8.5.2)?
+# xpp: error
+# pc: ODE0013
+x'=0
+x(0)=3
+par arg10=9
+aux v=arg10
+@ total=0,dt=1
+done

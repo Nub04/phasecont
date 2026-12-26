@@ -1,0 +1,9 @@
+# name-of-par: Can a parameter be named of (XPPAUT 8.5.2)?
+# xpp: error
+# pc: ODE0013
+x'=0
+x(0)=3
+par of=9
+aux v=of
+@ total=0,dt=1
+done
