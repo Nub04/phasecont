@@ -80,6 +80,9 @@ classdef RunPanel < handle
     %   plot shows beside it and in the narrow layout (not in the wide layout
     %   with the Time or 3D tab). A drag with the right or middle button
     %   moves the diagram, and a double click shows all of it.
+    %   After a run with From and To empty that goes past the range of the
+    %   slider of its parameter, the diagram shows that range and the status
+    %   says so.
     %   Clicking a point sets every parameter in the plane to its values at
     %   that point (the free ones and the others of the branch; the status
     %   names the others that changed), sets the slice to its state and marks
@@ -247,8 +250,9 @@ classdef RunPanel < handle
         % looked at: a change from these is what clears or solves it.
         SeedParams (:,1) double = zeros(0, 1)
         % Bits StaleBit (a step of a slider drag moved the parameters and
-        % the seed waits), PickBit (a diagram click moves the plane) and
-        % UnsavedBit (the diagram has a branch that is in no session file).
+        % the seed waits), PickBit (a diagram click moves the plane),
+        % UnsavedBit (the diagram has a branch that is in no session file),
+        % ShowAllBit and FramedBit (the view of the diagram).
         Flags (1,1) uint8 = 0
         % What Start said it took by itself, in front of the status of its
         % run.
@@ -300,6 +304,10 @@ classdef RunPanel < handle
         StaleBit = uint8(1)
         PickBit = uint8(2)
         UnsavedBit = uint8(4)
+        % A double click asked for the whole diagram.
+        ShowAllBit = uint8(8)
+        % The diagram shows the range of the slider, and the branch goes on.
+        FramedBit = uint8(16)
         % MaxSteps of a run of the button Diagram while Steps is empty
         % (owner, 2026-12-23).
         DiagramSteps = 5000
@@ -2554,6 +2562,11 @@ classdef RunPanel < handle
             said = strip(said + " " + again);
             text = strip(strip(obj.Took + " " + obj.Earlier) + " " + said);
             text = strip(text + " " + replaced);
+            if ~isempty(br) && bitand(obj.Flags, obj.FramedBit) ~= 0
+                % In front: the line is cut where the window ends.
+                text = strip("The branch goes on past the slider range of " + obj.DiagramFree ...
+                    + "; double click the diagram to see all. " + text);
+            end
             if ~isempty(press) && ~first
                 % In front: the line is cut where the window ends.
                 text = strip(press.Said + " " + text);
@@ -2581,6 +2594,8 @@ classdef RunPanel < handle
             end
             if ~isempty(br)
                 obj.Flags = bitor(obj.Flags, obj.UnsavedBit);
+                % A new run opens its own view again.
+                obj.Flags = bitand(obj.Flags, bitcmp(obj.ShowAllBit));
                 if ~isempty(obj.Pressing)
                     obj.Pressing.Runs(end+1) = obj.RunCount;
                 end
@@ -3494,7 +3509,76 @@ classdef RunPanel < handle
             end
             ax.XLim = padRange(min(x), max(x), 0.04, 0.10);
             ax.YLim = padRange(min(y), max(y), 0.06, 0.14);
+            obj.frameOnSlider();
             obj.Padded = [ax.XLim ax.YLim];
+        end
+
+        function frameOnSlider(obj)
+            % A run with empty From and To goes far past the range the user
+            % works in: the diagram then shows the range of the slider of its
+            % parameter. A double click shows all, and so does a branch whose
+            % own From and To reach outside that range.
+            obj.Flags = bitand(obj.Flags, bitcmp(obj.FramedBit));
+            if obj.View ~= "branches" || bitand(obj.Flags, obj.ShowAllBit) ~= 0
+                return
+            end
+            r = obj.sliderRange(obj.DiagramFree);
+            if isempty(r)
+                return
+            end
+            open = false;
+            beyond = false;
+            y = zeros(0, 1);
+            for d = obj.Drawn
+                if d.Index > numel(obj.BranchCalls) || isempty(obj.BranchCalls{d.Index})
+                    return   % a branch of a session file: its bounds are not known
+                end
+                call = obj.BranchCalls{d.Index};
+                out = any(d.X < r(1) | d.X > r(2));
+                if any(strcmpi("Bounds", string(call(3:2:end))))
+                    if out
+                        return
+                    end
+                else
+                    open = true;
+                end
+                beyond = beyond || out;
+                in = d.X >= r(1) & d.X <= r(2);
+                at = d.SX >= r(1) & d.SX <= r(2);
+                y = [y; d.Y(in); d.Lo(in); d.SY(at)]; %#ok<AGROW>
+            end
+            y = y(isfinite(y));
+            if ~open || ~beyond || isempty(y)
+                return
+            end
+            obj.Ui.Axes.XLim = r;
+            obj.Ui.Axes.YLim = padRange(min(y), max(y), 0.06, 0.14);
+            % The labels were set a step of the whole branch from their rings.
+            for t = reshape(findobj(obj.Ui.Axes, "Tag", "pc-diagram-label"), 1, [])
+                t.UserData(3:4) = 0.015 * [diff(r), diff(obj.Ui.Axes.YLim)];
+                t.Position(1:2) = t.UserData(1:2) + t.UserData(3:4);
+            end
+            obj.Flags = bitor(obj.Flags, obj.FramedBit);
+        end
+
+        function r = sliderRange(obj, name)
+            % [From To] of the slider of parameter NAME, or [] when no slider
+            % moves it or its range is not set.
+            r = [];
+            fig = obj.Studio.Figure;
+            for t = reshape(findobj(fig, "-regexp", "Tag", "^pc-slider-target-"), 1, [])
+                if string(t.Value) ~= "p:" + name
+                    continue
+                end
+                k = extractAfter(string(t.Tag), "pc-slider-target-");
+                from = findobj(fig, "Tag", "pc-slider-from-" + k);
+                to = findobj(fig, "Tag", "pc-slider-to-" + k);
+                if isscalar(from) && isscalar(to) && ~isempty(from.Value) ...
+                        && ~isempty(to.Value) && from.Value < to.Value
+                    r = [from.Value to.Value];
+                    return
+                end
+            end
         end
 
         function kept = userLimits(obj)
@@ -3570,6 +3654,7 @@ classdef RunPanel < handle
             how = string(fig.SelectionType);
             if how ~= "normal"
                 if how == "open" && ~obj.Busy
+                    obj.Flags = bitor(obj.Flags, obj.ShowAllBit);
                     obj.drawAll();
                 elseif any(how == ["alt" "extend"])
                     plane.panAxes(obj.Ui.Axes);

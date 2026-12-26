@@ -111,6 +111,55 @@ classdef StudioHandRunTest < matlab.unittest.TestCase
             third = r.clickDiagram(at(1), at(2));
             testCase.verifyEqual(third.Label, first.Label);
         end
+
+        function aRunWithoutBoundsOpensOnTheRangeOfTheSlider(testCase)
+            st = testCase.open(testCase.DelayLogistic);
+            r = st.Runner;
+            r.setState(1);
+            r.setRoots(10, -2);
+            testCase.runNow(st);
+            r.setDirection(-1);
+            testCase.runNow(st);
+            ax = testCase.diagramAxes(st);
+            from = testCase.one(st, "pc-slider-from-1").Value;
+            to = testCase.one(st, "pc-slider-to-1").Value;
+            testCase.verifyEqual(ax.XLim, [from to]);
+            testCase.verifySubstring(st.Status, "double click");
+            % Each label stands at its ring in this view too.
+            labels = findobj(ax, "Tag", "pc-diagram-label");
+            testCase.assertNotEmpty(labels);
+            for h = reshape(labels, 1, [])
+                testCase.verifyLessThan(abs(h.Position(1) - h.UserData(1)), diff(ax.XLim) / 10, ...
+                    h.String);
+            end
+            % The branches reach past the range.
+            testCase.verifyGreaterThan(max(cellfun(@(b) max(b.Alpha(:, 1)), r.Branches)), to);
+            % A redraw keeps the view.
+            r.setYAxis("norm");
+            testCase.verifyEqual(ax.XLim, [from to]);
+            % A double click shows the whole diagram, and a redraw keeps that.
+            st.Figure.SelectionType = 'open';
+            ax.ButtonDownFcn(ax, struct());
+            testCase.verifyGreaterThan(diff(ax.XLim), to - from);
+            whole = ax.XLim;
+            r.setYAxis("x");
+            testCase.verifyEqual(ax.XLim, whole);
+        end
+
+        function aRunInsideTheSliderRangeShowsAsItDid(testCase)
+            st = testCase.open(testCase.Pitchfork);
+            r = st.Runner;
+            st.Plane.selectPoint(1);
+            r.setSteps(5);
+            testCase.runNow(st);
+            ax = testCase.diagramAxes(st);
+            x = r.Branches{1}.Alpha(:, 1);
+            from = testCase.one(st, "pc-slider-from-1").Value;
+            to = testCase.one(st, "pc-slider-to-1").Value;
+            testCase.assertTrue(all(x >= from & x <= to), "the branch stays in the range");
+            testCase.verifyNotEqual(ax.XLim, [from to]);
+            testCase.verifyFalse(contains(st.Status, "double click"), st.Status);
+        end
     end
 
     methods
