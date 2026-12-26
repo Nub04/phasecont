@@ -14,9 +14,11 @@
 
 use crate::ast::{
     Assign, Comment, Entry, Expr, Ident, Index, MarkovLine, MarkovRow, Model, OdeForm, RawAssign,
-    Stmt, StmtKind, Unsupported, Value,
+    Stmt, StmtKind, UnaryOp, Unsupported, Value,
 };
-use crate::diag::{Code, Diagnostic, FixIt, keep_first};
+use crate::builtins::{Status, builtin};
+use crate::check::WRONG_ARITY;
+use crate::diag::{Code, Diagnostic, FixIt, Severity, keep_first};
 use std::borrow::Cow;
 
 use crate::lexer::{
@@ -1466,6 +1468,243 @@ impl StmtParser<'_> {
         Value::Error { span }
     }
 
+    /// True when the value at the current token is read as it stands: a number or an index
+    /// form with at most one sign of its own, or no value. A line that holds an unknown
+    /// token counts too, since the lexer has reported it.
+    fn single_value_ahead(&self) -> bool {
+        let end = self.line_end(self.pos);
+        let line = self.tokens.get(self.pos..end).unwrap_or(&[]);
+        if ends_line(self.kind(0))
+            || *self.kind(0) == TokenKind::Comma
+            || line.iter().any(|t| t.kind == TokenKind::Unknown)
+        {
+            return true;
+        }
+        let signed = match self.kind(0) {
+            TokenKind::Plus => !self.blank_at(1),
+            TokenKind::Minus => !self.blank_at(1) && *self.kind(1) == TokenKind::Num,
+            _ => false,
+        };
+        let mut k = usize::from(signed);
+        match self.kind(k) {
+            TokenKind::Num => ends_line(self.kind(k + 1)),
+            TokenKind::LBracket => {
+                while !ends_line(self.kind(k)) && *self.kind(k) != TokenKind::RBracket {
+                    k += 1;
+                }
+                ends_line(self.kind(k)) || ends_line(self.kind(k + 1))
+            }
+            _ => false,
+        }
+    }
+
+    /// The first place on this line where XPPAUT 8.5.2 reads one number across two parts of
+    /// a start value: it puts the number of an index into the text, so `2[j]` is 21 at
+    /// j = 1, and reads an `e` after a number as a power of ten, so `2e` is 2.
+    fn joined_number(&self) -> Option<Span> {
+        let line = self.tokens.get(self.pos..self.line_end(self.pos))?;
+        let exponent = |t: &Token| {
+            let mut text = self.src(t.span).bytes();
+            t.kind == TokenKind::Name
+                && matches!(text.next(), Some(b'e' | b'E'))
+                && text.all(|b| b.is_ascii_digit())
+        };
+        let mut open = None;
+        for (i, pair) in line.windows(2).enumerate() {
+            let [a, b] = pair else { continue };
+            if a.kind == TokenKind::LBracket {
+                open = Some(a.span.start());
+            }
+            let joined = match a.kind {
+                TokenKind::Num => b.kind == TokenKind::LBracket || exponent(b),
+                TokenKind::RBracket => {
+                    matches!(b.kind, TokenKind::LBracket | TokenKind::Num) || exponent(b)
+                }
+                _ => false,
+            };
+            if !joined {
+                continue;
+            }
+            // The index form that follows, also after an `e` as in `2e[j]`.
+            let index = [i + 1, i + 2]
+                .into_iter()
+                .find(|&k| line.get(k).is_some_and(|t| t.kind == TokenKind::LBracket));
+            let last = index
+                .and_then(|k| line[k..].iter().find(|t| t.kind == TokenKind::RBracket))
+                .unwrap_or(b);
+            let start = match a.kind {
+                TokenKind::RBracket => open.unwrap_or(a.span.start()),
+                _ => a.span.start(),
+            };
+            return Some(self.span(start, last.span.end()));
+        }
+        None
+    }
+
+    /// The value of an array line that is not one number: a formula of numbers and `[j]`,
+    /// which XPPAUT 8.5.2 works out for each element. A formula that is one signed number
+    /// or index form, such as `- 2`, is kept as that.
+    fn array_formula(&mut self) -> Value {
+        let start = self.span_at(0).start();
+        if let Some(at) = self.joined_number() {
+            while !ends_line(self.kind(0)) {
+                self.advance();
+            }
+            let message = format!(
+                "XPPAUT 8.5.2 puts the number of `[j]` into the text and reads `e` after a \
+                 number as a power of ten, so it reads `{}` as one number and not as a \
+                 product (`2[j]` is 21 at j = 1, `2e` is 2); write the number, or put an \
+                 operator between the parts",
+                self.quote(at)
+            );
+            let span = self.span(start, self.prev_end(start));
+            self.report(BAD_VALUE, at, message, None);
+            return Value::Error { span };
+        }
+        let before = self.diags.len();
+        let expr = self.expr();
+        let whole = ends_line(self.kind(0));
+        while !ends_line(self.kind(0)) {
+            self.advance();
+        }
+        let span = self.span(start, self.prev_end(start));
+        if self.diags[before..]
+            .iter()
+            .any(|d| d.severity == Severity::Error)
+        {
+            return Value::Error { span };
+        }
+        if !whole {
+            let message = format!(
+                "`{}` is not one formula; write a number such as `1.5` or a formula of \
+                 numbers and `[j]` such as `0.1*[j]`",
+                self.quote(span)
+            );
+            self.report(BAD_VALUE, span, message, None);
+            return Value::Error { span };
+        }
+        if let Some((code, at, message)) = self.start_formula_fault(&expr) {
+            self.report(code, at, message, None);
+            return Value::Error { span };
+        }
+        match expr {
+            Expr::Num { value, text, .. } => Value::Num { value, text, span },
+            Expr::Index(index) => Value::Index(index),
+            Expr::Unary {
+                op: UnaryOp::Neg,
+                operand,
+                span: at,
+            } => match *operand {
+                Expr::Num { value, text, .. } => Value::Num {
+                    value: -value,
+                    text: format!("-{text}").into(),
+                    span,
+                },
+                operand => Value::Formula(Box::new(Expr::Unary {
+                    op: UnaryOp::Neg,
+                    operand: Box::new(operand),
+                    span: at,
+                })),
+            },
+            expr => Value::Formula(Box::new(expr)),
+        }
+    }
+
+    /// The first part of the start value `expr` of an array line that PhaseCont cannot work
+    /// out while it reads the file, or that XPPAUT 8.5.2 does not work out either.
+    fn start_formula_fault(&self, expr: &Expr) -> Option<(Code, Span, String)> {
+        let name_fault = |name: &Ident| {
+            let message = format!(
+                "`{}` is a name; in the start values of an array line PhaseCont reads numbers, \
+                 `[j]`, `pi` and built-in functions, so write the number",
+                self.quote(name.span)
+            );
+            (BAD_VALUE, name.span, message)
+        };
+        let mut rest = vec![expr];
+        while let Some(e) = rest.pop() {
+            match e {
+                Expr::Num { .. } | Expr::Error { .. } => {}
+                Expr::Index(index) => {
+                    // `[J]` is read as `[j]` elsewhere; XPPAUT 8.5.2 reads it as 0.
+                    let form = self.quote(index.span());
+                    if form.contains('J') {
+                        let message = format!(
+                            "XPPAUT 8.5.2 reads `{form}` as 0 in a formula; write `j` in lower \
+                             case"
+                        );
+                        return Some((BAD_VALUE, index.span(), message));
+                    }
+                }
+                Expr::Name(id) => {
+                    if id.index.is_some() || *id.key() != *"pi" {
+                        return Some(name_fault(id));
+                    }
+                }
+                Expr::Unary { operand, .. } => rest.push(operand),
+                Expr::Binary {
+                    lhs,
+                    rhs,
+                    implicit,
+                    span,
+                    ..
+                } => {
+                    if *implicit {
+                        let message = format!(
+                            "XPPAUT 8.5.2 starts each element at 0 for the product without `*` \
+                             in `{}`; write `*`",
+                            self.quote(*span)
+                        );
+                        return Some((BAD_VALUE, *span, message));
+                    }
+                    rest.push(rhs);
+                    rest.push(lhs);
+                }
+                Expr::If {
+                    cond, then, else_, ..
+                } => rest.extend([&**else_, &**then, &**cond]),
+                Expr::Call { name, args, span } => {
+                    let Some(called) = builtin(name.key()) else {
+                        return Some(name_fault(name));
+                    };
+                    let quoted = self.quote(name.span);
+                    let fault = if called.name == "ceil" {
+                        Some(format!(
+                            "XPPAUT 8.5.2 does not know `{quoted}` and starts each element at 0; \
+                             write `-flr(-x)` for `ceil(x)`"
+                        ))
+                    } else if called.simulation_only {
+                        Some(format!(
+                            "`{quoted}` draws a random number, so it gives no fixed start value; \
+                             write a number"
+                        ))
+                    } else if !matches!(called.status, Status::Full) {
+                        Some(format!(
+                            "`{quoted}` cannot be used in a start value; write a number"
+                        ))
+                    } else {
+                        None
+                    };
+                    if let Some(message) = fault {
+                        return Some((BAD_VALUE, *span, message));
+                    }
+                    if let Some(want) = called.arity
+                        && want != args.len()
+                    {
+                        let plural = if want == 1 { "" } else { "s" };
+                        let message = format!(
+                            "`{quoted}` takes {want} argument{plural}, not {}",
+                            args.len()
+                        );
+                        return Some((WRONG_ARITY, *span, message));
+                    }
+                    rest.extend(args.iter().rev());
+                }
+            }
+        }
+        None
+    }
+
     /// `x(0)=+1`: XPPAUT 8.5.2 does not take the number as the start value.
     fn plus_start_value(&mut self, name: &str) -> Value {
         let plus = self.span_at(0);
@@ -2580,7 +2819,9 @@ impl StmtParser<'_> {
             // An array line such as `x[1..3](0)=+2` gives 2 in XPPAUT. A plain
             // `x(0)=+2` is read there as a formula and `x` starts at 0.
             let array = matches!(name.index.as_deref(), Some(Index::Range { .. }));
-            let value = if !array
+            let value = if array && !self.single_value_ahead() {
+                self.array_formula()
+            } else if !array
                 && *self.kind(0) == TokenKind::Plus
                 && *self.kind(1) == TokenKind::Num
                 && !self.blank_at(1)

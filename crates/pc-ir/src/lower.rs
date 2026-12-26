@@ -1171,7 +1171,10 @@ fn lower_pass(
                     env.params.insert(e.name.key(), param_names.len() as u32);
                     param_names.push(e.name.text.to_string());
                     env.par_values.push(num(&e.value));
-                    if matches!(e.value, Some(Value::Index(_) | Value::Error { .. })) {
+                    if matches!(
+                        e.value,
+                        Some(Value::Index(_) | Value::Formula(_) | Value::Error { .. })
+                    ) {
                         number_values.push((e, false));
                     }
                 }
@@ -1179,7 +1182,10 @@ fn lower_pass(
             StmtKind::Number { entries } => {
                 for e in entries {
                     env.numbers.insert(e.name.key(), num(&e.value));
-                    if matches!(e.value, Some(Value::Index(_) | Value::Error { .. })) {
+                    if matches!(
+                        e.value,
+                        Some(Value::Index(_) | Value::Formula(_) | Value::Error { .. })
+                    ) {
                         number_values.push((e, true));
                     }
                 }
@@ -1237,6 +1243,7 @@ fn lower_pass(
         errors.push(IrError::new(IrErrorKind::Unsupported, e.span, msg));
     }
     env.init = vec![0.0; state_names.len()];
+    let mut formulas = Vec::new();
     for (name, value, span) in inits {
         match (value, env.states.get(name.key())) {
             (Value::Num { value, .. }, Some(&i)) => {
@@ -1244,10 +1251,17 @@ fn lower_pass(
                     *slot = *value;
                 }
             }
+            (Value::Formula(expr), Some(&i)) => formulas.push((name, &**expr, span, i)),
             _ => {
                 let msg = format!("cannot read the initial value of `{}`", name.text);
                 errors.push(IrError::new(IrErrorKind::Unsupported, span, msg));
             }
+        }
+    }
+
+    for (i, x) in start_formulas(&env, &formulas, &mut errors) {
+        if let Some(slot) = env.init.get_mut(i as usize) {
+            *slot = x;
         }
     }
 
@@ -1343,6 +1357,51 @@ fn lower_pass(
         entries: HashMap::new(),
         diff_memo: HashMap::new(),
     })
+}
+
+/// The start values that array lines give as formulas, such as `x[1..3](0)=0.1*[j]`, each
+/// with its state. The formula of an element holds numbers only, so lowering it into a DAG
+/// of its own folds it to one constant, with the arithmetic of every other constant.
+fn start_formulas<'a>(
+    env: &Env<'a>,
+    formulas: &[(&Ident, &'a Expr, Span, u32)],
+    errors: &mut Vec<IrError>,
+) -> Vec<(u32, f64)> {
+    let mut values = Vec::new();
+    if formulas.is_empty() {
+        return values;
+    }
+    let mut lw = Lw::new(env, false, u32::MAX);
+    for &(name, expr, span, i) in formulas {
+        let node = lw.expr(expr);
+        if lw.dag.exceeded() {
+            let msg = "the start values need more nodes than the limit";
+            errors.push(IrError::new(IrErrorKind::TooLarge, span, msg));
+            break;
+        }
+        let msg = match *lw.dag.op(node) {
+            Op::Const(bits) if f64::from_bits(bits).is_finite() => {
+                values.push((i, f64::from_bits(bits)));
+                continue;
+            }
+            Op::Const(bits) => format!(
+                "the start value of `{}` is not a finite number (it is {}); change the formula \
+                 on its array line",
+                name.text,
+                f64::from_bits(bits)
+            ),
+            // A function of the model in place of `besseli` can read a parameter.
+            _ => format!(
+                "the start value of `{}` depends on a name of the model; write the number",
+                name.text
+            ),
+        };
+        // One error, not one for each element of a long array.
+        errors.push(IrError::new(IrErrorKind::Unsupported, span, msg));
+        break;
+    }
+    errors.append(&mut lw.errors);
+    values
 }
 
 /// Builds the block for table number `id` by evaluating its formula at each node. The

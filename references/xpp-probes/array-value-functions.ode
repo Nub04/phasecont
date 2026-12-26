@@ -1,0 +1,35 @@
+# array-value-functions: Are functions of numbers and pi worked out on an array line? Measured on XPPAUT 8.5.2.
+# xpp: v1=1.4142135 v2=2.7182817 v3=1 v4=3.1415927 v5=2.3025851 v6=2 v7=2 v8=0.78539819 v9=2 v10=2 v11=-3 v12=3 v13=1 v14=0.44005057
+# pc: ok
+# states: 14
+x[1..14]'=0
+x[1..1](0)=sqrt(2)
+x[2..2](0)=exp(1)
+x[3..3](0)=sin(pi/2)
+x[4..4](0)=pi
+x[5..5](0)=ln(10)
+x[6..6](0)=log10(100)
+x[7..7](0)=max(1,2)
+x[8..8](0)=atan2(1,1)
+x[9..9](0)=if(1>0)then(2)else(3)
+x[10..10](0)=mod(-7,3)
+x[11..11](0)=flr(-2.5)
+x[12..12](0)=abs(-3)
+x[13..13](0)=heav(0)
+x[14..14](0)=besselj(1,1)
+aux v1=x1
+aux v2=x2
+aux v3=x3
+aux v4=x4
+aux v5=x5
+aux v6=x6
+aux v7=x7
+aux v8=x8
+aux v9=x9
+aux v10=x10
+aux v11=x11
+aux v12=x12
+aux v13=x13
+aux v14=x14
+@ total=0,dt=1
+done

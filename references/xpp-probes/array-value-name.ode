@@ -1,0 +1,22 @@
+# array-value-name: What does a name in a formula on an array line give? Measured on XPPAUT 8.5.2.
+# xpp: v1=4 v2=8 v3=5 v4=8 v5=3
+# pc: ODE0023
+# states: 5
+# ruling: XPPAUT reads the value the name has while it loads. A start value of PhaseCont does not follow a parameter, so it refuses a name (language.md, Values).
+par a=4
+number n=5
+!d=a*2
+f(u)=u+1
+x[1..5]'=0
+x[1..1](0)=a
+x[2..2](0)=2*a
+x[3..3](0)=n
+x[4..4](0)=d
+x[5..5](0)=f(2)
+aux v1=x1
+aux v2=x2
+aux v3=x3
+aux v4=x4
+aux v5=x5
+@ total=0,dt=1
+done

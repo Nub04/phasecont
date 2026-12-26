@@ -151,7 +151,10 @@ fn visit(kind: &mut StmtKind, f: &mut dyn FnMut(Slot)) {
         }
         StmtKind::InitValue { name, value } => {
             f(Slot::Name(name));
-            f(Slot::Value(value));
+            match &mut **value {
+                Value::Formula(expr) => visit_expr(expr, f),
+                value => f(Slot::Value(value)),
+            }
         }
         StmtKind::Init { entries } | StmtKind::Par { entries } | StmtKind::Number { entries } => {
             for e in entries {
