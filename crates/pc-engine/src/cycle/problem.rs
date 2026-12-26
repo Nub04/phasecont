@@ -1049,8 +1049,9 @@ impl<'a> CycleProblem<'a> {
     }
 
     /// The multipliers that a point of a cycle branch gets (SPEC §7): the monodromy matrix
-    /// `mono` as it is when they can be trusted, diag(1, D) for a planar cycle where they
-    /// cannot, with D of `trace_det`, and `None` otherwise. Where the eigenvalues of `mono`
+    /// `mono`, or the same in its own units (`own_units`), when they can be trusted,
+    /// diag(1, D) for a planar cycle where they cannot, with D of `trace_det`, and `None`
+    /// otherwise. Only the eigenvalues of the matrix returned are read. Where the eigenvalues of `mono`
     /// cannot be trusted and those of the intervals one by one can, the latter are left in
     /// `refined`.
     pub(super) fn gate(
