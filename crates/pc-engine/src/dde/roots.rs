@@ -1684,7 +1684,8 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
 /// The roots that the pseudospectral matrix and Newton's method find, for a system that
 /// [`split_unread`] has nothing more to take from. `read` are its [`delayed_states`], `split` the
 /// number of dimensions that [`split_unread`] took from the model (0 when it took none).
-/// `whole` is the model that a part was taken from, whose [`further_starts`] can only add roots.
+/// `whole` is the model that a part was taken from, whose [`further_starts`] can only add roots;
+/// they are made where an eigenvalue of `B_n` right of `re_min` led to no root beside itself.
 fn search_roots(
     p: &LinearDde,
     read: &[usize],
@@ -1729,12 +1730,19 @@ fn search_roots(
     let mut found: Vec<(C, f64, C, usize, bool)> = Vec::new();
     let mut unrefined: Vec<(f64, f64)> = Vec::new();
     let ones = ev.iter().map(|&e| (e, 1));
-    for ((re, im), weight) in ones.chain(rest.iter().map(|&e| (e, copies))) {
+    // Whether every eigenvalue of `B_n` right of `re_min` led to a root beside itself: the degree
+    // `n` is then large enough, and no further start is asked for.
+    let mut resolved = true;
+    for (i, ((re, im), weight)) in ones.chain(rest.iter().map(|&e| (e, copies))).enumerate() {
         if im < 0.0 || re < o.re_min - slack {
             continue;
         }
         match accepted(p, &norms, C::new(re, im), o.re_min, floor, tau_max) {
             Some((lam, rho, earlier)) => {
+                let start = C::new(re, im);
+                let away = (lam - start).abs().min((lam.conj() - start).abs());
+                let near = away <= MULTIPLE_TOL * (floor + lam.abs());
+                resolved &= near || re < o.re_min || i >= ev.len();
                 if lam.re >= o.re_min {
                     // The problem is real, so work on the upper half plane.
                     let lam = if lam.im < 0.0 { lam.conj() } else { lam };
@@ -1743,6 +1751,7 @@ fn search_roots(
             }
             _ => {
                 if re >= o.re_min {
+                    resolved &= i >= ev.len();
                     unrefined.extend(std::iter::repeat_n((re, im), weight));
                     if im > 0.0 {
                         unrefined.extend(std::iter::repeat_n((re, -im), weight));
@@ -1776,7 +1785,7 @@ fn search_roots(
         k.landed = k.landed.max(at_root);
     }
     count_multiple(p, &mut kept, 0, floor, tau_max);
-    if let Some(whole) = whole {
+    if let Some(whole) = whole.filter(|_| !resolved) {
         let listed = kept.len();
         let mut more: Vec<(C, f64, C, usize, bool)> = Vec::new();
         // The runs made here: those from two values that are one root end alike.
