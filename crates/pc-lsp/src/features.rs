@@ -222,8 +222,44 @@ fn span_range(a: &Analysis, span: Span) -> Option<Range> {
     Some(LineIndex::new(text).range(span.start(), span.end()))
 }
 
-/// Hover text for the name at `pos`: what a declared name is, or the
-/// signature of a builtin.
+/// The most bytes of a declaring statement that hover shows.
+const HOVER_LINE_BYTES: usize = 200;
+
+/// The lines that declare `symbol`, without their indentation. A statement longer than
+/// [`HOVER_LINE_BYTES`] is cut to that many bytes around the name, with `...` at each cut.
+fn declaring_lines(a: &Analysis, symbol: &Symbol) -> Option<String> {
+    let stmt = a.loaded.expanded.statements.get(symbol.stmt)?;
+    let name = symbol.name.span;
+    if !stmt.span.contains(name) || name.file.0 as usize >= a.map.file_count() {
+        return None;
+    }
+    let text = a.map.text(name.file);
+    let from = text[..stmt.span.start()]
+        .rfind(['\n', '\r'])
+        .map_or(0, |i| i + 1);
+    let to = text[stmt.span.end()..]
+        .find(['\n', '\r'])
+        .map_or(text.len(), |i| stmt.span.end() + i);
+    let whole = text[from..to].trim();
+    if whole.len() <= HOVER_LINE_BYTES {
+        return Some(whole.to_string());
+    }
+    let mut start = name.start().saturating_sub(HOVER_LINE_BYTES / 2).max(from);
+    while !text.is_char_boundary(start) {
+        start -= 1;
+    }
+    let mut end = (start + HOVER_LINE_BYTES).min(to);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let before = if start > from { "... " } else { "" };
+    let after = if end < to { " ..." } else { "" };
+    Some(format!("{before}{}{after}", text[start..end].trim()))
+}
+
+/// Hover text for the name at `pos`: what a declared name is, with the line
+/// that declares it unless it is a state or noise, or the signature of a
+/// builtin.
 pub fn hover(a: &Analysis, file: FileId, pos: Position) -> Option<Hover> {
     let (text, start, end) = name_at(a, file, pos)?;
     let word = &text[start..end];
@@ -237,7 +273,14 @@ pub fn hover(a: &Analysis, file: FileId, pos: Position) -> Option<Hover> {
             )
         }
     } else if let Some(symbol) = symbol_of(a, word) {
-        format!("`{}`: {}", symbol.name.text, describe(a, symbol.kind))
+        let mut value = format!("`{}`: {}", symbol.name.text, describe(a, symbol.kind));
+        // A name that one line declares also shows that line.
+        if !matches!(symbol.kind, SymbolKind::State(_) | SymbolKind::Wiener)
+            && let Some(lines) = declaring_lines(a, symbol)
+        {
+            value.push_str(&format!("\n\n```ode\n{lines}\n```"));
+        }
+        value
     } else if let Some((low, high)) = is_indexed(text, end).then(|| array_of(a, word)).flatten() {
         let kind = describe(a, low.kind);
         let (low, high) = (&low.name.text, &high.name.text);

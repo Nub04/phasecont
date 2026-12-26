@@ -67,11 +67,12 @@ fn the_function_name_and_names_outside_a_function_are_unchanged() {
     let name = at(MODEL, 2, "f(", 0);
     assert_eq!(
         hover_at(&a, name).as_deref(),
-        Some("`f`: function of 2 arguments")
+        Some("`f`: function of 2 arguments\n\n```ode\nf(x,a)=x+a+arg1\n```")
     );
     // `a` is not a parameter of `g`, and `v` in the state line is the state.
     let global = at(MODEL, 4, "+a", 1);
-    assert_eq!(hover_at(&a, global).as_deref(), Some("`a`: parameter"));
+    let got = hover_at(&a, global).unwrap();
+    assert!(got.starts_with("`a`: parameter\n"), "{got}");
     assert_eq!(definition_at(&a, global), Some((0, 4)));
     let state = at(MODEL, 1, ",v", 1);
     assert_eq!(hover_at(&a, state).as_deref(), Some("`v`: ODE variable"));

@@ -12,13 +12,19 @@ fn a_dotted_name_is_one_name() {
     let a = analysis(text);
     for inside in [0, 1, 2, 4] {
         let pos = at(text, 1, "k.on", inside);
-        assert_eq!(hover_at(&a, pos).as_deref(), Some("`k.on`: parameter"));
+        assert_eq!(
+            hover_at(&a, pos).as_deref(),
+            Some("`k.on`: parameter\n\n```ode\npar k.on=1, k=7\n```")
+        );
         assert_eq!(definition_at(&a, pos), Some((0, 4)), "inside {inside}");
     }
     let pos = at(text, 1, "x.a", 2);
     assert_eq!(hover_at(&a, pos).as_deref(), Some("`x.a`: ODE variable"));
     let pos = at(text, 2, "P.E", 2);
-    assert_eq!(hover_at(&a, pos).as_deref(), Some("`P.E`: aux quantity"));
+    assert_eq!(
+        hover_at(&a, pos).as_deref(),
+        Some("`P.E`: aux quantity\n\n```ode\naux P.E=x.a^2\n```")
+    );
 }
 
 #[test]
@@ -71,7 +77,10 @@ x'=a
     }
     // Before all of that the name is found.
     let pos = at(text, 2, "-a", 1);
-    assert_eq!(hover_at(&a, pos).as_deref(), Some("`a`: parameter"));
+    assert_eq!(
+        hover_at(&a, pos).as_deref(),
+        Some("`a`: parameter\n\n```ode\npar a=1\n```")
+    );
 }
 
 #[test]
@@ -85,5 +94,8 @@ fn a_done_in_an_included_file_does_not_end_the_document() {
     let mut loader = overlay.loader(Some("/work"));
     let a = analyze("/work/m.ode", text.to_string(), &mut loader);
     let pos = at(text, 1, "-a", 1);
-    assert_eq!(hover_at(&a, pos).as_deref(), Some("`a`: parameter"));
+    assert_eq!(
+        hover_at(&a, pos).as_deref(),
+        Some("`a`: parameter\n\n```ode\npar a=1\n```")
+    );
 }
