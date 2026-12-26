@@ -124,3 +124,28 @@ fn a_colon_on_the_left_writes_the_elements_that_are_there() {
     let message = refusal("d = zeros(2,1); d(:,1) = [];");
     assert!(message.contains("deleting"), "{message}");
 }
+
+/// A row on one way and a column on the other have the same count: the sentence
+/// has to name the orientation.
+#[test]
+fn a_row_on_one_way_and_a_column_on_the_other_is_said_in_those_words() {
+    let message =
+        refusal("r = [y(1) y(2)]; if y(1) > 0; a = r(:); else; a = [0 0]; end; d = [a(1); a(2)];");
+    assert!(
+        message.contains("`a` is a column vector in the then-branch and a row vector"),
+        "{message}"
+    );
+    let message =
+        refusal("r = [y(1) y(2)]; if y(1) > 0; a = r; else; a = r(:); end; d = [a(1); a(2)];");
+    assert!(
+        message.contains("`a` is a row vector in the then-branch and a column vector"),
+        "{message}"
+    );
+    let message = refusal(
+        "a = [y(1) y(2)]; for i = 1:floor(abs(y(1))*4); a = a(:)*2; end; d = [a(1); a(2)];",
+    );
+    assert!(
+        message.contains("`a` turns from a row vector into a column vector"),
+        "{message}"
+    );
+}

@@ -4230,7 +4230,21 @@ impl<'a> Interp<'a> {
                 Ok(V::S(self.select_sc(f, at, name, c, &x, &y)?))
             }
             (V::Vec(x, rx), V::Vec(y, ry)) => {
-                if x.len() != y.len() || rx != ry {
+                if x.len() == y.len() && rx != ry {
+                    let shape = |row| if row { "row" } else { "column" };
+                    return Err(self.e(
+                        f,
+                        at,
+                        Kind::Mismatch,
+                        format!(
+                            "`{name}` is a {} vector in the then-branch and a {} vector in the \
+                             else-branch; give both the same orientation, for example with `(:)`",
+                            shape(rx),
+                            shape(ry)
+                        ),
+                    ));
+                }
+                if x.len() != y.len() {
                     return Err(self.e(
                         f,
                         at,
@@ -5059,6 +5073,14 @@ impl<'a> Interp<'a> {
                     next.extend(e)
                 }
                 (_, None) => return Err(bad(self, "has no value at the end of a trip")),
+                (Some(row), Some(V::Vec(e, r))) if r != row && e.len() == c.len => {
+                    let why = if row {
+                        "turns from a row vector into a column vector"
+                    } else {
+                        "turns from a column vector into a row vector"
+                    };
+                    return Err(bad(self, why));
+                }
                 _ => return Err(bad(self, "changes its length or its kind")),
             }
         }
