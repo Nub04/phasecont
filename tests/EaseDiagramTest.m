@@ -468,6 +468,19 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             testCase.verifyEmpty(findobj(ax, "Tag", "pc-diagram-mark"));
         end
 
+        function aMarkOfAMapSaysFixedPoint(testCase)
+            st = testCase.open("par c=-0.5" + newline + "x(t+1)=x^2+c" + newline ...
+                + "y(t+1)=0.5*y" + newline + "done" + newline);
+            testCase.range(st, -1, 0.2);
+            testCase.press(st);
+            r = st.Runner;
+            r.setMarks("-0.2");
+            marks = findobj(testCase.diagramAxes(st), "Tag", "pc-diagram-mark");
+            testCase.assertNotEmpty(marks);
+            r.clickDiagram(marks(1).XData(1), marks(1).YData(1));
+            testCase.verifySubstring(st.Status, "A mark: the fixed point computed at that value.");
+        end
+
         function theDeleteButtonSaysWhyItIsGreyWhileARunGoes(testCase)
             st = testCase.open(EaseDiagramTest.Brusselator);
             st.Plane.selectPoint(1);

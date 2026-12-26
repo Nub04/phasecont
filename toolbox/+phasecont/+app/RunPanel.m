@@ -5046,7 +5046,11 @@ classdef RunPanel < handle
                 elseif obj.Model.IsDelay
                     msg = msg + " A mark: the state is interpolated between computed points.";
                 else
-                    msg = msg + " A mark: the equilibrium computed at that value.";
+                    what = "equilibrium";
+                    if obj.Model.IsMap
+                        what = "fixed point";
+                    end
+                    msg = msg + " A mark: the " + what + " computed at that value.";
                 end
             end
             if obj.AlsoHere ~= ""
