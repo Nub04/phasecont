@@ -177,6 +177,18 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
             testCase.verifyNumElements(r.Branches, 3);
             testCase.verifySubstring(st.Status, "cannot be reached this way");
             testCase.verifySubstring(st.Status, "click its BP");
+            testCase.verifyTrue(startsWith(st.Status, "This branch point cannot"), st.Status);
+        end
+
+        function aSwitchAtAnotherPointKeepsNoBranch(testCase)
+            [st, r] = testCase.firstBranch(testCase.Cascade, [0 0], [-1 2]);
+            testCase.switchAt(r, 1, 0);
+            testCase.clickBp(r, 3, 0.5);
+            % Turned round, the run meets the branch point at r = 0 first.
+            r.setDirection(-1);
+            testCase.runIt(r);
+            testCase.verifyNumElements(r.Branches, 3, st.Status);
+            testCase.verifySubstring(st.Status, "did not switch at it");
         end
 
         % ---- the Switch box after a click ----

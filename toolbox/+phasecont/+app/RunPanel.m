@@ -2642,7 +2642,8 @@ classdef RunPanel < handle
                 obj.refreshControls();
                 text = "The run failed: " + phasecont.app.RunPanel.plainError(err, true);
                 if ~isempty(obj.Reach)
-                    text = text + " " + unreached(obj.Reach.Branch);
+                    % In front: the line is cut where the window ends.
+                    text = unreached(obj.Reach.Branch) + " " + text;
                 end
                 obj.setStatus(text);
             end
@@ -3714,6 +3715,10 @@ classdef RunPanel < handle
                     msg = msg + " " + label + " point: a session file does not keep how this " ...
                         + "branch was run, so no switch can start here. Run it again from a " ...
                         + "point before the " + label + ", then click the new " + label + ".";
+                elseif label == "BPC"
+                    msg = msg + " BPC point: this branch point cannot be reached this way. " ...
+                        + "A run of cycles starts at an H point, so none can start on this " ...
+                        + "switched branch.";
                 else
                     msg = msg + " " + label + " point: this branch point cannot be reached " ...
                         + "this way. Start a run at a point of this branch, then click its " ...
