@@ -204,11 +204,14 @@ classdef StudioOpeningTest < matlab.unittest.TestCase
             testCase.verifySubstring(line.Text, "click to start a run");
         end
 
-        function aMapAsksForNAndNeverInventsIt(testCase)
+        function aTypedMapRunsWithTheNThatTheWindowShows(testCase)
             [st, p] = testCase.typed(testCase.Henon, "a = 1.4", ["x = 0.1"; "y = 0.1"]);
-            testCase.verifyEmpty(p.Items);
-            testCase.verifyEmpty(p.T);
-            testCase.verifySubstring(st.Status, "number of iterates N");
+            tr = testCase.runs(p);
+            testCase.assertNumElements(tr, 1);
+            testCase.verifyEqual(tr{1}.T(end), 100);
+            testCase.verifyEqual(testCase.one(st, "pc-t-field").Value, '100');
+            testCase.verifyEqual(string(testCase.one(st, "pc-t-default").Visible), "on");
+            testCase.verifySubstring(st.Status, "100 steps");
             testCase.verifySubstring(st.Status, "no arrows");
             testCase.verifyEqual(testCase.count(p, "pc-nullcline"), 2);
             testCase.verifyNotEmpty(p.AutoEquilibria);

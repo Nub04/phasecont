@@ -308,12 +308,17 @@ classdef PhasePlane < handle
         LabelOffset3D = 0.07
         % The T of an ODE that sets no @ total.
         DefaultT = 20
+        % The N of a map that the window itself filled in (MapDefault).
+        DefaultN = 100
         % simulate's own MaxSteps, which the Max steps box shows while the
         % user types none.
         DefaultMaxSteps = 100000
     end
 
     properties (SetAccess = private, Hidden)
+        % DefaultN on a map that was typed or opened in the window and sets
+        % no @ total, else empty: scripts give their own N (runTime).
+        MapDefault double {mustBeScalarOrEmpty} = []
         % The MaxSteps of the runs of the plane as the user typed it in the
         % Max steps box, or empty: then simulate's default applies.
         MaxSteps double {mustBeScalarOrEmpty} = []
@@ -2574,11 +2579,11 @@ classdef PhasePlane < handle
         function tr = iterateState(app, x0)
             % Iterate a map N steps from the full start state X0 and draw
             % the iterates.
-            if isempty(app.T)
+            N = app.runTime();
+            if isempty(N)
                 error("phasecont:app:missingTime", ...
                     "The model has no @ total. Enter the number of iterates N first.");
             end
-            N = app.T;
             ws = [warning("off", "phasecont:simulate:stoppedEarly"), ...
                 warning("off", "phasecont:simulate:ignoredOption")];
             restore = onCleanup(@() warning(ws));
@@ -5865,7 +5870,11 @@ classdef PhasePlane < handle
             app.showT();
             isDefault = isempty(app.T) && ~isempty(T);
             if isDefault
-                tip = sprintf("T = %g is the default: the model sets no @ total. Type your own value.", T);
+                name = "T";
+                if m.IsMap
+                    name = "N";
+                end
+                tip = sprintf("%s = %g is the default: the model sets no @ total. Type your own value.", name, T);
             elseif m.IsMap
                 tip = "Number of iterates N. A change here computes the runs on screen again.";
             else
@@ -6226,11 +6235,31 @@ classdef PhasePlane < handle
 
         function T = runTime(app)
             % The T of a run: what the model or the user gave, else DefaultT
-            % on an ODE that sets no @ total, else [] (a map, or a @ total
-            % that is not usable).
+            % on an ODE that sets no @ total, and MapDefault on a map that
+            % sets none; else [] (a map of a script, or a @ total that is
+            % not usable).
             T = app.T;
-            if isempty(T) && ~app.Model.IsMap && totalOption(app.Model.Options) == ""
-                T = app.DefaultT;
+            if isempty(T) && totalOption(app.Model.Options) == ""
+                if app.Model.IsMap
+                    T = app.MapDefault;
+                else
+                    T = app.DefaultT;
+                end
+            end
+        end
+
+        function fillMapN(app)
+            % A map that the window opened and that sets no @ total gets
+            % N = 100, shown in the box and marked "(default)".
+            if ~app.Model.IsMap || ~isempty(app.runTime()) ...
+                    || totalOption(app.Model.Options) ~= ""
+                return
+            end
+            app.MapDefault = app.DefaultN;
+            app.refreshControls();
+            app.updateColorLine();
+            if app.Status == "Give N, then click in the plot."
+                app.setStatus(sprintf("Click in the plot to iterate %d steps.", app.DefaultN));
             end
         end
 
@@ -6265,6 +6294,7 @@ classdef PhasePlane < handle
                 app.setStatus(app.delayText());
                 return
             end
+            app.fillMapN();
             said = strings(1, 0);
             if app.View == "line"
                 said(end+1) = "One variable: no direction field or nullclines.";
@@ -6543,6 +6573,10 @@ classdef PhasePlane < handle
             [~, newTotal] = totalOption(m.Options);
             if isequal(oldTotal, newTotal)
                 app.T = s.T;
+            end
+            % An edit in the window: a map without @ total keeps an N.
+            if m.IsMap && newTotal == ""
+                app.MapDefault = app.DefaultN;
             end
             app.Direction = s.Direction;
             app.MaxSteps = s.MaxSteps;
