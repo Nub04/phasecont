@@ -214,7 +214,7 @@ fn a_near_orbit_is_taken_beside_a_multiplier_that_fills_the_matrix() {
         first
             .eigenvalues
             .iter()
-            .any(|m| (m.0 - (-0.01 * std::f64::consts::TAU).exp()).hypot(m.1) < 1e-6),
+            .any(|m| (m.0 - pc_ir::hostmath::exp(-0.01 * std::f64::consts::TAU)).hypot(m.1) < 1e-6),
         "{:?}",
         first.eigenvalues
     );
