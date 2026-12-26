@@ -86,5 +86,45 @@ classdef EaseTimeTest < matlab.unittest.TestCase
                 testCase.verifyEqual(string(h.DataTipTemplate.Interpreter), "none");
             end
         end
+
+        % ---- the period ----
+
+        function thePeriodOfACenterIsShown(testCase)
+            [st, p] = testCase.open(testCase.Center);
+            p.addTrajectory(1, 0);
+            testCase.showTime(st);
+            text = testCase.periodText(st);
+            testCase.verifySubstring(text, "Period of the last run: T = ");
+            value = str2double(extractBefore(extractAfter(text, "T = "), " "));
+            testCase.verifyEqual(value, 2 * pi, AbsTol = 1e-4);
+        end
+
+        function aSpiralGivesNoPeriod(testCase)
+            [st, p] = testCase.open(testCase.Spiral);
+            p.addTrajectory(1, 0);
+            testCase.showTime(st);
+            testCase.verifySubstring(testCase.periodText(st), "no period found");
+        end
+
+        function aForcedModelGivesNoPeriod(testCase)
+            [st, p] = testCase.open(testCase.Forced2);
+            p.addTrajectory(0, 0);
+            testCase.showTime(st);
+            testCase.verifySubstring(testCase.periodText(st), "uses t");
+        end
+
+        function aBackwardRunIsNotRead(testCase)
+            [st, p] = testCase.open(testCase.Center);
+            p.setDirection("Backward");
+            p.addTrajectory(1, 0);
+            testCase.showTime(st);
+            testCase.verifySubstring(testCase.periodText(st), "backward");
+        end
+
+        function noRunGivesNoPeriodLine(testCase)
+            st = testCase.open(testCase.Center);
+            testCase.showTime(st);
+            testCase.verifyEqual(testCase.periodText(st), "");
+        end
     end
 end

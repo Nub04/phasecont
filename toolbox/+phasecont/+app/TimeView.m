@@ -10,11 +10,18 @@ classdef TimeView < handle
     % Graphics tags: pc-time-axes, pc-time-vars (the list), pc-time-series
     % (one line per trajectory and variable, with the variable name in
     % UserData), pc-time-stop (the end of a run that stopped early),
-    % pc-time-key (the lines of the legend) and pc-time-empty.
+    % pc-time-key (the lines of the legend), pc-time-empty and
+    % pc-time-period (the line under the plot with the period of the last
+    % run of an ODE with two or more variables).
 
     properties (Constant, Access = private)
         % With two or more runs the variables differ by these.
         RunStyles = ["-" "--" ":" "-."]
+        % The height of the row under the plot.
+        FootHeight = 18
+        % A period is shown when the run comes back to within this part of
+        % its size, the floor of phasecont.internal.lastReturn.
+        CloseEnough = 1e-3
     end
 
     properties (Access = private)
@@ -133,6 +140,63 @@ classdef TimeView < handle
     end
 
     methods (Access = private)
+        function showPeriod(obj)
+            % The period of the last run of the plane, by the rule that
+            % starts a limit cycle from a run (phasecont.internal.lastReturn).
+            % An ODE with one variable has no periodic run, and a map and a
+            % delay model have no line.
+            p = obj.Plane;
+            m = p.Model;
+            label = obj.Ui.Period;
+            shown = ~m.IsMap && ~m.IsDelay && numel(m.Variables) > 1;
+            obj.Ui.Grid.RowHeight{3} = obj.FootHeight * shown;
+            label.Visible = shown;
+            label.Text = '';
+            label.Tooltip = '';
+            runs = p.ownRuns();
+            if ~shown || isempty(runs)
+                return
+            end
+            if ~m.Autonomous
+                label.Text = 'No period is read: the model uses t.';
+                return
+            end
+            if p.knobHeld()
+                label.Text = 'Period of the last run: shown when the slider is let go.';
+                return
+            end
+            forward = runs(cellfun(@(r) numel(r.T) > 1 && r.T(end) > r.T(1), runs));
+            if isempty(forward)
+                label.Text = 'No period is read from a backward run: set Direction to Forward.';
+                return
+            end
+            tr = forward{end};
+            if ~isempty(tr.Thin)
+                label.Text = 'No period is read from a thinned run: run it again without Thin.';
+                return
+            end
+            found = false;
+            try
+                [~, ~, r] = phasecont.internal.lastReturn(m, tr.T, tr.X, tr.P);
+                found = isempty(r.Shorter) && r.Distance <= obj.CloseEnough * r.Size ...
+                    && ~phasecont.internal.atRest(tr.T, tr.X, r.Period, r.Size);
+            catch err
+                % A run that never comes back, or that ends where f is zero.
+                if ~startsWith(err.identifier, "phasecont:") && ~startsWith(err.identifier, "MATLAB:")
+                    rethrow(err);
+                end
+            end
+            if found
+                label.Text = sprintf('Period of the last run: T = %.6g', r.Period);
+                label.Tooltip = sprintf(['The run comes back to within %.2g of its size of ' ...
+                    'its last point after this time.'], r.Distance / r.Size);
+            else
+                label.Text = 'Last run: no period found (it does not close on itself).';
+                label.Tooltip = ['A period shows when the run comes back to its last point. ' ...
+                    'A larger T lets it settle first.'];
+            end
+        end
+
         function nameTips(obj, h, name)
             % A data tip of the curve H reads the time and the variable NAME.
             time = "t";
@@ -158,9 +222,9 @@ classdef TimeView < handle
                 return
             end
             delete(obj.Tab.Children);
-            g = uigridlayout(obj.Tab, [2 2], Padding = [4 4 4 4]);
+            g = uigridlayout(obj.Tab, [3 2], Padding = [4 4 4 4]);
             g.ColumnWidth = {90, "1x"};
-            g.RowHeight = {18, "1x"};
+            g.RowHeight = {18, "1x", 0};
             g.RowSpacing = 2;
             g.ColumnSpacing = 4;
             head = uilabel(g, Text = "Variables");
@@ -179,6 +243,10 @@ classdef TimeView < handle
             % Room above and below, so that no curve lies on the frame.
             ui.Axes.YLimitMethod = "padded";
             grid(ui.Axes, "on");
+            ui.Period = uilabel(g, Text = "", Tag = "pc-time-period", Interpreter = "none");
+            ui.Period.Layout.Row = 3;
+            ui.Period.Layout.Column = 2;
+            ui.Grid = g;
             obj.Ui = ui;
             obj.Names = strings(1, 0);
             % A zoom or pan can take the marks out of view or bring them in.
@@ -276,6 +344,7 @@ classdef TimeView < handle
             obj.Ends = ends;
             obj.Cut = ~isempty(limits);
             obj.retitle();
+            obj.showPeriod();
             msg = "";
             if isempty(at)
                 msg = "Choose a variable in the list";

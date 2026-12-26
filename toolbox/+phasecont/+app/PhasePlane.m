@@ -8307,6 +8307,13 @@ classdef PhasePlane < handle
             app.redrawItems();
         end
 
+        function runs = ownRuns(app)
+            % The trajectories of the plane that are no manifold, in the
+            % order they were made.
+            own = @(c) isa(c, "phasecont.Trajectory") && ~holds(app.ManifoldRuns, c);
+            runs = app.Items(cellfun(own, app.Items));
+        end
+
         function tf = knobHeld(app)
             % True while a slider is being moved: what need not follow each
             % step waits until it is let go.
