@@ -241,10 +241,27 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
                     testCase.verifyFalse(contains(err.message, "TSPAN"), err.message);
                 end
             end
+            % The box of the tab is T, for a map too.
+            E.setSamples(7);
+            try
+                E.start();
+                testCase.verifyFail("no error for 7 samples");
+            catch err
+                testCase.verifySubstring(err.message, "T = 100");
+            end
             E.setSamples(20);
             E.start();
             testCase.assertTrue(E.waitRun(60));
             testCase.verifyFalse(contains(st.Status, "failed"), st.Status);
+            for t1 = [0 7.5 -3]
+                E.setT(t1);
+                try
+                    E.start();
+                    testCase.verifyFail("no error for T = " + t1);
+                catch err
+                    testCase.verifySubstring(err.message, "whole number of 1 or more in T");
+                end
+            end
         end
 
         function theH0SentenceNamesFreeWhereTheEngineDoes(testCase)
