@@ -2,6 +2,7 @@
   "_schemaVersion": "1.0.0",
   "phasecont.Branch.plot": {"inputs": [
     {"name": "br", "kind": "required", "type": "phasecont.Branch"},
+    {"name": "var", "kind": "ordered"},
     {"name": "Var", "kind": "namevalue"},
     {"name": "Parent", "kind": "namevalue"}
   ]},
@@ -234,12 +235,14 @@
   ]},
   "phasecont.EnsembleResult.plot": {"inputs": [
     {"name": "r", "kind": "required", "type": "phasecont.EnsembleResult"},
+    {"name": "var", "kind": "ordered"},
     {"name": "Var", "kind": "namevalue"},
     {"name": "Members", "kind": "namevalue"},
     {"name": "Parent", "kind": "namevalue"}
   ]},
   "phasecont.Trajectory.plot": {"inputs": [
     {"name": "tr", "kind": "required", "type": "phasecont.Trajectory"},
+    {"name": "var", "kind": "ordered"},
     {"name": "Var", "kind": "namevalue"},
     {"name": "Parent", "kind": "namevalue"}
   ]},

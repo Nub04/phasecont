@@ -12,6 +12,7 @@ classdef Branch < handle & matlab.mixin.CustomDisplay
     %   h  = br.points("H")     % special points with label H
     %   all = br.points()       % every special point
     %   plot(br, Var = "x")     % stable solid, unstable dashed, labeled specials
+    %   plot(br, "x")           % the same
     %
     %   c = phasecont.continuation(m, lp, Type = "LP", Free = ["a" "b"])
     %   plot(c)                 % the curve in the (a, b) plane
@@ -341,9 +342,10 @@ classdef Branch < handle & matlab.mixin.CustomDisplay
             x = reshape(br.U(i, :), [], N*m + 1).';
         end
 
-        function h = plot(br, options)
+        function h = plot(br, extra, options)
             % H = PLOT(BR) draws the branch against its free parameter.
-            % PLOT(BR, Var = "x") picks the variable by name or index,
+            % PLOT(BR, Var = "x") or PLOT(BR, "x") picks the variable by
+            % name or index,
             % PLOT(BR, Parent = AX) draws into AX without resetting it. BR may
             % be a 1-by-K array. Stable runs are solid (Tag "pc-stable"),
             % unstable runs dashed (Tag "pc-unstable"). The cycles of a delay
@@ -372,9 +374,15 @@ classdef Branch < handle & matlab.mixin.CustomDisplay
             % H holds the lines, markers and texts as a column vector.
             arguments
                 br phasecont.Branch
+            end
+            arguments (Repeating)
+                extra
+            end
+            arguments
                 options.Var = []
                 options.Parent = []
             end
+            options.Var = phasecont.internal.varByPlace(extra, options.Var, "br", false);
             h = gobjects(0, 1);
             if isempty(br)
                 return

@@ -1,4 +1,4 @@
-function br = continuation(m, start, options)
+function br = continuation(m, start, extra, options)
 %CONTINUATION Follow a branch of equilibria or cycles, or a curve of special points.
 %   BR = phasecont.continuation(M, START, Free = "r") continues START along
 %   the free parameter. START is a phasecont.Point or a state vector. The
@@ -327,6 +327,11 @@ function br = continuation(m, start, options)
 arguments
     m (1,1) phasecont.Model
     start
+end
+arguments (Repeating)
+    extra
+end
+arguments
     options.Type = "EP"
     options.Free = []
     options.NTST = []
@@ -363,6 +368,10 @@ arguments
     options.Iterate = []
 end
 import phasecont.internal.num2json
+
+if ~isempty(extra)
+    refuseByPlace(m, extra, string(fieldnames(options)));
+end
 
 % continuationBatch calls continuation in a prepare-only mode: the options
 % are checked and the problem is built as for a solo call, and the job comes
@@ -1769,4 +1778,47 @@ phasecont.internal.runLoop(m, problem, zeros(numel(m.Variables), 1), ...
 % Not reached while the engine refuses the type.
 error("phasecont:model:badOption", ...
     "Type ""%s"" does not apply to a map.", type);
+end
+
+function refuseByPlace(m, extra, known)
+% The arguments EXTRA that came by their place after the start, or as a
+% name that is no option. KNOWN are the option names. Says what to write.
+id = "phasecont:model:badOption";
+isText = cellfun(@(x) (ischar(x) && isrow(x)) || isstring(x), extra);
+if all(isText)
+    words = strings(1, 0);
+    for k = 1:numel(extra)
+        words = [words reshape(string(extra{k}), 1, [])]; %#ok<AGROW>
+    end
+    if ~isempty(words) && all(ismember(words, m.Parameters))
+        if isscalar(words)
+            error(id, "continuation takes the free parameter by its name: " ...
+                + "write Free=""%s"".", words);
+        end
+        error(id, "continuation takes the free parameters by their name: " ...
+            + "write Free=[%s].", strjoin("""" + words + """", " "));
+    end
+    if isscalar(words) && any(upper(words) == ["EP" "LP" "H" "LC" "LPC" "PD" "NS" "HOM"])
+        error(id, "continuation takes the type by its name: write Type=""%s"".", ...
+            upper(words));
+    end
+end
+example = "Free=""a""";
+if ~isempty(m.Parameters)
+    example = "Free=""" + m.Parameters(1) + """";
+end
+for k = 1:2:numel(extra)
+    if ~isText(k) || ~isscalar(string(extra{k}))
+        break
+    end
+    word = string(extra{k});
+    if ~any(startsWith(known, word, IgnoreCase = true))
+        error(id, """%s"" is not an option or a parameter. After the start, " ...
+            + "continuation takes Name = value pairs, such as %s.", word, example);
+    end
+    if k == numel(extra)
+        error(id, "%s has no value: write %s = value.", word, word);
+    end
+end
+error(id, "After the start, continuation takes Name = value pairs, such as %s.", example);
 end

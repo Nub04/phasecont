@@ -5,6 +5,7 @@ classdef Trajectory < handle & matlab.mixin.CustomDisplay
     %   tr = phasecont.simulate(m, [0.1 0.2], [0 50])
     %   plot(tr)                  % phase plane of the first two variables
     %   plot(tr, Var = "x")       % x against t
+    %   plot(tr, "x")             % the same
     %   plot(tr, Var = ["x" "y"]) % y against x
     %   plot(tr, Var = ["x" "y" "z"]) % a 3-D path
     %
@@ -184,15 +185,15 @@ classdef Trajectory < handle & matlab.mixin.CustomDisplay
             tbl.Properties.Description = char(strjoin(notes, " "));
         end
 
-        function h = plot(tr, options)
+        function h = plot(tr, extra, options)
             % H = PLOT(TR) draws the path in the plane of the first two
             % variables, or x against t for a model with one variable.
-            % PLOT(TR, Var = "x") draws that variable against t, and Var =
-            % ["x" "y"] draws y against x. A variable is a name or an index
-            % into Model.Variables. Var = ["x" "y" "z"] (three different
-            % variables) draws a 3-D line with plot3, a marker at the start
-            % and a z label, and sets view(3) on axes that still show the
-            % 2-D view. PLOT(TR, Parent = AX) draws into AX
+            % PLOT(TR, Var = "x") or PLOT(TR, "x") draws that variable against
+            % t, and Var = ["x" "y"] draws y against x. A variable is a name
+            % or an index into Model.Variables. Var = ["x" "y" "z"] (three
+            % different variables) draws a 3-D line with plot3, a marker at
+            % the start and a z label, and sets view(3) on axes that still
+            % show the 2-D view. PLOT(TR, Parent = AX) draws into AX
             % without resetting it. TR may be a 1-by-K array. Each path is
             % a line with Tag "pc-trajectory" and a marker at its start
             % (Tag "pc-start"). Without Parent the plot uses newplot, so
@@ -206,9 +207,15 @@ classdef Trajectory < handle & matlab.mixin.CustomDisplay
             % rows.
             arguments
                 tr phasecont.Trajectory
+            end
+            arguments (Repeating)
+                extra
+            end
+            arguments
                 options.Var = []
                 options.Parent = []
             end
+            options.Var = phasecont.internal.varByPlace(extra, options.Var, "tr", true);
             h = gobjects(0, 1);
             if isempty(tr)
                 return

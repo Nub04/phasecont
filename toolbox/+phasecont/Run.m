@@ -134,7 +134,9 @@ classdef Run < handle
             arguments (Repeating)
                 varargin
             end
-            names = string(varargin(1:2:end));
+            names = varargin(1:2:end);
+            % A value given by its place is for continuation to refuse.
+            names = string(names(cellfun(@(x) ischar(x) || isStringScalar(x), names)));
             % The options of continuation take any beginning of a name.
             if any(ismember(lower(names), ["pl" "plo" "plot"]))
                 error("phasecont:run:badOption", ...
