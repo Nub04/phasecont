@@ -499,7 +499,7 @@ fn losing_the_client_without_shutdown_is_not_clean() {
 #[test]
 fn an_unknown_method_and_bad_parameters_get_errors() {
     let mut c = Client::plain();
-    let r = c.request("textDocument/rename", json!({}));
+    let r = c.request("textDocument/formatting", json!({}));
     assert_eq!(
         r.response_result.unwrap_err().code,
         ErrorCode::MethodNotFound as i32

@@ -309,8 +309,8 @@ classdef PlotTest < matlab.unittest.TestCase
         end
 
         function test6cPlotsAfterTheModelIsDeleted(testCase, Evaluator)
-            % A deleted Model leaves the Branch with its numbers; the plot
-            % labels the variables u1, u2, ... as for a Branch with no Model.
+            % A deleted Model leaves the Branch with its numbers and the names
+            % of its variables, so the plot labels the axis as before.
             m = testCase.model(testCase.Lorenz, Evaluator);
             eq = phasecont.equilibrium(m, [0 0 0], ...
                 Params = struct(s = 10, r = 0.5, b = 8/3));
@@ -319,7 +319,7 @@ classdef PlotTest < matlab.unittest.TestCase
             delete(m);
             ax = testCase.newAxes();
             plot(br(1), Var = 2, Parent = ax);
-            testCase.verifyEqual(string(ax.YLabel.String), "u2");
+            testCase.verifyEqual(string(ax.YLabel.String), "y");
             testCase.verifyError(@() plot(br(1), Var = 4, Parent = ax), ...
                 "phasecont:model:unknownVariable");
         end

@@ -267,7 +267,7 @@ classdef CoordinatesTest < matlab.unittest.TestCase
             app = testCase.makeApp("@ total=1" + newline + testCase.Rotation);
             w = app.Window;
             app.setCoordinates("polar");
-            testCase.verifyEqual(string(app.Axes.XLabel.String), "x = x cos(y)");
+            testCase.verifyEqual(string(app.Axes.XLabel.String), "X = x cos(y)");
             app.setCoordinates("euclidean");
             testCase.verifyEqual(app.Window, w);
             testCase.verifyEqual(string(app.Axes.XLabel.String), "x");
