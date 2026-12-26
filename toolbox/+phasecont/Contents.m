@@ -14,6 +14,7 @@
 %   phasecont.equilibrium              - one equilibrium by Newton's method
 %   phasecont.equilibria               - equilibria from many starting points
 %   phasecont.simulate                 - integrate a model or iterate a map
+%   phasecont.phasePortrait            - a whole phase portrait in one call
 %   phasecont.continuation             - follow a branch or a curve of special points
 %   phasecont.continuationBatch        - several continuations at the same time
 %   phasecont.closedOrbitChecks        - test closed orbit hypotheses on a region

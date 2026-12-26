@@ -29,6 +29,12 @@
   "phasecont.Trajectory.toTable": {"inputs": [
     {"name": "tr", "kind": "required", "type": "phasecont.Trajectory"}
   ]},
+  "phasecont.phasePortrait": {"inputs": [
+    {"name": "m", "kind": "required", "type": "phasecont.Model"},
+    {"name": "Window", "kind": "namevalue"},
+    {"name": "Start", "kind": "namevalue"},
+    {"name": "T", "kind": "namevalue"}
+  ]},
   "phasecont.closedOrbitChecks": {"inputs": [
     {"name": "m", "kind": "required", "type": "phasecont.Model"},
     {"name": "Region", "kind": "namevalue"},

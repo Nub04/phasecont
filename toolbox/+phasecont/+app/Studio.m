@@ -1183,6 +1183,11 @@ classdef Studio < handle
             app.PopOuts = app.PopOuts(isvalid(app.PopOuts));
         end
 
+        function keepFigure(app, fig)
+            % FIG stays when the window closes (phasecont.phasePortrait).
+            app.PopOuts = app.PopOuts(isvalid(app.PopOuts) & app.PopOuts ~= fig);
+        end
+
         function onFigureTheme(app)
             % Fired by the figure when its theme changes.
             if ~isempty(app.Plane) && isvalid(app.Plane)

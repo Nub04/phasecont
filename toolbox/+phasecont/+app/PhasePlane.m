@@ -5893,6 +5893,24 @@ classdef PhasePlane < handle
         % The calls below are for the controls of the window and the classes
         % of the app; scripts use the methods above.
 
+        function fig = plainCopy(app)
+            % The pop-out of the plane as a figure that stays when the
+            % window closes (phasecont.phasePortrait).
+            fig = app.popOut();
+            app.Studio.keepFigure(fig);
+            % A run draws all its rows again, thinned for this figure:
+            % the copy holds only the rows the window drew.
+            from = findobj(app.Axes, "Tag", "pc-trajectory");
+            to = findobj(fig, "Tag", "pc-trajectory");
+            for k = 1:numel(to)
+                if isappdata(from(k), "PhaseContFull")
+                    full = getappdata(from(k), "PhaseContFull");
+                    set(to(k), "XData", full{1}, "YData", full{2});
+                    phasecont.internal.drawThin(to(k), full{:});
+                end
+            end
+        end
+
         function note = outsideNote(app)
             % A sentence for the status when the window does not hold the
             % state that moveTo marked, else "". RunPanel writes its own
