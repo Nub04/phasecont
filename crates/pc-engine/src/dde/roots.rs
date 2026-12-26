@@ -1552,6 +1552,8 @@ fn matrix_eigenvalues(
 /// runs are the costly ones in a large model of which much is split off. None where the
 /// eigenvalues cannot be computed, as the list stands without them.
 fn further_starts(whole: &Whole, o: &RootOptions, listed: &[Kept]) -> Vec<(C, C, usize)> {
+    #[cfg(test)]
+    tests::FURTHER_CALLS.set(tests::FURTHER_CALLS.get() + 1);
     let &(p, read, taken) = whole;
     let scaled = scaled_copy(p, BADLY_SCALED);
     let p = scaled.as_ref().map_or(p, |(p, _)| p);
@@ -2182,6 +2184,7 @@ mod tests {
     use super::*;
 
     thread_local!(pub(super) static BLOCK_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    thread_local!(pub(super) static FURTHER_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
 
     /// `x' = A_0 x` with the pair `+-i omega`, written as in the HH floor test.
     fn pair(omega: f64) -> LinearDde {
@@ -2312,6 +2315,27 @@ mod tests {
                 .any(|(start, ..)| (*start - C::new(-2.0, 0.0)).abs() <= 1e-12),
             "no start at -2"
         );
+    }
+
+    // The model of the test above. At `n = 20` every eigenvalue right of -3 has its root beside
+    // it; with a delay of 300 at `n = 4` it has not.
+    #[test]
+    fn no_further_start_is_asked_for_where_the_degree_resolves_the_roots() {
+        let mut p = LinearDde {
+            dim: 2,
+            a0: vec![-1.0, 0.0, 0.0, -2.0],
+            delays: vec![(1.0, vec![0.5, 0.0, 0.0, 0.0])],
+        };
+        let o = RootOptions {
+            n: 20,
+            re_min: -3.0,
+        };
+        FURTHER_CALLS.set(0);
+        characteristic_roots(&p, &o).unwrap();
+        assert_eq!(FURTHER_CALLS.get(), 0);
+        p.delays[0].0 = 300.0;
+        characteristic_roots(&p, &RootOptions { n: 4, ..o }).unwrap();
+        assert_eq!(FURTHER_CALLS.get(), 1);
     }
 
     // `x_0' = -x_0 + x_0(t - 1) / 2`, and two states that nothing delayed reads with the roots
