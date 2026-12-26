@@ -2368,7 +2368,7 @@ classdef PhasePlane < handle
                 app.drawItem(tr(k));
                 if tr(k).Stop ~= "End"
                     stops(end+1) = " Stopped early at t = " + sprintf("%.4g", tr(k).T(end)) ...
-                        + " (" + tr(k).Stop + ")" + app.stopReason(tr(k).Stop); %#ok<AGROW>
+                        + " (" + tr(k).Stop + ")" + app.stopReason(tr(k)); %#ok<AGROW>
                 end
             end
             if none
@@ -2403,13 +2403,13 @@ classdef PhasePlane < handle
             end
         end
 
-        function text = stopReason(app, stop)
-            % What a run of an ODE that stopped early says after "(STOP)".
-            switch stop
+        function text = stopReason(app, run)
+            % What the run of an ODE that stopped early says after "(STOP)".
+            switch run.Stop
                 case "MaxSteps"
                     text = sprintf(": it reached Max steps = %d; change Max steps under More.", app.stepLimit());
                 case "Error"
-                    text = ": the model could not be evaluated there (NaN or infinity, for example).";
+                    text = phasecont.internal.planeErrorText(run.Warnings);
                 case "StepTooSmall"
                     text = ": the step length became too small; the solution may blow up, " ...
                         + "or the model may be stiff there.";
@@ -7871,7 +7871,7 @@ classdef PhasePlane < handle
                 app.Items{find(at, 1)} = new;
                 app.replaceInitial(old, new);
                 if new.Stop ~= "End"
-                    note = " A run stopped early (" + new.Stop + ")" + app.stopReason(new.Stop);
+                    note = " A run stopped early (" + new.Stop + ")" + app.stopReason(new);
                 end
             end
             app.redrawItems();

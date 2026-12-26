@@ -126,6 +126,20 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             end
         end
 
+        % ---- why a run of the plane stopped ----
+
+        function thePlaneNamesTheReasonOfTheTrajectory(testCase)
+            said = phasecont.internal.planeErrorText(["the right-hand side uses if"
+                "the run stopped: bad problem: not enough memory to keep more points; ask for fewer steps"]);
+            testCase.verifyEqual(said, ": not enough memory to keep more points; ask for fewer steps.");
+            model = ": the model could not be evaluated there (NaN or infinity, for example).";
+            testCase.verifyEqual(phasecont.internal.planeErrorText("the run stopped: NaN or infinity in F"), model);
+            testCase.verifyEqual(phasecont.internal.planeErrorText(strings(0, 1)), model);
+            st = testCase.open("x'=y" + newline + "y'=-x+1/(x-x)" + newline + "init x=1,y=0");
+            st.Plane.clickAt(1, 0);
+            testCase.verifySubstring(st.Status, "(Error): the model could not be evaluated");
+        end
+
     end
 
     methods
