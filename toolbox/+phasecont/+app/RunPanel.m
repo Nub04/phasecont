@@ -311,6 +311,8 @@ classdef RunPanel < handle
         ShowAllBit = uint8(8)
         % The diagram shows the range of the slider, and the branch goes on.
         FramedBit = uint8(16)
+        % A pick has moved the plane and its runs are not computed yet.
+        OwedBit = uint8(32)
         % MaxSteps of a run of the button Diagram while Steps is empty
         % (owner, 2026-12-23).
         DiagramSteps = 5000
@@ -1714,6 +1716,19 @@ classdef RunPanel < handle
 
         function pickDone(obj)
             obj.Flags = bitand(obj.Flags, bitcmp(obj.PickBit));
+        end
+
+        function payOwed(obj)
+            % A pick ended before the runs of the plane were computed with
+            % its values: an error is on its way, so they are computed now.
+            if ~isvalid(obj) || bitand(obj.Flags, obj.OwedBit) == 0
+                return
+            end
+            obj.Flags = bitand(obj.Flags, bitcmp(obj.OwedBit));
+            st = obj.Studio;
+            if ~isempty(st) && isvalid(st) && ~isempty(st.Plane) && isvalid(st.Plane)
+                st.Plane.computeAgain();
+            end
         end
 
         function clearStart(obj)
@@ -3887,6 +3902,12 @@ classdef RunPanel < handle
                 moved = plane.moveKeepingRuns(names.', pv.', u, orbit);
                 clear done
             end
+            % Should a line below fail, the runs are still computed with the
+            % values that the plane has now.
+            if moved
+                obj.Flags = bitor(obj.Flags, obj.OwedBit);
+            end
+            owed = onCleanup(@() obj.payOwed());
             msg = strjoin(compose("%s = %.6g", br.Free(:), values(:)), ", ") + ".";
             msg = strip(msg + " " + pointWords(label));
             if obj.AlsoHere ~= ""
@@ -4063,6 +4084,7 @@ classdef RunPanel < handle
                 % After the status: a run polls, so a later click can come
                 % in meanwhile, and its message stays; the note goes behind
                 % it.
+                obj.Flags = bitand(obj.Flags, bitcmp(obj.OwedBit));
                 note = plane.computeAgain();
                 if note ~= "" && isvalid(obj)
                     obj.setStatus(obj.Studio.Status + note);
