@@ -404,6 +404,8 @@ classdef PhasePlane < handle
         OpeningRuns (1,:) cell = cell(1, 0)
         % The runs of the last click, Run or Fill, which Continue goes on.
         LastRuns (1,:) cell = cell(1, 0)
+        % The parameter values the held curves were made with.
+        HeldAt (1,1) string = ""
         % The runs drawn so far and the place of each in the color order of
         % the axes, which it keeps over every redraw.
         ColorRuns (1,:) cell = cell(1, 0)
@@ -969,6 +971,7 @@ classdef PhasePlane < handle
                 error("phasecont:app:sameAxes", ...
                     "The two axes need different variables.");
             end
+            app.releaseHeld();
             app.XIndex = ix;
             app.YIndex = iy;
             app.Window = app.defaultWindow(ix, iy);
@@ -1308,6 +1311,7 @@ classdef PhasePlane < handle
             app.Items = cell(1, 0);
             app.OpeningRuns = cell(1, 0);
             app.forgetRuns();
+            app.releaseHeld();
             app.Marks = bitand(app.Marks, bitcmp(bitor(app.PendingBit, app.DroppedBit)));
             app.redrawItems();
             note = app.tellPanels("clear");
@@ -1378,6 +1382,7 @@ classdef PhasePlane < handle
             end
             old = app.Model;
             ownedOld = app.OwnsModel;
+            app.releaseHeld();
             app.Model = S.Model;
             app.OwnsModel = true;
             app.Items = S.Items;
@@ -1947,6 +1952,7 @@ classdef PhasePlane < handle
             if app.ZIndex > 0
                 app.NullclinesOn = false;
             end
+            app.releaseHeld();
             app.updateThreeDNote();
             msg = msg + app.dropWrongGrid();
             app.refreshControls();
@@ -2151,6 +2157,13 @@ classdef PhasePlane < handle
                     % uilabel keeps the color of a font tag, not of a style.
                     parts(end+1) = "<font color=""#" + hex + """>" + marks(k) ...
                         + " " + text + "</font>"; %#ok<AGROW>
+                end
+            end
+            if app.HeldAt ~= "" || ~isempty(findobj(app.Axes, "-regexp", "Tag", "^pc-held-"))
+                if app.HeldAt == ""
+                    parts(end+1) = "lighter: held curves";
+                else
+                    parts(end+1) = "lighter: held at " + app.HeldAt;
                 end
             end
             % A delay model has no search, and none runs while a variable off
@@ -4188,6 +4201,7 @@ classdef PhasePlane < handle
                 msg = msg + sprintf(" The 3D view is on, with %s on the z axis.", app.Model.Variables(app.ZIndex));
             end
             if changed
+                app.releaseHeld();
                 app.Window = app.defaultWindow(app.XIndex, app.YIndex);
                 if app.ZIndex > 0
                     app.ZWindow = app.defaultZWindow(app.ZIndex);
@@ -4817,6 +4831,9 @@ classdef PhasePlane < handle
             app.redrawItems();
             app.drawAuto();
             app.drawMoved();
+            for h = reshape(findobj(app.Axes, "-regexp", "Tag", "^pc-held-"), 1, [])
+                app.paintHeld(h);
+            end
             if ~isempty(app.TraceView) && isvalid(app.TraceView)
                 app.TraceView.refreshTheme();
             end
@@ -5564,11 +5581,14 @@ classdef PhasePlane < handle
             ui.ConvLab = uilabel(left, Text = "Spherical");
             place(ui.ConvLab, 15, 1);
             place(ui.ConvDrop, 15, 2);
-            % Continue while the start row has no room for it.
+            % Hold, and Continue while the start row has no room for it.
             keep = uigridlayout(left, [1 2], Padding = [0 0 0 0]);
             keep.ColumnSpacing = 4;
             keep.RowHeight = {"1x"};
             place(keep, 12, [1 2]);
+            ui.Hold = uibutton(keep, "state", Text = "Hold", Tag = "pc-btn-hold", ...
+                ValueChangedFcn = @(src, ~) app.guard(@() app.holdCurves(logical(src.Value))));
+            place(ui.Hold, 1, 1);
             ui.KeepRow = keep;
             left.RowHeight{12} = 22;
             ui.AutoBox = uicheckbox(left, Text = "Find equilibria", Tag = "pc-auto-box", ...
@@ -6363,6 +6383,97 @@ classdef PhasePlane < handle
             app.setStatus(text + stops);
         end
 
+        % ---- Hold ----
+
+        function holdCurves(app, on)
+            % Hold: a lighter copy of the runs, the nullclines and the
+            % equilibria that are shown stays (Tags pc-held-*), also when a
+            % parameter changes; ON false takes the copies away.
+            app.releaseHeld();
+            if ~on
+                app.updateColorLine();
+                app.setStatus("The held curves are released.");
+                return
+            end
+            tags = "^pc-(trajectory|run-head|cobweb|line-end|nullcline|auto-equilibrium|equilibrium-.*)$";
+            list = findobj(app.Axes, "-regexp", "Tag", tags);
+            if isempty(list)
+                app.showHold();
+                app.setStatus("Nothing to hold yet: start a run or turn on the nullclines first.");
+                return
+            end
+            % findobj lists the newest first: the copies keep the order.
+            for k = numel(list):-1:1
+                app.holdOne(list(k));
+            end
+            app.HeldAt = strjoin(compose("%s = %.6g", app.Model.Parameters(:), app.Params(:)), ", ");
+            app.showHold();
+            app.updateColorLine();
+            what = "these curves";
+            if app.HeldAt ~= ""
+                what = "the curves of " + app.HeldAt;
+            end
+            app.setStatus("Holding " + what + " in a lighter color. Press Hold again (under More) to release them.");
+        end
+
+        function holdOne(app, from)
+            % One lighter copy of the line FROM.
+            x = from.XData;
+            y = from.YData;
+            z = from.ZData;
+            if isappdata(from, "PhaseContFull")
+                full = getappdata(from, "PhaseContFull");
+                x = full{1};
+                y = full{2};
+                if numel(full) > 2
+                    z = full{3};
+                end
+            end
+            h = line(app.Axes, "XData", x, "YData", y, "ZData", z, ...
+                "LineStyle", from.LineStyle, "LineWidth", from.LineWidth, ...
+                "Marker", from.Marker, "MarkerSize", from.MarkerSize, ...
+                "Tag", "pc-held-" + extractAfter(from.Tag, "pc-"), "PickableParts", "none");
+            ink = inkOf(app.Axes);
+            h.UserData = struct("Color", from.Color, "Ink", isequal(from.Color, ink), ...
+                "Filled", ~(ischar(from.MarkerFaceColor) && strcmp(from.MarkerFaceColor, 'none')));
+            app.paintHeld(h);
+            app.sendToBottom(h);
+        end
+
+        function paintHeld(app, h)
+            % The color of a held line: halfway to the background.
+            ax = app.Axes;
+            back = ax.Color;
+            if ~isnumeric(back)
+                back = app.Figure.Color;
+            end
+            c = h.UserData.Color;
+            if h.UserData.Ink
+                c = inkOf(ax);
+            end
+            c = 0.45 * c + 0.55 * back;
+            h.Color = c;
+            if h.UserData.Filled
+                h.MarkerFaceColor = c;
+            end
+        end
+
+        function releaseHeld(app)
+            if isempty(app.Axes) || ~isvalid(app.Axes)
+                return
+            end
+            delete(findobj(app.Axes, "-regexp", "Tag", "^pc-held-"));
+            app.HeldAt = "";
+            app.showHold();
+        end
+
+        function showHold(app)
+            % The button Hold shows whether curves are held.
+            if isfield(app.Ui, "Hold") && isvalid(app.Ui.Hold)
+                app.Ui.Hold.Value = ~isempty(findobj(app.Axes, "-regexp", "Tag", "^pc-held-"));
+            end
+        end
+
         function releaseSliders(app)
             % What the sliders do when the mouse button goes up.
             if ~isempty(app.Sliders) && isvalid(app.Sliders)
@@ -7087,6 +7198,7 @@ classdef PhasePlane < handle
             app.ColorRuns = cell(1, 0);
             app.ColorSlots = zeros(1, 0);
             app.forgetRuns();
+            app.releaseHeld();
             app.Axes.ColorOrderIndex = slot;
             app.Generation = app.Generation + 1;
             if isequal([app.XIndex app.YIndex], o.Pair) && app.Coordinates == o.Coordinates
@@ -8930,7 +9042,7 @@ classdef PhasePlane < handle
         end
 
         function updateRunButtons(app)
-            % Continue is greyed where it cannot work, and says why.
+            % Continue and Hold are greyed where they cannot work, and say why.
             if ~isfield(app.Ui, "Continue") || ~isvalid(app.Ui.Continue) || app.jobBusy()
                 return
             end
@@ -8944,6 +9056,12 @@ classdef PhasePlane < handle
                 why = "Go on from the end of the last run for another " + what + ".";
             end
             app.Ui.Continue.Tooltip = char(why);
+            app.Ui.Hold.Enable = app.View ~= "delay";
+            if app.View == "delay"
+                app.Ui.Hold.Tooltip = 'The plane draws no curves for a delay model.';
+            else
+                app.Ui.Hold.Tooltip = 'Keep the curves shown now in a lighter color, to compare parameter values. Press again to release them.';
+            end
         end
 
         function takeSlice(app, name, value)
