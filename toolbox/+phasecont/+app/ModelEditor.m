@@ -55,8 +55,9 @@ classdef ModelEditor < handle
     % that file changes on disk, or goes, a Check or a change of tab says so
     % once; Open file reads it again.
     %
-    % After a good Check the status line names each line of the Equations tab
-    % that is a formula, such as y = -4*x, since it adds no variable.
+    % After a good Check with an empty Initial box the status line names each
+    % line of the Equations tab that is a formula, such as y = -4*x, since it
+    % adds no variable.
     %
     % Diagnostics is a struct array with the fields Line, Column, Message
     % and Id. A check that works can hold warnings of the parser in it (Id
@@ -576,8 +577,13 @@ classdef ModelEditor < handle
                     + strjoin(typed.names + " = " + compose("%g", typed.values), ", ") + ".";
             end
             if app.Tab == "Equations"
-                status = status + constantNote(app.lines(app.Ui.Eq), m.Variables) ...
-                    + formulaNote(app.lines(app.Ui.Eq), m.Variables);
+                status = status + constantNote(app.lines(app.Ui.Eq), m.Variables);
+                % With initial values typed for the variables, a line that
+                % has none is meant as a formula. With an empty box a
+                % forgotten prime would pass without a word.
+                if all(strtrim(string(app.lines(app.Ui.Ini))) == "")
+                    status = status + formulaNote(app.lines(app.Ui.Eq), m.Variables);
+                end
             end
             status = status + caseNote(app.formulaNames(), [m.Variables m.Parameters]);
             app.setStatus(status);

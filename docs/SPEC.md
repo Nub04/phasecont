@@ -3617,7 +3617,7 @@ Studio is one `uifigure` window that holds the model editor, the phase plane (2D
 - Window width. A new window is 1450 pixels wide where the screen has room, so that the diagram stands beside the plane.
 - Set blocks. A model file with `set` blocks shows one button per block in the case bar (Tag `pc-set`, "Set: name"; a second block of one name gets a number). A press sets each parameter and each initial value that the block names, as XPPAUT does for that block alone, and computes once; the status line names the values and the entries left out (an entry whose text is no number that XPPAUT reads, and a name that is neither a parameter nor a variable). The buttons are not cases: they have no menu and are not saved in a session.
 - A window that `savefig` wrote and `openfig` reads is a picture. Its controls, but not the close button, write one sentence that says to open Studio again (the Hidden method `Studio.savedPicture`, run by the figure as it is read).
-- The line after a good Check names each line of the Equations tab that is a formula, such as `y = -4*x`, since it adds no variable.
+- The line after a good Check with an empty Initial box names each line of the Equations tab that is a formula, such as `y = -4*x`, since it adds no variable.
 - Tests: `tests/EaseExamplesTest.m`, `tests/EaseFirstStepsTest.m`, `tests/EaseFileChangedTest.m`, `tests/EaseSetButtonsTest.m`, `tests/EaseMapNTest.m`, `tests/EaseEditorHintsTest.m`.
 
 **Earlier tests.**
