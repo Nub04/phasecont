@@ -963,6 +963,11 @@ fn loose_residual(
     Ok((worst > 0.0).then_some(worst))
 }
 
+/// A TolF below an equation that is off by `by`, to name in a warning.
+fn finer_tol_f(by: f64) -> f64 {
+    10f64.powi(by.log10().round() as i32 - 1)
+}
+
 /// How small the parameter part of the unit tangent of the followed branch at a branch
 /// point must be, against the larger LP test at the two ends of the step, for the branch to
 /// turn there.
@@ -976,6 +981,7 @@ fn take_branch_point(
     model: &mut dyn ModelEval,
     params: &[f64],
     free: usize,
+    tol_f: f64,
     cancel: &AtomicBool,
     branch: &mut Branch,
 ) {
@@ -1038,12 +1044,22 @@ fn take_branch_point(
             bp.point.alpha,
             bp.point.eigenvalues.clone(),
         );
+        // Where only TolF makes the BP an equilibrium, a small term may have broken it apart
+        // and the fold may lie away from it, so the point is shown there but not as refined.
+        let by = match loose_residual(model, params, free, (&u, alpha)) {
+            Ok(by) => by,
+            Err(e) if e.is_call_limit() => {
+                branch.end_with_error(e);
+                return;
+            }
+            Err(_) => continue,
+        };
         let index = lp.index;
         let sp = &mut branch.specials[k];
         sp.point.u = u;
         sp.point.alpha = alpha;
         sp.point.eigenvalues = eigenvalues;
-        sp.extras.refined = true;
+        sp.extras.refined = by.is_none();
         for stale in [
             format!("could not refine LP near point {index}"),
             format!(
@@ -1054,6 +1070,14 @@ fn take_branch_point(
             if let Some(at) = branch.warnings.iter().position(|w| *w == stale) {
                 branch.warnings.remove(at);
             }
+        }
+        if let Some(by) = by {
+            branch.warnings.push(format!(
+                "the LP near point {index} cannot be told from the branch point at tol_f = \
+                 {tol_f:e}: it is shown there, not refined, and the fold may lie away from it; \
+                 run again with tol_f = {:e}",
+                finer_tol_f(by)
+            ));
         }
     }
 }
@@ -1079,7 +1103,7 @@ pub fn refine_specials(
 ) {
     refine_each(model, params, free, opts, cancel, branch);
     if !cancel.load(Ordering::Relaxed) {
-        take_branch_point(model, params, free, cancel, branch);
+        take_branch_point(model, params, free, opts.tol_f, cancel, branch);
     }
     // `refine_each` clears the label of a special that is none.
     branch.specials.retain(|sp| !sp.label.is_empty());
@@ -1151,7 +1175,7 @@ fn refine_each(
                     && let Ok(Some(by)) =
                         loose_residual(model, params, free, (&sp.point.u, sp.point.alpha))
                 {
-                    let finer = 10f64.powi(by.log10().round() as i32 - 1);
+                    let finer = finer_tol_f(by);
                     branch.warnings.push(format!(
                         "the equations at the BP near point {} are off by {by:.1e}, within tol_f = \
                          {:e} but far above rounding, so a small term may have broken the branch \
