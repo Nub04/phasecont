@@ -80,6 +80,26 @@ classdef Model < handle
             "message", [], "fix_it", [], "notes", []), 0, 1)
     end
 
+    properties (SetAccess = private, Transient)
+        % Sets lists the set NAME {a=1, b=2} blocks of the file in file order,
+        % a 1-by-k struct array with the fields Name and Values, 1-by-0
+        % without one. Values is a table with a row per entry and the
+        % variables Name (spelled as Variables or Parameters spell it),
+        % Value and Text (the value as written). Value is NaN when Text is
+        % not one number, or XPPAUT would not read the entry: a blank next
+        % to "=", or only a tab after the entry before. Two blocks can have
+        % one name. No set is applied by loading the model.
+        %
+        %   m = phasecont.Model.fromSource("par a=1" + newline + ...
+        %       "x'=-a*x" + newline + "set fast {a=5, x=2}");
+        %   v = m.Sets(1).Values
+        %   p = m.ParameterValues;
+        %   [isPar, k] = ismember(v.Name, m.Parameters);
+        %   p(k(isPar)) = v.Value(isPar);
+        %   f = m.rhs(1, p)
+        Sets (1,:) struct = struct("Name", cell(1, 0), "Values", cell(1, 0))
+    end
+
     properties (Hidden, SetAccess = private)
         % Only is the only list of the file: the names of the Output
         % columns of a simulation, in order; empty without one.
@@ -693,6 +713,9 @@ classdef Model < handle
             obj.IsMap = isfield(info, "map") && logical(info.map);
             obj.SourceSha256 = string(info.source_sha256);
             obj.Options = phasecont.Model.toOptions(info.options);
+            if isfield(info, "sets")
+                obj.Sets = phasecont.Model.toSets(info.sets);
+            end
             if isfield(info, "aux")
                 obj.AuxNames = phasecont.Model.toNames(info.aux);
             end
@@ -897,6 +920,28 @@ classdef Model < handle
             for k = 1:numel(v)
                 s.(matlab.lang.makeValidName(string(v(k).name))) = ...
                     string(v(k).value);
+            end
+        end
+
+        function sets = toSets(v)
+            % The set blocks of model_info as Sets holds them. jsondecode gives
+            % [] for an empty list, also for a value that is null.
+            sets = struct("Name", cell(1, 0), "Values", cell(1, 0));
+            for k = 1:numel(v)
+                entries = v(k).values;
+                n = numel(entries);
+                Name = strings(n, 1);
+                Value = NaN(n, 1);
+                Text = strings(n, 1);
+                for i = 1:n
+                    Name(i) = entries(i).name;
+                    Text(i) = entries(i).text;
+                    if ~isempty(entries(i).value)
+                        Value(i) = entries(i).value;
+                    end
+                end
+                sets(k).Name = string(v(k).name);
+                sets(k).Values = table(Name, Value, Text);
             end
         end
 

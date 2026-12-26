@@ -23,6 +23,7 @@ mod model;
 pub mod parse;
 mod registry;
 mod run;
+mod sets;
 pub mod xor1;
 
 pub use api::{CODEC_DECODE, CODEC_ENCODE, debug_handle, debug_model_panic};

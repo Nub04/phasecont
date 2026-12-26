@@ -26,6 +26,7 @@ use crate::barrier::guarded;
 use crate::error::{Error, MAP_MODEL, Result, bad_arg};
 use crate::parse::reparse;
 use crate::registry::Handle;
+use crate::sets::SetBlock;
 
 /// Stack of the model thread. Cranelift and the lowering recurse deeply.
 pub(crate) const MODEL_STACK: usize = 8 * 1024 * 1024;
@@ -45,6 +46,8 @@ pub(crate) struct Names {
     pub source_sha256: String,
     /// The `@` options, see `parse::option_pairs`.
     pub options: Vec<(String, String)>,
+    /// The `set` blocks of the file, in file order.
+    pub sets: Vec<SetBlock>,
 }
 
 /// The evaluator a `compile` request asks for. An AOT one gets its load tag on the model

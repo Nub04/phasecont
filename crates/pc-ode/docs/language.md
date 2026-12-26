@@ -73,7 +73,7 @@ The first word of a line decides what the line is.
 | File table | `table h data.tab` | tabulated function | unsupported, warning |
 | Options | `@ total=100,dt=.05` | numerical options | full |
 | Include | `#include other.ode` | include a file | full; the MATLAB toolbox refuses it |
-| Set | `set low {a=1,b=2}` | named parameter set | read and written back; no command applies a set |
+| Set | `set low {a=1,b=2}` | named parameter set | read, written back and listed by `Model.Sets` in MATLAB; loading a model applies none |
 | Only | `only x,y` | output columns | full ([The `only` list](#the-only-list)) |
 | Global flag | `global 1 x-1 {x=0}` | event | simulation only |
 | Markov | `markov z 2` plus one line per state | Markov chain | simulation only |
@@ -134,8 +134,8 @@ These rules fix what the parser does where the manual is silent. Each rule says 
   - An entry that is not `name=value` is dropped with warning ODE0086, and the other entries of the line are read: `@ total,dt=.5` sets `dt` (XPPAUT 8.5.2 reads it the same way, measured 2026-12-24). An entry is dropped up to the next `name=value` that has a blank or comma before it. This covers a name with no `=`, a `=` with no name or no value (in `total= dt=.5` the blank ends the word, so `total=` has no value and `dt` is set), a word that does not start with a letter, such as `"total"=2`, and an `@` line with no entry at all. An entry that XPPAUT does read although PhaseCont cannot stays an error: XPPAUT cuts the line at blanks and commas, not at tabs, and takes a word that starts with an option's name as that option, so `total:=2` and `total!=2` set `total` to 2 and `total==2` sets it to 0 (measured 2026-12-24), and it reads `total[1]=2` as `total1=2`. A character outside ASCII stays the error ODE0003, as everywhere.
   - XPPAUT 8.5.2 cuts the whole `@` line at blanks and commas, a comment on it too, and sets the options it finds there: `@ total=1 # meth=discrete` iterates a map, and `# see total=4 here` sets `total` (measured 2026-12-24). PhaseCont drops the comment and gives warning ODE0088, once a line, for the first such word `name=value` whose name is an option it knows; write the option in front of the `#` to set it in both, or put the note on a line of its own. A word that XPPAUT does not read as an option stays silent: `#total=4`, `total = 4`, `(total=4)`, a word after a tab, or a comment on its own line.
 - `set` lines.
-  - The syntax is `set name {a=1,b=2}` (manual), and `set low {a=1,b=2}` is an accepted line (PhaseCont choice: XPPAUT 8.0 loads it, but a set only changes the GUI parameter set, so no headless run output shows it and no probe can check it).
-  - Blanks also separate entries, as in `set s {a=2 b=3}`, and an empty list `set s {}` loads (PhaseCont choice, for the same reason as above: not observable headlessly). Blanks around `=` give no diagnostic (PhaseCont choice).
+  - The syntax is `set name {a=1,b=2}` (manual), and `set low {a=1,b=2}` is an accepted line. A batch run of XPPAUT 8.5.2 applies a set with `-uset`, so the probes `set-*` show what it does with the entries (SPEC, "Set blocks").
+  - Blanks also separate entries, as in `set s {a=2 b=3}`, and an empty list `set s {}` loads. Blanks around `=` give no diagnostic (PhaseCont choice), and `Model.Sets` gives such an entry no value, since XPPAUT 8.5.2 ignores it (probe `set-blank`).
 - `global` lines.
   - The form is `global sign cond {name=expr; ...}` (manual), and `global 1 x-0.5 {x=0;y=2}` loads and works (measured: probes `global-plain`, `global-two`).
   - The condition may be in braces: `global 1 {t-0.5} {x=5}` acts like `global 1 t-0.5 {x=5}` (measured: probe `global-braces`, compared with `global-plain`). The writer prints the form without braces.

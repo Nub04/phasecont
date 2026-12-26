@@ -10,6 +10,7 @@ use crate::barrier::guarded;
 use crate::error::{Error, Result};
 use crate::json::diag;
 use crate::model::Names;
+use crate::sets;
 use crate::sha256::sha256_hex;
 
 /// Diagnostics returned across the ABI. The rest are counted in `omitted`.
@@ -179,6 +180,7 @@ fn parse_inline(text: String) -> Outcome {
             result: Err(Error::Model(msg)),
         };
     }
+    let mut sets = sets::read(&loaded.expanded, &map);
     drop(map);
     let result = match lower_either(&loaded.expanded, &loaded.info) {
         Ok(ir) => {
@@ -195,6 +197,10 @@ fn parse_inline(text: String) -> Outcome {
                 autonomous: ir.autonomous,
                 source_sha256: sha256_hex(text.as_bytes()),
                 options: option_pairs(&loaded.expanded),
+                sets: {
+                    sets::spell(&mut sets, &ir.state_names, &ir.param_names[..n_user]);
+                    sets
+                },
             };
             let lowered = pc_engine::Lowered::new(&loaded.expanded, &loaded.info, ir);
             Ok(Parsed {

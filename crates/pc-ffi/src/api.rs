@@ -555,6 +555,7 @@ pub unsafe extern "C" fn model_info(model: u64, out_json: *mut *mut c_char) -> i
                 .iter()
                 .map(|(k, v)| json!({ "name": k, "value": v }))
                 .collect::<Vec<_>>(),
+            "sets": crate::sets::json(&names.sets),
             "evaluator": name,
             "aot_lib": aot_lib,
             "c_file": c_file,

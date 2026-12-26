@@ -1,0 +1,13 @@
+# set-ic: Does a set entry that names a state set its initial value (XPPAUT 8.5.2)?
+# args: -uset s
+# xpp: va=1 vx=7
+# pc: ok
+x'=0
+x(0)=1
+par a=1,b=2
+set s {x=7}
+aux va=a
+aux vb=b
+aux vx=x
+@ total=1,dt=0.5
+done
