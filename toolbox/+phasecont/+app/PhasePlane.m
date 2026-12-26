@@ -105,7 +105,7 @@ classdef PhasePlane < handle
     % plot says what the colors and marks of the present view mean. A click
     % on a marked equilibrium (within 8 pixels) picks it and starts no run,
     % and the pick stays while a slider or a table moves a parameter. The
-    % button Manifolds under the Points list draws the stable and unstable
+    % button Manifolds under More draws the stable and unstable
     % manifolds of a picked saddle.
     %
     % Runs. In the 2D view an arrow head on each run shows the way t
@@ -5711,15 +5711,15 @@ classdef PhasePlane < handle
             ui.AutoBox = uicheckbox(left, Text = "Find equilibria", Tag = "pc-auto-box", ...
                 ValueChangedFcn = @(~, ~) app.onAutoBox());
             place(ui.AutoBox, 16, [1 2]);
-            pointsGrid = uigridlayout(host.Points, [2 1], Padding = [4 4 4 4]);
-            pointsGrid.RowHeight = {"1x", 22};
-            pointsGrid.RowSpacing = 2;
+            ui.ManifoldBtn = uibutton(left, Text = "Manifolds", Tag = "pc-btn-manifolds", ...
+                ButtonPushedFcn = @(~, ~) app.guard(@() app.drawManifolds()));
+            place(ui.ManifoldBtn, 17, [1 2]);
+            left.RowHeight{17} = 22;
+            pointsGrid = uigridlayout(host.Points, [1 1], Padding = [4 4 4 4]);
             ui.AutoTable = uitable(pointsGrid, ColumnEditable = false, Tag = "pc-auto-table", ...
                 ColumnName = {'x', 'y', 'Type'}, RowName = {}, ...
                 ColumnWidth = {70, 70, 'auto'}, ...
                 CellSelectionCallback = @(~, ev) app.guard(@() app.onPointRow(ev)));
-            ui.ManifoldBtn = uibutton(pointsGrid, Text = "Manifolds", Tag = "pc-btn-manifolds", ...
-                ButtonPushedFcn = @(~, ~) app.guard(@() app.drawManifolds()));
             paramGrid = uigridlayout(host.Parameters, [1 1], Padding = [4 4 4 4]);
             ui.ParamTable = uitable(paramGrid, ColumnEditable = [false true], ...
                 ColumnName = {'Parameter', 'Value'}, RowName = {}, ...
@@ -6395,8 +6395,12 @@ classdef PhasePlane < handle
             end
             tf = true;
             app.selectPoint(k);
-            app.setStatus(app.Status + sprintf(" To start a run, click more than %d px from the point.", ...
-                app.PickPixels));
+            more = "";
+            if app.noManifolds(app.SelectedPoint) == ""
+                more = " Manifolds under More draws its manifolds.";
+            end
+            app.setStatus(app.Status + more + sprintf( ...
+                " To start a run, click more than %d px from the point.", app.PickPixels));
         end
 
         % ---- Continue ----

@@ -104,6 +104,19 @@ classdef EaseManifoldsTest < matlab.unittest.TestCase
             testCase.verifySubstring(p.Status, "surface");
         end
 
+        function theButtonStaysUnderMoreAndLeavesTheListWhole(testCase)
+            [st, p] = testCase.studio(testCase.Flat);
+            b = testCase.button(st);
+            box = findobj(st.Figure, "Tag", "pc-auto-box");
+            testCase.verifyEqual(b.Parent, box.Parent);
+            list = findobj(st.Figure, "Tag", "pc-auto-table");
+            testCase.verifyNumElements(list.Parent.Children, 1);
+            % Picking a saddle in the plot says where the button is.
+            p.setWindow([-2 2 -2 2]);
+            testCase.assertTrue(p.pickNear([0 0]));
+            testCase.verifySubstring(p.Status, "Manifolds under More");
+        end
+
         function aSessionKeepsThemMarked(testCase)
             [st, p] = testCase.studio(testCase.Flat);
             p.setWindow([-2 2 -2 2]);
