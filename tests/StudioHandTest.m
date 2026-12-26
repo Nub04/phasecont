@@ -88,5 +88,39 @@ classdef StudioHandTest < matlab.unittest.TestCase
             testCase.verifyEqual(s.Value, 1.5, "the knob follows again");
         end
 
+        % ---- the 3D view and the mouse ----
+
+        function a3DViewTurnsAndZoomsWithTheMouse(testCase)
+            [st, p] = testCase.open(testCase.Lorenz);
+            testCase.choose(st, "3D");
+            testCase.assertGreaterThan(p.ZIndex, 0);
+            drawnow
+            before = p.Axes.View;
+            runs = numel(p.Items);
+            at = st.Figure.CurrentPoint(1, 1:2);
+            p.Axes.ButtonDownFcn(p.Axes, struct());
+            testCase.assertNotEmpty(st.Figure.WindowButtonMotionFcn, "a press follows the pointer");
+            p.turnTo(at + [3 0]);
+            testCase.verifyEqual(p.Axes.View, before, "4 pixels do not turn");
+            p.turnTo(at + [60 30]);
+            testCase.verifyNotEqual(p.Axes.View(1), before(1));
+            testCase.verifyNotEqual(p.Axes.View(2), before(2));
+            st.Figure.WindowButtonUpFcn(st.Figure, struct());
+            testCase.verifyEmpty(st.Figure.WindowButtonMotionFcn);
+            testCase.verifyEmpty(st.Figure.WindowButtonUpFcn);
+            testCase.verifyNumElements(p.Items, runs, "a drag starts no run");
+            % The wheel zooms all three axes.
+            testCase.assertNotEmpty(st.Figure.WindowScrollWheelFcn);
+            r = getpixelposition(p.Axes, true);
+            width = [diff(p.Axes.XLim) diff(p.Axes.YLim) diff(p.Axes.ZLim)];
+            p.wheelAt(2, r(1:2) + r(3:4) / 2);
+            now = [diff(p.Axes.XLim) diff(p.Axes.YLim) diff(p.Axes.ZLim)];
+            testCase.verifyGreaterThan(now, 1.1 * width);
+            pause(1);
+            drawnow
+            testCase.verifyEqual(diff(p.Window(1:2)), now(1), RelTol = 1e-12);
+            testCase.verifyEqual(diff(p.ZWindow), now(3), RelTol = 1e-12);
+        end
+
     end
 end

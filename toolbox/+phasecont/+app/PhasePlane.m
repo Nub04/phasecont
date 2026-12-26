@@ -352,10 +352,9 @@ classdef PhasePlane < handle
         View (1,1) string = "ode"
         % True while the axes are set up for the 3D view.
         Shown3D (1,1) logical = false
-        % The axes CurrentPoint and the figure point of the last button
-        % press in the 3D view; a click is a press and a release that
-        % stay put, and a drag rotates.
-        Press struct = struct("Ray", zeros(2, 3), "Pixel", [0 0])
+        % A button press in the 3D view under way (startTurn): a click is a
+        % press and a release that stay put, and a drag turns the view.
+        Turn = []
         % The listeners on the chosen tab of the views around the plane.
         ViewListeners = event.listener.empty
         % The listeners on the axes limits and the timer that waits for a
@@ -464,8 +463,13 @@ classdef PhasePlane < handle
         % Seconds the 3D axes limits must stay still before the field and the
         % search run again after a mouse zoom.
         LimitDelay = 0.4
-        % The factor of one notch of the wheel over the 2D plot.
+        % The factor of one notch of the wheel over the plot.
         WheelStep = 1.2
+        % A press in the 3D view that moves more than this many pixels turns
+        % the view, by this many degrees a pixel.
+        ClickPixels = 4
+        DegreesPerPixel = 0.5
+        TurnTip = "Wheel: zoom. Drag: turn the view."
         MouseTip = "Wheel: zoom. Drag with the right or middle button, or with" ...
             + " Shift or Ctrl held: move the window."
         % How many times as large as the window the box is that the opening
@@ -1947,15 +1951,18 @@ classdef PhasePlane < handle
                 ["<[^>]*>" "&nbsp;" "&#\d+;"], ["" " " ""]);
             if app.wheelZooms()
                 tip = tip + " " + app.MouseTip;
+            elseif app.turnShows()
+                tip = tip + " " + app.TurnTip;
             end
             % The delay view draws nothing, so its 2D plot has no zoom of
             % MATLAB to lose, and the diagram of the model needs the callback.
-            if app.wheelZooms() || (app.View == "delay" && app.Ui.Tabs.SelectedTab ~= app.Ui.TimeTab)
+            if app.wheelZooms() || app.turnShows() ...
+                    || (app.View == "delay" && app.Ui.Tabs.SelectedTab ~= app.Ui.TimeTab)
                 app.Figure.WindowScrollWheelFcn = @(~, ev) app.onWheel(ev);
             else
                 % A figure callback stops the wheel zoom that MATLAB gives every
                 % axes of the window, so onWheel zooms the plane and the diagram
-                % itself. It is set only while the 2D plot shows: the Time tab
+                % itself. It is set only while the plane shows: the Time tab
                 % keeps the zoom of MATLAB.
                 app.Figure.WindowScrollWheelFcn = '';
             end
@@ -1970,8 +1977,19 @@ classdef PhasePlane < handle
             % tab is chosen, and so is every tab around the plane.
             tabs = app.Ui.Tabs;
             tf = tabs.SelectedTab ~= app.Ui.TimeTab && tabs.SelectedTab ~= app.Ui.Grid3.Parent ...
-                && app.ZIndex == 0 && app.View ~= "delay";
-            tab = ancestor(tabs, "uitab");
+                && app.ZIndex == 0 && app.View ~= "delay" && app.planeShows();
+        end
+
+        function tf = turnShows(app)
+            % True while the 3D view shows: the mouse turns and zooms it.
+            tf = app.Ui.Tabs.SelectedTab == app.Ui.Grid3.Parent && app.ZIndex > 0 ...
+                && app.planeShows();
+        end
+
+        function tf = planeShows(app)
+            % True while every tab around the plane is chosen.
+            tf = true;
+            tab = ancestor(app.Ui.Tabs, "uitab");
             while tf && ~isempty(tab)
                 tf = isequal(tab.Parent.SelectedTab, tab);
                 tab = ancestor(tab.Parent, "uitab");
@@ -7200,7 +7218,29 @@ classdef PhasePlane < handle
                 end
                 return
             end
+            if app.turnShows() && app.overAxes(app.Axes, pixel)
+                if ~app.jobBusy()
+                    app.zoomBox(count);
+                end
+                return
+            end
             app.zoomDiagram(count, pixel);
+        end
+
+        function turnTo(app, pixel)
+            % Turn the 3D view with the pointer, now at PIXEL of the figure:
+            % to the right for the view to go round to the left, up to see it
+            % from below, as MATLAB's own rotation does.
+            if isempty(app.Turn) || app.ZIndex == 0
+                return
+            end
+            d = pixel - app.Turn.Pixel;
+            if ~app.Turn.Turned && norm(d) <= app.ClickPixels
+                return
+            end
+            app.Turn.Turned = true;
+            v = app.Turn.View - app.DegreesPerPixel * d;
+            app.Axes.View = [v(1), min(90, max(-90, v(2)))];
         end
 
         function panTo(app, pixel)
@@ -7539,37 +7579,76 @@ classdef PhasePlane < handle
             end
             % A drag whose release has not come yet ends here.
             app.endPan();
+            app.endTurn();
             % Only a plain left press starts a run: a double click sends a
             % second press, and the other buttons move the window.
             how = string(app.Figure.SelectionType);
+            if app.ZIndex > 0
+                % In the 3D view every button turns; the release decides.
+                app.startTurn(how == "normal");
+                return
+            end
             if how ~= "normal"
-                if app.ZIndex == 0 && any(how == ["alt" "extend"])
+                if any(how == ["alt" "extend"])
                     app.startPan();
                 end
                 return
             end
             cp = app.Axes.CurrentPoint;
-            if app.ZIndex > 0
-                % A press in the 3D view may start a rotation. Remember the
-                % ray and the pointer; the release decides.
-                app.Press = struct("Ray", cp, "Pixel", app.pointerPixel());
-                app.Figure.WindowButtonUpFcn = @(~, ~) app.onRelease();
-                return
-            end
             app.guard(@() app.clickAt(cp(1, 1), cp(1, 2)));
+        end
+
+        function startTurn(app, click)
+            % Follow the pointer from a press in the 3D view to the release.
+            % With CLICK true a press that stays put starts a run. MATLAB's
+            % own rotation is off while the axes hear a press.
+            fig = app.Figure;
+            app.Turn = struct("Ray", app.Axes.CurrentPoint, "Pixel", app.pointerPixel(), ...
+                "View", app.Axes.View, "Click", click, "Turned", false, ...
+                "Motion", {fig.WindowButtonMotionFcn}, "Up", {fig.WindowButtonUpFcn});
+            fig.WindowButtonMotionFcn = @(~, ~) app.turnTo(app.pointerPixel());
+            fig.WindowButtonUpFcn = @(~, ~) app.onRelease();
         end
 
         function onRelease(app)
             % The release after a press in the 3D view: a click when the
-            % pointer stayed within 4 pixels, else a rotation.
-            if isempty(app.Figure) || ~isvalid(app.Figure)
+            % pointer stayed within ClickPixels, else the view has turned.
+            if ~isvalid(app) || isempty(app.Turn) || isempty(app.Figure) || ~isvalid(app.Figure)
                 return
             end
-            app.Figure.WindowButtonUpFcn = [];
-            moved = norm(app.pointerPixel() - app.Press.Pixel);
-            if app.ZIndex > 0 && moved <= 4
-                ray = app.Press.Ray;
-                app.guard(@() app.clickRay(ray));
+            press = app.Turn;
+            app.endTurn();
+            if app.ZIndex > 0 && press.Click && ~press.Turned ...
+                    && norm(app.pointerPixel() - press.Pixel) <= app.ClickPixels
+                app.guard(@() app.clickRay(press.Ray));
+            end
+        end
+
+        function endTurn(app)
+            if isempty(app.Turn)
+                return
+            end
+            app.Figure.WindowButtonMotionFcn = app.Turn.Motion;
+            app.Figure.WindowButtonUpFcn = app.Turn.Up;
+            turned = app.Turn.Turned;
+            app.Turn = [];
+            if turned && app.ZIndex > 0
+                % The labels stand a number of pixels off their places.
+                app.placeLabels();
+            end
+        end
+
+        function zoomBox(app, count)
+            % COUNT notches of the wheel over the 3D view: the x, y and z
+            % limits grow or shrink about their middles. The limit watch
+            % takes them as the window and the z range.
+            f = app.WheelStep ^ count;
+            for name = ["XLim" "YLim" "ZLim"]
+                now = app.Axes.(name);
+                next = mean(now) + (now - mean(now)) * f;
+                if all(isfinite(next)) && next(1) < next(2)
+                    app.Axes.(name) = next;
+                end
             end
         end
 
@@ -7696,10 +7775,11 @@ classdef PhasePlane < handle
                 return
             end
             app.Figure.WindowScrollWheelFcn = '';
-            if ~isempty(app.Pan)
+            if ~isempty(app.Pan) || ~isempty(app.Turn)
                 app.Figure.WindowButtonMotionFcn = '';
                 app.Figure.WindowButtonUpFcn = '';
                 app.Pan = [];
+                app.Turn = [];
             end
         end
 
