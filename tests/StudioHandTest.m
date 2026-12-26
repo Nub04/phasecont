@@ -184,5 +184,29 @@ classdef StudioHandTest < matlab.unittest.TestCase
             end
         end
 
+        % ---- the column of More ----
+
+        function theClosedColumnIsOutOfTheTabOrder(testCase)
+            [st, ~] = testCase.open(testCase.Duffing);
+            z = testCase.one(st, "pc-z-axis");
+            testCase.verifyFalse(shown(z), "More is closed");
+            testCase.more(st);
+            testCase.verifyTrue(shown(z), "More is open");
+            testCase.more(st);
+            testCase.verifyFalse(shown(z), "More is closed again");
+        end
+
     end
+end
+
+function tf = shown(c)
+% False when the control or one of its parents is not visible.
+tf = true;
+while ~isempty(c) && ~isa(c, "matlab.ui.Figure")
+    if isprop(c, "Visible") && string(c.Visible) == "off"
+        tf = false;
+        return
+    end
+    c = c.Parent;
+end
 end

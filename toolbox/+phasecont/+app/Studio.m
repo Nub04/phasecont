@@ -592,6 +592,7 @@ classdef Studio < handle
                 - side * open - 16;
             if live
                 ui.PlaneGrid.ColumnWidth = {side * open, "1x"};
+                app.Plane.foldColumn(open);
                 app.Plane.fitRows();
                 app.Plane.fitHeading();
             else

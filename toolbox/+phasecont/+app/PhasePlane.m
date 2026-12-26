@@ -5981,6 +5981,14 @@ classdef PhasePlane < handle
             end
         end
 
+        function foldColumn(app, open)
+            % The control column shows while OPEN is true. A column of no
+            % width keeps its controls in the Tab order, so it is hidden.
+            if isfield(app.Ui, "ColumnGrid") && isvalid(app.Ui.ColumnGrid)
+                app.Ui.ColumnGrid.Visible = open;
+            end
+        end
+
         function note = outsideNote(app)
             % A sentence for the status when the window does not hold the
             % state that moveTo marked, else "". RunPanel writes its own
