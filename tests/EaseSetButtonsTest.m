@@ -61,9 +61,10 @@ classdef EaseSetButtonsTest < matlab.unittest.TestCase
             st = testCase.window(testCase.Text);
             testCase.press(st, "Set: fast");
             p = st.Plane;
-            testCase.verifyEqual(p.Params, [5; 2; 3]);
+            testCase.verifyEqual(p.Params, [5; 2; 9]);
             testCase.verifyEqual(p.Slice, [2; 1]);
-            testCase.verifySubstring(st.Status, "Set fast of the file: a = 5; start values x = 2.");
+            testCase.verifySubstring(st.Status, ...
+                "Set fast of the file: a = 5, total = 9; start values x = 2.");
             % total is a parameter here, so the set sets it.
             testCase.verifyFalse(contains(st.Status, "Left out, being"));
         end
