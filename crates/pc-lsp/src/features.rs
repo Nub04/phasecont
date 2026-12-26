@@ -463,12 +463,22 @@ pub fn document_links(
     uri_of: &mut dyn FnMut(&str) -> Option<Uri>,
 ) -> Vec<DocumentLink> {
     let text = a.map.text(a.top);
-    if !text.contains("#include") {
+    let Some(last) = text.rfind("#include") else {
         return Vec::new();
-    }
+    };
+    // Nothing after the last include line adds a link, so a long model is not
+    // parsed to its end. A backslash may join that line to the next one.
+    let end = text[last..]
+        .find(['\n', '\r'])
+        .map_or(text.len(), |n| last + n);
+    let head = if text[last..end].contains('\\') {
+        text
+    } else {
+        &text[..end]
+    };
     // The analysis holds the statements of the included files instead of the
     // include lines, so the document is parsed again.
-    let (model, _) = pc_ode::parse(text, a.top);
+    let (model, _) = pc_ode::parse(head, a.top);
     let from = a.map.name(a.top);
     let index = LineIndex::new(text);
     model

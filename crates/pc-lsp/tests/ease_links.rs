@@ -95,3 +95,27 @@ fn a_document_that_is_not_a_file_has_no_links() {
     );
     assert_eq!(got, []);
 }
+
+#[test]
+fn the_last_include_line_is_a_link_wherever_the_text_stops() {
+    let tmp = common::TempDir::new("links-last");
+    let params = tmp.write("params.inc", "par a=1\n");
+    let folder = tmp.path().display().to_string();
+    for (i, (text, line)) in [
+        // Nothing after it, not even a line end.
+        ("x'=-a*x\n#include params.inc", 1),
+        // Windows line ends and more text after it.
+        ("x'=-a*x\r\n#include params.inc\r\ny'=-y\r\ndone\r\n", 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let main = tmp.write(&format!("main{i}.ode"), text);
+        let mut c = Client::in_folder(&folder);
+        assert_eq!(
+            links(&mut c, &uri(&main), text),
+            [(line, 9, 19, uri(&params))],
+            "{text:?}"
+        );
+    }
+}
