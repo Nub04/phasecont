@@ -361,8 +361,22 @@ fn embed(m: &[C], k: usize) -> Vec<f64> {
     out
 }
 
+/// The square root of `sum`, the sum of the squares of `values`; where that sum is no normal
+/// number, so that a square has under- or overflowed, each value is first divided by the
+/// largest one (SPEC section 8c, "Size of the numbers").
+fn root_of_squares(sum: f64, values: impl Iterator<Item = f64> + Clone) -> f64 {
+    if sum.is_normal() || sum.is_nan() {
+        return sum.sqrt();
+    }
+    let top = values.clone().fold(0.0_f64, |m, v| m.max(v.abs()));
+    if top == 0.0 || !top.is_finite() {
+        return top;
+    }
+    top * values.map(|v| (v / top) * (v / top)).sum::<f64>().sqrt()
+}
+
 fn frobenius(a: &[f64]) -> f64 {
-    a.iter().map(|v| v * v).sum::<f64>().sqrt()
+    root_of_squares(a.iter().map(|v| v * v).sum(), a.iter().copied())
 }
 
 /// `x 2^e`, also where `2^e` alone is out of range.
@@ -458,10 +472,10 @@ fn scale(p: &LinearDde, norms: &(f64, Vec<f64>), lam: C) -> f64 {
 }
 
 fn norm2(v: &[C]) -> f64 {
-    v.iter()
-        .map(|z| z.re * z.re + z.im * z.im)
-        .sum::<f64>()
-        .sqrt()
+    root_of_squares(
+        v.iter().map(|z| z.re * z.re + z.im * z.im).sum(),
+        v.iter().flat_map(|z| [z.re, z.im]),
+    )
 }
 
 fn mat_vec(m: &[C], v: &[C], d: usize) -> Vec<C> {
@@ -1750,10 +1764,11 @@ fn phase_wide(p: &LinearDde, lam: C) -> Option<(f64, f64, f64)> {
             }
         }
     }
-    trace
-        .abs()
-        .is_finite()
-        .then_some((wrap(arg), norm.sqrt().max(trace.re.abs()), trace.abs()))
+    trace.abs().is_finite().then(|| {
+        let parts = b.iter().map(|&x| plain(x)).flat_map(|z| [z.re, z.im]);
+        let norm = root_of_squares(norm, parts);
+        (wrap(arg), norm.max(trace.re.abs()), trace.abs())
+    })
 }
 
 /// `arg det Delta(lambda)` and the larger of the Frobenius norm of `Delta^-1 Delta'`, which
@@ -1810,10 +1825,11 @@ fn phase(p: &LinearDde, lam: C) -> Option<(f64, f64, f64)> {
         }
     }
     // The norm can overflow where the trace does not, and a circle needs the trace only.
-    trace
-        .abs()
-        .is_finite()
-        .then_some((wrap(arg), norm.sqrt().max(trace.re.abs()), trace.abs()))
+    trace.abs().is_finite().then(|| {
+        let parts = b.iter().copied().flat_map(|z| [z.re, z.im]);
+        let norm = root_of_squares(norm, parts);
+        (wrap(arg), norm.max(trace.re.abs()), trace.abs())
+    })
 }
 
 /// The angle in `(-pi, pi]` that differs from `a` by a multiple of `2 pi`.
@@ -1828,9 +1844,8 @@ fn wrap(a: f64) -> f64 {
 /// and `K` terms with `2^K > d` leave an error below 1/2, which settles the multiple.
 fn tail_angle(p: &LinearDde, lambda: C, wrapped: f64) -> f64 {
     let d = p.dim;
-    let inverse = lambda
-        .conj()
-        .scale(1.0 / (lambda.re * lambda.re + lambda.im * lambda.im));
+    // Also where |lambda|^2 is no normal number, in very slow or fast units of time.
+    let inverse = reciprocal(lambda).unwrap_or(C::ZERO);
     let mut m = delta(p, lambda).0;
     for (k, v) in m.iter_mut().enumerate() {
         let diagonal = if k % (d + 1) == 0 {
