@@ -185,11 +185,11 @@ check_xpp() {
       fi
     fi
     if [ -z "$key" ]; then
-      idx=$(printf '%s\n' "$cols" | awk '!/^@state/ { print NR + 1; exit }')
+      idx=$(awk '!/^@state/ { print NR + 1; exit }' <<<"$cols")
     elif [ "$key" = t ]; then
       idx=1
     else
-      idx=$(printf '%s\n' "$cols" | awk -v n="$key" '$0 == n { print NR + 1; exit }')
+      idx=$(awk -v n="$key" '$0 == n { print NR + 1; exit }' <<<"$cols")
     fi
     why=
     if [ -z "${idx:-}" ]; then
@@ -226,7 +226,7 @@ check_pc() {
   codes=$(printf '%s\n' "$json" | grep -Eo '"code" *: *"ODE[0-9]+"' | grep -Eo 'ODE[0-9]+' | awk '!seen[$0]++' | paste -sd, -) || true
   got=${codes:-ok}
   local want_rc=0
-  if printf '%s\n' "$json" | grep -Eq '"severity" *: *"error"'; then want_rc=1; fi
+  if grep -Eq '"severity" *: *"error"' <<<"$json"; then want_rc=1; fi
   if [ "$got" = "$want" ] && [ "$rc" = "$want_rc" ]; then
     echo "PASS $id pc expected $want got $got"
   else
