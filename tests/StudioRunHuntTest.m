@@ -73,9 +73,12 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
             testCase.runIt(r);
         end
 
-        function clickBp(testCase, r, b, at)
+        function clickBp(testCase, r, b, at, within)
+            if nargin < 5
+                within = 1e-6;
+            end
             sp = r.Branches{b}.Specials;
-            k = find(string({sp.Label}) == "BP" & abs(arrayfun(@(s) s.P(1), sp).' - at) < 1e-6, 1);
+            k = find(string({sp.Label}) == "BP" & abs(arrayfun(@(s) s.P(1), sp).' - at) < within, 1);
             testCase.assertNotEmpty(k, sprintf("no BP at r = %g on branch %d", at, b));
             r.pickSpecial(b, k);
         end
@@ -199,6 +202,25 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
             % The click writes the settings of the run once more.
             testCase.switchAt(r, 3, 0.5);
             testCase.verifyNumElements(r.Branches, 5, st.Status);
+        end
+
+        function aBpWithTheParameterInSmallUnits(testCase)
+            % The cascade with r counted in units of 1e-9, on the arm x < 0.
+            [st, r] = testCase.open(["x'=(r/1e-9)*x-x^3"; "y'=(x^2-0.5)*y-y^3"; "par r=2e-9"]);
+            r.setState([0 0]);
+            r.setFree("r");
+            r.setBounds([-1e-9 2e-9]);
+            r.setDirection(-1);
+            testCase.runIt(r);
+            testCase.clickBp(r, 1, 0, 1e-15);
+            testCase.runIt(r);
+            testCase.assertNumElements(r.Branches, 3, st.Status);
+            testCase.assertLessThan(min(r.Branches{3}.U(:, 1)), -1, st.Status);
+            testCase.clickBp(r, 3, 0.5e-9, 1e-15);
+            testCase.runIt(r);
+            testCase.assertNumElements(r.Branches, 5, st.Status);
+            testCase.verifyEqual(r.Branches{5}.Alpha(1), 0.5e-9, RelTol = 1e-6);
+            testCase.verifyEqual(r.Branches{5}.U(1, :), [-sqrt(0.5) 0], AbsTol = 1e-6);
         end
 
         function aBpOfADelayEquilibriumBranchOffersNoSwitch(testCase)

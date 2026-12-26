@@ -3897,7 +3897,14 @@ classdef RunPanel < handle
             i = round((from + sp.Index) / 2);
             value = sp.P(br.FreeIndex);
             way = value - br.Alpha(i);
-            if abs(way) <= 1e-8 * max(1, abs(value))
+            % The width of From and To bounds the measure, so that a small
+            % unit of the parameter does not read as standing still.
+            width = Inf;
+            bounds = lastValue(call(3:end), "Bounds");
+            if numel(bounds) == 2 && bounds(2) > bounds(1)
+                width = bounds(2) - bounds(1);
+            end
+            if abs(way) <= 1e-8 * min(max(1, abs(value)), width)
                 % The parameter stands still: Direction goes by the first
                 % state that moves.
                 du = sp.U(:) - br.U(i, :).';
