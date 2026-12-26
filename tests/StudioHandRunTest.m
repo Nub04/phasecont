@@ -220,6 +220,45 @@ classdef StudioHandRunTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "again."), st.Status);
             testCase.verifyNumElements(testCase.trajectories(p), numel(new));
         end
+
+        function aBranchWithoutSpecialPointsSaysWhereToLook(testCase)
+            st = testCase.open(testCase.Pitchfork);
+            r = st.Runner;
+            st.Plane.selectPoint(1);
+            r.setSteps(5);
+            testCase.runNow(st);
+            testCase.assertEmpty(r.Branches{1}.Specials);
+            st.Latex.setDigits(6);
+            said = "";
+            try
+                st.Latex.insertDiagramTable(1);
+            catch err
+                said = string(err.message);
+                testCase.verifyEqual(string(err.identifier), "phasecont:latex:emptyTable");
+            end
+            testCase.verifySubstring(said, "special points");
+            testCase.verifySubstring(said, "Diagram");
+        end
+
+        function openingAnotherJsonNamesTheFile(testCase)
+            d = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture).Folder;
+            file = fullfile(d, "notsession.json");
+            writelines("{""hello"": 1}", file);
+            st = testCase.open(testCase.Pitchfork);
+            st.openAsked(file);
+            testCase.verifySubstring(st.Status, "notsession.json is not a session file.");
+            testCase.verifySubstring(st.Status, "Open file");
+        end
+
+        function openingASessionDoesNotSpeakOfAnOldModel(testCase)
+            d = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture).Folder;
+            file = fullfile(d, "s.pcsession.json");
+            st = testCase.hopfDiagram();
+            st.Plane.saveSession(file);
+            st.openSession(file);
+            testCase.verifyFalse(contains(st.Status, "old model"), st.Status);
+            testCase.verifySubstring(st.Status, "took the place of 2 diagram branches");
+        end
     end
 
     methods

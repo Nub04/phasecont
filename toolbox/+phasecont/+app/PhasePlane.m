@@ -1352,7 +1352,10 @@ classdef PhasePlane < handle
             % branches of the file.
             app.Studio.attachRunner();
             app.handBranches(file);
-            app.setStatus(app.describeLoaded() + app.Studio.takeDropNote());
+            % The session may be of the same model: no word of an old one.
+            note = regexprep(app.Studio.takeDropNote(), ["Removed (\d+ diagram branch(es)?) of the old model\." ...
+                " of the old model\."], ["The diagram of the session took the place of $1." "."]);
+            app.setStatus(app.describeLoaded() + note);
             app.updateEquilibria(false);
             app.takeSessionRows();
             app.takeCases(phasecont.internal.sessionCodec.readApp(file));

@@ -872,7 +872,16 @@ classdef Studio < handle
             end
             if app.mayDiscard("The diagram has branches that are not in a saved session. " ...
                     + "Open the file and discard them?") && isvalid(app)
-                app.openSession(file);
+                try
+                    app.openSession(file);
+                catch err
+                    % The text of sessionCodec for JSON that is no session.
+                    if ~startsWith(err.message, """format""")
+                        rethrow(err);
+                    end
+                    app.setStatus(name + ext + " is not a session file. Open takes " ...
+                        + "sessions; to open a model, use Open file.");
+                end
             end
         end
 
