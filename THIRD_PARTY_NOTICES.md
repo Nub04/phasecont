@@ -172,3 +172,10 @@ The source file src/math/pow.rs carries this notice:
 - Used in: `crates/pc-linalg`, which is part of `pckern` and `pc-cli`. Nothing is copied into this repository.
 - What it covers: faer is under the MIT license, except for the algorithms that its `COPYING` files name. `COPYING.EIGEN.MPL2` names the divide and conquer SVD (`src/linalg/svd/bidiag_svd.rs`), ported from Eigen under the Mozilla Public License 2.0. The other three, for parts from LAPACK and SuiteSparse, are BSD licenses.
 - Notice: `THIRD_PARTY_LICENSES.txt` in the package holds the full text of the Mozilla Public License 2.0 under `faer 0.24.4`.
+
+### EISPACK (public domain)
+
+- Source: netlib, https://www.netlib.org/eispack/, routine `balanc` (B. N. Parlett and C. Reinsch, Numerische Mathematik 13, 1969, pages 293-304). EISPACK is outside the list of projects named for porting in the project rules.
+- Ported into: `crates/pc-linalg/src/periodic.rs`, function `balance`
+- What was ported: the scaling loop of `balanc` with radix 2 (the sums of a column and a row, the factor found by steps of the radix, the test against 0.95 of the old sum), applied to the largest modulus of each entry over the factors and not to one matrix, and without the permutations. The exceptional shifts of `hqr` and its test for a small entry under the diagonal are rules that the same file follows in its own periodic form; no code of `hqr` is taken (SPEC Section 7).
+- Notice: none; EISPACK is in the public domain.

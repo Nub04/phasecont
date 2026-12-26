@@ -43,7 +43,8 @@ const UNBALANCED: i32 = 8;
 /// states come to units in which the rows and columns of the factors have like sizes. The
 /// orthogonal steps keep a factor to eps of its norm, so a state in small units would take
 /// the digits of the others. The rule is the one of EISPACK's balanc (Parlett and Reinsch
-/// 1969) with radix 2, on the largest modulus of each entry over the factors. The product
+/// 1969) with radix 2, on the largest modulus of each entry over the factors (ported from
+/// netlib, see THIRD_PARTY_NOTICES.md). The product
 /// has the same eigenvalues.
 fn balance(a: &mut [f64], n: usize, w: &mut Vec<f64>, d: &mut Vec<i32>) {
     w.clear();
