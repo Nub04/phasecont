@@ -1131,7 +1131,7 @@ classdef ModelEditor < handle
             % The equations take the whole width, with Parameters and Initial
             % side by side under them. Tight, so those two keep a line in the
             % smallest window.
-            g.RowHeight = {16, "2x", 16, "1x"};
+            g.RowHeight = {16, "1x", 16, "1x"};
             g.RowSpacing = 2;
             g.ColumnSpacing = 6;
             g.Padding = [4 2 4 2];
