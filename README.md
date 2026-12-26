@@ -293,7 +293,7 @@ The app names `meth`, `dt`, `bound`, `t0`, `trans` and `njmp` in its notes and d
 | Construct | Used in XPPAUT for |
 |---|---|
 | `wiener`, `markov`, `ran`, `normal`, `poisson` | noise and random numbers (PhaseCont has no noise terms yet; XPPAUT runs them) |
-| `global` | events that reset the state during a run (also "for simulation only") |
+| `global` | events that reset the state during a run (the message says the model is for simulation only) |
 | `0=...`, `solv` | differential-algebraic equations |
 | `volt`, `int{...}` | Volterra integral equations |
 | `sum(...)of(...)` | sums over an index |
