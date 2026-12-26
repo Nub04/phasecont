@@ -519,6 +519,10 @@ classdef PhasePlane < handle
         % Bit of Marks: the user gave the y range of the phase line, which a
         % zoom then keeps.
         YGivenBit = uint8(128)
+        % The barbs of the arrow head of a run, and the least length of the
+        % run that gets one, both with each axis scaled by its range.
+        HeadBarb = 0.025
+        HeadLeast = 0.04
         % Bits that say what a run of Items was.
         OpeningBit = uint8(1)
         InitialBit = uint8(2)
@@ -1009,6 +1013,8 @@ classdef PhasePlane < handle
                     app.drawEigenvectors(app.Items{k});
                 end
             end
+            % So are the arrow heads of the runs.
+            app.drawRunHeads();
             app.updateEquilibria(false);
         end
 
@@ -4801,7 +4807,7 @@ classdef PhasePlane < handle
 
         function redrawItems(app)
             ax = app.Axes;
-            delete(findobj(ax, "-regexp", "Tag", "^pc-(trajectory|start|cobweb|line-end|eigenvector|equilibrium-.*)$"));
+            delete(findobj(ax, "-regexp", "Tag", "^pc-(trajectory|run-head|start|cobweb|line-end|eigenvector|equilibrium-.*)$"));
             % Runs that left the plane give up their places.
             kept = cellfun(@(c) ~isempty(runAt(app.Items, c)), app.ColorRuns);
             app.ColorRuns = app.ColorRuns(kept);
@@ -4880,6 +4886,55 @@ classdef PhasePlane < handle
             for h = reshape(made(1:numel(made) - old), 1, [])
                 if any(strcmp(h.Tag, {'pc-trajectory', 'pc-cobweb'}))
                     setappdata(h, "pcRun", it);
+                    if strcmp(h.Tag, 'pc-trajectory')
+                        app.drawRunHead(it, h.Color);
+                    end
+                end
+            end
+        end
+
+        function drawRunHead(app, tr, color)
+            % One arrow head halfway along the part of the run TR that the
+            % window shows, pointing the way t increases (Tag pc-run-head).
+            % As the heads of the field it is built with each axis scaled by
+            % its range. A run of one row and one that hardly moves get none.
+            if app.View ~= "ode" || app.ZIndex > 0 || numel(tr.T) < 2
+                return
+            end
+            w = app.Window;
+            corner = [w(1) w(3)];
+            range = [w(2) - w(1), w(4) - w(3)];
+            P = app.toDisplay(tr.X(:, [app.XIndex app.YIndex]));
+            U = (P(:, 1:2) - corner) ./ range;
+            if tr.T(end) < tr.T(1)
+                U = flipud(U);
+            end
+            D = diff(U, 1, 1);
+            len = hypot(D(:, 1), D(:, 2));
+            inside = all(U >= 0 & U <= 1, 2);
+            len(~(inside(1:end-1) & inside(2:end))) = 0;
+            along = cumsum(len);
+            if ~(along(end) >= app.HeadLeast)
+                return
+            end
+            k = find(along >= along(end) / 2, 1);
+            d = D(k, :) / len(k);
+            tip = U(k, :) + d * (along(end) / 2 - along(k) + len(k) + app.HeadBarb / 2);
+            a = 25;
+            barb = @(s) app.HeadBarb * [cosd(a) * d(1) - s * sind(a) * d(2), ...
+                s * sind(a) * d(1) + cosd(a) * d(2)];
+            Q = corner + [tip - barb(1); tip; tip - barb(-1)] .* range;
+            line(app.Axes, Q(:, 1), Q(:, 2), Color = color, LineWidth = 1.5, ...
+                Tag = "pc-run-head", PickableParts = "none");
+        end
+
+        function drawRunHeads(app)
+            % The heads again, for the window that the axes have now.
+            delete(findobj(app.Axes, "Tag", "pc-run-head"));
+            for h = reshape(findobj(app.Axes, "Tag", "pc-trajectory"), 1, [])
+                run = getappdata(h, "pcRun");
+                if ~isempty(run)
+                    app.drawRunHead(run, h.Color);
                 end
             end
         end
