@@ -116,6 +116,62 @@ classdef EaseRepairsTest < matlab.unittest.TestCase
             names = sort(string(get(findobj(p.Axes, "Tag", "pc-point-name"), "String")));
             testCase.verifyEqual(names, ["P2"; "P3"]);
         end
+
+        % ---- phasecont.phasePortrait ----
+
+        function theWindowOfAForcedModelHoldsTheRun(testCase)
+            m = phasecont.Model.fromSource("x'=y" + newline + "y'=-x-0.2*y+cos(t)" + newline ...
+                + "done" + newline);
+            testCase.addTeardown(@() delete(m));
+            fig = phasecont.phasePortrait(m, Start = [3 0], T = 30);
+            testCase.addTeardown(@() delete(fig(isvalid(fig))));
+            ax = findobj(fig, "Type", "axes");
+            h = findobj(ax, "Tag", "pc-trajectory");
+            testCase.assertNotEmpty(h);
+            testCase.verifyLessThanOrEqual(ax.XLim(1), min(h.XData));
+            testCase.verifyGreaterThanOrEqual(ax.XLim(2), max(h.XData));
+            testCase.verifyLessThanOrEqual(ax.YLim(1), min(h.YData));
+            testCase.verifyGreaterThanOrEqual(ax.YLim(2), max(h.YData));
+        end
+
+        function aForcedModelWithOneVariableIsRefused(testCase)
+            m = phasecont.Model.fromSource("x'=cos(t)-x" + newline + "done" + newline);
+            testCase.addTeardown(@() delete(m));
+            try
+                fig = phasecont.phasePortrait(m, Start = 1, T = 5);
+                testCase.addTeardown(@() delete(fig(isvalid(fig))));
+                testCase.verifyFail("no error");
+            catch err
+                testCase.verifyEqual(string(err.identifier), "phasecont:portrait:oneVariableUsesT");
+                testCase.verifySubstring(string(err.message), "phasecont.simulate");
+            end
+        end
+
+        function aWindowInTheWrongOrderIsRefusedAsSuch(testCase)
+            m = phasecont.Model.fromEquations(["x' = y"; "y' = -x"], Init = struct(x = 1, y = 0));
+            testCase.addTeardown(@() delete(m));
+            testCase.verifyError(@() phasecont.phasePortrait(m, Window = [1 0 0 1]), ...
+                "phasecont:portrait:badWindow");
+            testCase.verifyError(@() phasecont.phasePortrait(m, Window = [0 1 1 0]), ...
+                "phasecont:portrait:badWindow");
+        end
+
+        function aFailedSearchIsWarnedAbout(testCase)
+            % A search that fails, put in the place of phasecont.equilibria.
+            m = phasecont.Model.fromEquations(["x' = y"; "y' = -x"], Init = struct(x = 1, y = 0));
+            testCase.addTeardown(@() delete(m));
+            folder = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            mkdir(fullfile(folder.Folder, "+phasecont"));
+            writelines(["function varargout = equilibria(varargin)"; ...
+                "error(""phasecont:engine:test"", ""the search broke"");"; "end"], ...
+                fullfile(folder.Folder, "+phasecont", "equilibria.m"));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(folder.Folder));
+            testCase.assertSubstring(which("phasecont.equilibria"), folder.Folder);
+            fig = testCase.verifyWarning(@() phasecont.phasePortrait(m, Window = [-1 1 -1 1]), ...
+                "phasecont:portrait:noEquilibria");
+            testCase.addTeardown(@() delete(fig(isvalid(fig))));
+            testCase.verifySubstring(string(lastwarn), "the search broke");
+        end
     end
 
     methods
