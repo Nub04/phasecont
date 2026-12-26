@@ -98,8 +98,12 @@ classdef TimeView < handle
             % With more runs the keys are in the ink of the theme: they follow
             % a later change of the theme of the copy.
             if isprop(fig, "ThemeChangedFcn")
-                fig.ThemeChangedFcn = @(~, ~) set(findobj(ax, "Tag", "pc-time-key", ...
-                    "-and", "UserData", true), "Color", ax.XColor);
+                % From the figure: a saved and opened copy has other axes.
+                fig.ThemeChangedFcn = @(f, ~) phasecont.app.TimeView.recolorPopped(f);
+                % savefig does not keep ThemeChangedFcn: a figure opened
+                % from its file sets it again, as PhasePlane.popOut does.
+                again = 'try, phasecont.app.TimeView.recolorPopped(gcbo); catch, end';
+                fig.CreateFcn = sprintf('set(gcbo, ''ThemeChangedFcn'', ''%s'')', again);
             end
         end
 
@@ -107,6 +111,17 @@ classdef TimeView < handle
             % The runs of the plane changed: draw them when the tab is shown.
             if isvalid(obj.Tab) && obj.Tab.Parent.SelectedTab == obj.Tab
                 obj.show();
+            end
+        end
+    end
+
+    methods (Static, Hidden)
+        function recolorPopped(fig)
+            % The theme of the popped out figure FIG changed: the keys that
+            % are in the ink of the theme take the new one.
+            for ax = reshape(findobj(fig, "Type", "axes"), 1, [])
+                set(findobj(ax, "Tag", "pc-time-key", "-and", "UserData", true), ...
+                    "Color", ax.XColor);
             end
         end
     end

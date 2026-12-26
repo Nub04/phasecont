@@ -30,6 +30,37 @@ classdef EaseRepairsTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "was deleted");
         end
 
+        function aSavedTimeCopyFollowsItsTheme(testCase)
+            [st, p] = testCase.studio(testCase.Damped);
+            testCase.assumeTrue(isprop(st.Figure, "Theme"), "no themes in this release");
+            theme(st.Figure, "light"); drawnow
+            p.addTrajectory(1, 0);
+            p.addTrajectory(0, 1);
+            tab = findobj(st.Figure, "Type", "uitab", "Title", "Time");
+            tab.Parent.SelectedTab = tab;
+            fcn = tab.Parent.SelectionChangedFcn;
+            fcn(tab.Parent, struct("NewValue", tab, "OldValue", tab));
+            testCase.push(st, "pc-pop-out-view");
+            fig = findall(groot, "Type", "figure", "Tag", "pc-pop-out-figure");
+            testCase.assertNumElements(fig, 1);
+            testCase.addTeardown(@() delete(fig(isvalid(fig))));
+            folder = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            file = fullfile(folder.Folder, "time.fig");
+            savefig(fig, file);
+            delete(fig);
+            g = openfig(file, "invisible");
+            testCase.addTeardown(@() delete(g(isvalid(g))));
+            ax = findobj(g, "Type", "axes");
+            for name = ["dark" "light"]
+                theme(g, name); drawnow
+                keys = findobj(ax, "Tag", "pc-time-key", "-and", "UserData", true);
+                testCase.assertNotEmpty(keys);
+                for h = keys.'
+                    testCase.verifyEqual(h.Color, ax.XColor, name);
+                end
+            end
+        end
+
         function aZAxisChosenInTheListHoldsTheRun(testCase)
             st = phasecont.app.Studio(Visible="off");
             testCase.addTeardown(@() delete(st));
