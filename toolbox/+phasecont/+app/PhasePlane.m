@@ -3197,9 +3197,15 @@ classdef PhasePlane < handle
                 app.fitLeft();
             end
             if failure ~= ""
-                app.setStatus(app.Status + " Equilibrium search failed: " + failure);
+                % A second search of one change says nothing twice.
+                said = "Equilibrium search failed: " + failure;
+                if ~contains(app.Status, said)
+                    app.setStatus(app.Status + " " + said);
+                end
             elseif missing ~= ""
-                app.setStatus(app.Status + " " + missing);
+                if ~contains(app.Status, missing)
+                    app.setStatus(app.Status + " " + missing);
+                end
             elseif announce
                 one = "equilibrium";
                 many = "equilibria";

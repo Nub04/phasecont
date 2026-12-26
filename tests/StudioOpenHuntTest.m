@@ -200,6 +200,12 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
             testCase.verifyEqual(st.Plane.Window, [-7 7 -8 8]);
         end
 
+        function aFailedSearchIsSaidOnce(testCase)
+            st = testCase.typedInOrder(testCase.boxes(["x' = y"; "y' = -x"; "z' = -z"], "", ...
+                ["x = 1"; "y = 0"]), "ei", false);
+            testCase.verifyEqual(count(st.Status, "Equilibrium search failed"), 1, st.Status);
+        end
+
         % ---- 2: the sentence fits the window of the end ----
 
         function theSentenceFitsTheWindowAtTheEndOfTheOpening(testCase)
