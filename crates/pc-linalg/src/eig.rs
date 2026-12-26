@@ -139,15 +139,15 @@ fn blocks(a: &[f64], n: usize) -> Vec<Vec<usize>> {
     sets
 }
 
-/// The powers of two that balance the finite n-by-n column-major matrix `a`, or `None` where
-/// the balanced matrix would have a larger entry than it or there is no memory.
+/// The balanced form of the finite n-by-n column-major matrix `a` and the powers of two that
+/// make it, or `None` where it would have a larger entry than `a` or there is no memory.
 ///
 /// The algorithm is that of Parlett and Reinsch (1969) with scales that are powers of two,
 /// so that no digit changes, in the form that James, Langou and Lowery give as Algorithm 3
 /// ("On matrix balancing and eigenvector computation", arXiv:1401.5766): the 2-norms of a
 /// row and a column take the diagonal in. Leaving it out can scale a nearly triangular
 /// matrix until its eigenvectors have no accurate digit.
-fn scales(a: &[f64], n: usize) -> Option<Vec<i32>> {
+fn scales(a: &[f64], n: usize) -> Option<(Vec<f64>, Vec<i32>)> {
     let mut b = Vec::new();
     b.try_reserve_exact(a.len()).ok()?;
     b.extend_from_slice(a);
@@ -192,7 +192,7 @@ fn scales(a: &[f64], n: usize) -> Option<Vec<i32>> {
             break;
         }
     }
-    (largest(b.iter().copied()) <= largest(a.iter().copied())).then_some(e)
+    (largest(b.iter().copied()) <= largest(a.iter().copied())).then_some((b, e))
 }
 
 /// The form in which the eigenvalues of the finite n-by-n column-major matrix `a` are
@@ -212,7 +212,26 @@ fn balanced(a: &[f64], n: usize) -> Option<Balanced> {
     if !uneven(a, n) || (n == 2 && under_its_diagonal(a, n)) {
         return None;
     }
-    let sets = blocks(a, n);
+    // A matrix with no 0 off its diagonal is one block, and there is nothing to search.
+    let full = a
+        .iter()
+        .enumerate()
+        .all(|(k, &v)| v != 0.0 || k % (n + 1) == 0);
+    let sets = if full {
+        vec![(0..n).collect()]
+    } else {
+        blocks(a, n)
+    };
+    // One block that needs no other order: it is balanced where it stands.
+    if sets.len() == 1 && !under_its_diagonal(a, n) {
+        let (b, e) = scales(a, n).filter(|(_, e)| e.iter().any(|&k| k != 0))?;
+        return Some(Balanced {
+            b,
+            order: sets.into_iter().flatten().collect(),
+            e,
+            blocks: vec![n],
+        });
+    }
     let mut changed = sets.len() > 1;
     let mut order = Vec::with_capacity(n);
     let mut e = Vec::with_capacity(n);
@@ -240,7 +259,9 @@ fn balanced(a: &[f64], n: usize) -> Option<Balanced> {
                     changed = true;
                 }
                 if uneven(&block, m) {
-                    own = scales(&block, m).filter(|e| e.iter().any(|&k| k != 0));
+                    own = scales(&block, m)
+                        .map(|(_, e)| e)
+                        .filter(|e| e.iter().any(|&k| k != 0));
                 }
             }
         }
