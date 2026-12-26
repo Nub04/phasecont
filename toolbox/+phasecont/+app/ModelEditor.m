@@ -16,7 +16,9 @@ classdef ModelEditor < handle
     %              keeps what you typed; the model holds the double that
     %              MATLAB gives for it.
     %   Table      States (Name, Rhs, Init), Parameters (Name, Value) and
-    %              Aux (Name, Expr), one row per entry.
+    %              Aux (Name, Expr), one row per entry. An Init or Value
+    %              cell takes the values that the Parameters box takes; a
+    %              decimal comma and text that is no number are refused.
     %   Source     a complete XPP/XPPAUT .ode text. Open file fills it.
     %
     % Nothing is defaulted. A parameter with no value and a symbol that is
@@ -1076,7 +1078,7 @@ classdef ModelEditor < handle
                     ColumnEditable = true(1, numel(defs{k, 3})), RowName = {}, ...
                     Data = cell(0, numel(defs{k, 3})), ...
                     CellSelectionCallback = @(~, ev) app.onSelect(key, ev), ...
-                    CellEditCallback = @(~, ~) app.onTableEdit());
+                    CellEditCallback = @(src, ev) app.onTableEdit(src, ev));
                 ui.(key).Tag = char("pc-editor-" + lower(key));
                 place(ui.(key), 2*k, 1);
             end
@@ -1243,9 +1245,51 @@ classdef ModelEditor < handle
             app.onTableEdit();
         end
 
-        function onTableEdit(app)
-            % The tables apply on Check only; say so.
+        function onTableEdit(app, tbl, ev)
+            % The tables apply on Check only; say so. TBL and EV are those of
+            % an edited cell.
+            if nargin > 2 && ~isempty(ev) && ~app.takeCell(tbl, ev)
+                return
+            end
             app.setStatus("Not applied yet: click Check.");
+        end
+
+        function ok = takeCell(app, tbl, ev)
+            % A cell of a column of numbers takes what the Parameters box
+            % takes, such as 1/3 or 2*pi. A decimal comma, which the table
+            % reads as nothing (0,5 as 5), and text that is no number are
+            % refused: the old value comes back and the status line says why.
+            ok = true;
+            at = ev.Indices;
+            if ~strcmp(tbl.ColumnFormat{at(2)}, "numeric") ...
+                    || ~(isprop(ev, "EditData") || isfield(ev, "EditData"))
+                return
+            end
+            typed = strtrim(string(ev.EditData));
+            if typed == ""
+                return
+            end
+            name = strtrim(string(tbl.Data{at(1), 1}));
+            if name == ""
+                name = "the value";
+            end
+            why = "Type " + name + " with a point for decimals, not a comma.";
+            if ~contains(typed, ",")
+                try
+                    [~, v] = phasecont.internal.readAssignments( ...
+                        "v = " + regexprep(typed, "^\+\s*", ""), "Value", false);
+                catch
+                    v = [];
+                end
+                if isscalar(v) && isfinite(v)
+                    tbl.Data{at(1), at(2)} = v;
+                    return
+                end
+                why = "Type a finite number for " + name + ".";
+            end
+            tbl.Data{at(1), at(2)} = ev.PreviousData;
+            app.setStatus(why);
+            ok = false;
         end
 
         function onOpen(app)

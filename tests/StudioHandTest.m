@@ -136,5 +136,35 @@ classdef StudioHandTest < matlab.unittest.TestCase
             testCase.verifyNumElements(p.AutoEquilibria, points);
         end
 
+        % ---- the tables of the editor ----
+
+        function theTablesRefuseACommaAndAWord(testCase)
+            app = phasecont.app.ModelEditor(Visible = "off");
+            testCase.addTeardown(@() delete(app));
+            app.selectTab("Table");
+            tbl = findobj(app.Figure, "Tag", "pc-editor-params");
+            app.setTable(Params = table("k", 1, VariableNames = ["Name" "Value"]));
+            edit = @(typed, new) tbl.CellEditCallback(tbl, ...
+                struct("Indices", [1 2], "NewData", new, "EditData", typed, "PreviousData", 1));
+            % What a column of numbers makes of the text stands in the cell
+            % when the callback runs.
+            put = @(v) set(tbl, "Data", {'k', v});
+            put(5); edit('0,5', 5);
+            testCase.verifyEqual(tbl.Data{1, 2}, 1);
+            testCase.verifyEqual(app.Status, "Type k with a point for decimals, not a comma.");
+            put(NaN); edit('abc', NaN);
+            testCase.verifyEqual(tbl.Data{1, 2}, 1);
+            testCase.verifyEqual(app.Status, "Type a finite number for k.");
+            put(NaN); edit('1/3', NaN);
+            testCase.verifyEqual(tbl.Data{1, 2}, 1/3);
+            testCase.verifyEqual(app.Status, "Not applied yet: click Check.");
+            put(NaN); edit('2*pi', NaN);
+            testCase.verifyEqual(tbl.Data{1, 2}, 2*pi);
+            put(2); edit('+2', 2);
+            testCase.verifyEqual(tbl.Data{1, 2}, 2);
+            put(NaN); edit('', NaN);
+            testCase.verifyEqual(app.Status, "Not applied yet: click Check.");
+        end
+
     end
 end
