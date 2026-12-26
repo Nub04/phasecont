@@ -602,18 +602,92 @@ const TURN_COS: f64 = 0.99;
 /// length, for the step to have stayed on its curve.
 const LEADS_BACK: f64 = 0.05;
 
+/// The points, the present one and those before it, whose changes give the units in which
+/// a turn and a way back are measured too.
+const UNIT_POINTS: usize = 4;
+
+/// A state that changes by less than this part of the largest state is rounding.
+const UNIT_FLOOR: f64 = 1024.0 * f64::EPSILON;
+
+/// A state that changes by at most this many times `tol_x` is one the corrector leaves to
+/// noise, as a resting state is, so it has no unit.
+const UNIT_NOISE: f64 = 100.0;
+
+/// The turn that counts in those units, about 26 degrees. A fold turns by less on most of its
+/// steps, so that few runs without a crossing pay for a step taken back.
+const UNIT_TURN_COS: f64 = 0.9;
+
+/// Unknown `i` of a point: the states, and after them the parameter.
+fn unknown_at(pt: &Point, i: usize) -> f64 {
+    pt.u.get(i).copied().unwrap_or(pt.alpha)
+}
+
+/// The points whose changes give the units on the last step, and the change at or below
+/// which a state has no unit.
+fn unit_window(points: &[Point], tol_x: f64) -> (&[Point], f64) {
+    let last = &points[points.len().saturating_sub(UNIT_POINTS)..];
+    let largest = last.iter().fold(0.0_f64, |m, p| m.max(norm_inf(&p.u)));
+    (last, (UNIT_NOISE * tol_x).max(UNIT_FLOOR * largest))
+}
+
+/// The unit of unknown `i`: how much it changed over the points of `last`. In these units a
+/// step looks the same whatever the states and the parameter are measured in. A state whose
+/// change is noise or rounding has no unit (0) and is not looked at.
+fn unit_of((last, noise): (&[Point], f64), i: usize) -> f64 {
+    let (lo, hi) = last
+        .iter()
+        .map(|p| unknown_at(p, i))
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
+            (lo.min(x), hi.max(x))
+        });
+    let moved = hi - lo;
+    if i < last[0].u.len() && moved <= noise {
+        0.0
+    } else {
+        moved
+    }
+}
+
+/// Whether the tangent turns between the ends of the step by more than [`UNIT_TURN_COS`] allows
+/// in the plane of one state and the parameter, each in its unit. One state that turns is
+/// seen beside any number of states that do not.
+fn turns_in_units(from: &Point, to: &Point, window: (&[Point], f64)) -> bool {
+    let n = from.u.len();
+    let (w_a, a, b) = (unit_of(window, n), from.tangent[n], to.tangent[n]);
+    (0..n).any(|i| {
+        let (s, t) = (from.tangent[i] * w_a, to.tangent[i] * w_a);
+        let w = unit_of(window, i);
+        // The vectors (t_i / w, t_alpha / w_a), times w w_a.
+        let (c, d) = (a * w, b * w);
+        let norms = (s * s + c * c) * (t * t + d * d);
+        w > 0.0 && norms > 0.0 && s * t + c * d < UNIT_TURN_COS * norms.sqrt()
+    })
+}
+
+/// The largest part of `v` in units.
+fn size_in_units(v: &[f64], units: &[f64]) -> f64 {
+    v.iter()
+        .zip(units)
+        .filter(|(_, w)| **w > 0.0)
+        .fold(0.0_f64, |m, (v, w)| m.max(v.abs() / w))
+}
+
 /// Whether the step taken back from `to`, against its tangent and of the length of the step
 /// that reached it, comes within [`LEADS_BACK`] of that length of `from`. On a smooth curve it
-/// all but returns to `from`; from a point on another branch it follows that branch. A
+/// all but returns to `from`; from a point on another branch it follows that branch. That is
+/// judged in the units of the unknowns as they are where `raw` turned, and in `units` where
+/// they turned there, so that a state that is small against the parameter counts. A
 /// corrector that fails or meets a singular matrix says nothing, so the answer is then yes; only
 /// a cancel or a recursion cap error ends the run.
 fn leads_back(
     p: &mut dyn Problem,
     from: &Point,
     to: &Point,
+    raw: bool,
+    units: Option<&[f64]>,
     opts: &Options,
     cancel: &AtomicBool,
-) -> Result<bool, StopReason> {
+) -> Result<(bool, bool), StopReason> {
     let unknowns = |pt: &Point| -> Vec<f64> { pt.u.iter().copied().chain([pt.alpha]).collect() };
     let (a, b) = (unknowns(from), unknowns(to));
     let along: Vec<f64> = b.iter().zip(&a).map(|(b, a)| b - a).collect();
@@ -623,13 +697,42 @@ fn leads_back(
     match correct(p, &b, &back, h, start, opts, cancel) {
         Corrected::Done { x, .. } => {
             let off: Vec<f64> = x.iter().zip(&a).map(|(x, a)| x - a).collect();
-            Ok(dot(&off, &off).sqrt() <= LEADS_BACK * h.abs())
+            let raw_back = !raw || dot(&off, &off).sqrt() <= LEADS_BACK * h.abs();
+            let unit_back = units
+                .is_none_or(|w| size_in_units(&off, w) <= LEADS_BACK * size_in_units(&along, w));
+            Ok((raw_back, unit_back))
         }
         Corrected::Stop(
             r @ (StopReason::Cancelled | StopReason::Error(EngineError::CallLimit(_))),
         ) => Err(r),
-        Corrected::Failed | Corrected::Stop(_) => Ok(true),
+        Corrected::Failed | Corrected::Stop(_) => Ok((true, true)),
     }
+}
+
+/// Whether a step that found no special point may have gone to another branch: it turned,
+/// the step back does not return, and a branch point lies by it.
+fn stepped_over(
+    p: &mut dyn Problem,
+    points: &[Point],
+    h: f64,
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Result<bool, StopReason> {
+    let k = points.len() - 1;
+    let (from, to) = (&points[k - 1], &points[k]);
+    let raw = dot(&from.tangent, &to.tangent) < TURN_COS;
+    let window = unit_window(points, opts.tol_x);
+    let scaled = turns_in_units(from, to, window);
+    if !(raw || scaled) {
+        return Ok(false);
+    }
+    let units: Option<Vec<f64>> =
+        scaled.then(|| (0..=from.u.len()).map(|i| unit_of(window, i)).collect());
+    let units = units.as_deref();
+    let (raw_back, unit_back) = leads_back(p, from, to, raw, units, opts, cancel)?;
+    Ok(!(raw_back && unit_back)
+        && p.branch_point_between(from, to, h, opts, cancel)
+            .map_err(classify)?)
 }
 
 /// Whether the sign change of `psi_BP` on the last step, between the last two of `points`,
@@ -659,14 +762,7 @@ fn broken_step(
         }
     }
     // A step over a branch point onto the other branch keeps the sign of every test.
-    let (from, to) = (&points[k - 1], &points[k]);
-    if found.is_empty()
-        && p.checks_other_branch()
-        && dot(&from.tangent, &to.tangent) < TURN_COS
-        && !leads_back(p, from, to, opts, cancel)?
-        && p.branch_point_between(from, to, h, opts, cancel)
-            .map_err(classify)?
-    {
+    if found.is_empty() && p.checks_other_branch() && stepped_over(p, points, h, opts, cancel)? {
         return Ok(true);
     }
     if located || !((a < 0.0 && b > 0.0) || (a > 0.0 && b < 0.0)) {
