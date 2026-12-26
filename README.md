@@ -292,7 +292,7 @@ The app names `meth`, `dt`, `bound`, `t0`, `trans` and `njmp` in its notes and d
 
 | Construct | Used in XPPAUT for |
 |---|---|
-| `wiener`, `markov`, `ran`, `normal`, `poisson` | noise and random numbers (the message says the model is for simulation only) |
+| `wiener`, `markov`, `ran`, `normal`, `poisson` | noise and random numbers (PhaseCont has no noise terms yet; XPPAUT runs them) |
 | `global` | events that reset the state during a run (also "for simulation only") |
 | `0=...`, `solv` | differential-algebraic equations |
 | `volt`, `int{...}` | Volterra integral equations |
@@ -312,7 +312,7 @@ The reader also stops with an error on these files:
 
 An `only` line is read. It picks the columns of `TR.Output` that `simulate` returns, and `continuation` ignores it with a warning.
 
-Some lines load and do nothing. Active comments (lines that start with `"`) give the warning `phasecont:model:parseWarning`, and `set` blocks are ignored with no warning.
+Some lines load and do nothing. Active comments (lines that start with `"`) give the warning `phasecont:model:parseWarning`, and `set` blocks are not applied: `m.Sets` lists them.
 
 A delay model, one that calls `delay(x, tau)`, loads and runs in `continuation` (equilibria, Hopf curves and cycles from a Hopf point). `simulate`, `equilibrium` and `ensemble` refuse it with the error `phasecont:engine:badArg`.
 

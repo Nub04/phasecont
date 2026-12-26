@@ -19,9 +19,11 @@ To keep the server somewhere else, set `phasecont.server.path` to the absolute p
 - Lines that the parser does not read are coloured as comments: everything after `done`, the line that a backslash in a comment takes with it, and text after a backslash.
 - Diagnostics from the PhaseCont parser, with the code (`ODE0001` and so on), related notes, and fix-its as code actions.
 - When an included file changes on disk, the open models that read it are checked again. VS Code reports such changes for the workspace folders only. For an included file outside them, for example next to a model opened without a folder, a change that another program makes is seen after the next edit of the model.
-- Hover for builtins and for declared names.
-- Completion for builtins, declared names and `@` option names.
-- Go to definition and the outline view.
+- Hover for builtins and for declared names, with the line that defines the name.
+- Completion for builtins, declared names, `@` option names, statement words, and `pi`, `t`, `if`, `then` and `else` in a formula.
+- Go to definition, the outline view, and links from the file names after `#include`.
+- Find All References lists the places of a name. Places that an array line such as `x[j]` makes are not listed.
+- Rename Symbol changes every place in the model and its included files, or says why it cannot.
 - `#include` is read from the workspace folders and the folder of the open file. Anything outside them, and anything that is not a regular file (a named pipe, a device, a folder; tested on Unix only), is reported as an unresolved include.
 
 Only files on disk are served (`file:` URIs), so an untitled buffer gets highlighting but no diagnostics until it is saved.
