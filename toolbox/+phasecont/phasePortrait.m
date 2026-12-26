@@ -121,6 +121,8 @@ if m.Autonomous && ~oneState
     end
     app.showNullclines(true);
 end
+% Read before the runs, which write the status line again.
+failed = extractAfter(app.Status, "Equilibrium search failed: ");
 stopped = strings(1, 0);
 if ~isempty(start)
     app.setT(T);
@@ -136,7 +138,6 @@ if ~isempty(start)
         end
     end
 end
-failed = extractAfter(app.Status, "Equilibrium search failed: ");
 note = otherVariables(m, app.Slice, plotted);
 
 fig = app.plainCopy();
