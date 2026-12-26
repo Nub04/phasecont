@@ -458,9 +458,17 @@ classdef FitPanel < handle
             fitNames = names(obj.Ui.Fit.Value);
             obsNames = names(obj.Ui.Observe.Value);
             if size(Y, 2) ~= numel(obsNames)
-                error("phasecont:fit:badData", "The data have %d columns after the time " ...
-                    + "column, but Observe names %d variables. Give one column per name, in the order of Observe.%s", ...
-                    size(Y, 2), numel(obsNames), note);
+                have = size(Y, 2) + " columns";
+                if size(Y, 2) == 1
+                    have = "1 column";
+                end
+                named = numel(obsNames) + " variables";
+                if isscalar(obsNames)
+                    named = "1 variable";
+                end
+                error("phasecont:fit:badData", "The data have %s after the time " ...
+                    + "column, but Observe names %s. Give one column per name, in the order of Observe.%s", ...
+                    have, named, note);
             end
             x0Text = strtrim(string(obj.Ui.X0.Value));
             try

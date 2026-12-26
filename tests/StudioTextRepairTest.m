@@ -556,6 +556,25 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "may stop being defined"), st.Status);
         end
 
+        % ---- one column of data ----
+
+        function oneDataColumnIsOneColumn(testCase)
+            st = testCase.open(testCase.Decay);
+            f = st.Fitter;
+            file = testCase.folder() + "/one.csv";
+            writematrix([0 1; 1 0.5; 2 0.25], file);
+            f.setData(file);
+            f.setFit("a");
+            f.setObserve("x, y");
+            try
+                f.run();
+                testCase.verifyFail("no error");
+            catch err
+                testCase.verifySubstring(err.message, "1 column after");
+                testCase.verifySubstring(err.message, "2 variables");
+            end
+        end
+
         % ---- the help of the equilibrium search ----
 
         function theHelpSaysWhatHoldsForRootsFarBelowOne(testCase)
