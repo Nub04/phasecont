@@ -225,7 +225,8 @@ function br = continuation(m, start, extra, options)
 %                point is accepted within 16*eps times its size.
 %     MaxNewton  most Newton iterations per step; the first point of an
 %                equilibrium run takes up to 50 unless MaxNewton is given
-%     Detect     labels to detect, a subset of ["LP" "BP" "H"] (default all);
+%     Detect     labels to detect, in any case, a subset of ["LP" "BP" "H"]
+%                (default all);
 %                Type "EP" only; ["LP" "BP"] only, and the default, for a
 %                delay model; a subset of ["LP" "BP" "PD" "NS"] (default
 %                all) for a map; "BPC" only, and off by default, for a delay
@@ -455,7 +456,7 @@ if isDelay
             "Var does not apply to Type = ""LC"" of a delay model.");
     end
     if type == "EP" && ~isa(options.Detect, "missing") ...
-            && ~all(ismember(string(options.Detect), ["LP" "BP"]))
+            && ~all(ismember(upper(string(options.Detect)), ["LP" "BP"]))
         error("phasecont:model:badOption", ...
             "Detect for a delay model takes ""LP"" and ""BP"" only; a Hopf " + ...
             "point comes from the root count.");
@@ -677,7 +678,7 @@ if type == "EP" && isDelay
     if isa(options.Detect, "missing")
         detect = ["LP" "BP"];
     else
-        detect = string(options.Detect);
+        detect = upper(string(options.Detect));
     end
     parts(end+1) = """detect"":{""lp"":" + lower(string(any(detect == "LP"))) + ...
         ",""bp"":" + lower(string(any(detect == "BP"))) + "}";
@@ -687,7 +688,7 @@ elseif type == "EP" && m.IsMap
     if isa(options.Detect, "missing")
         detect = ["LP" "BP" "PD" "NS"];
     else
-        detect = string(options.Detect);
+        detect = upper(string(options.Detect));
     end
     if ~all(ismember(detect, ["LP" "BP" "PD" "NS"]))
         error("phasecont:model:badOption", ...
@@ -701,7 +702,7 @@ elseif type == "EP"
     if isa(options.Detect, "missing")
         detect = ["LP" "BP" "H"];
     else
-        detect = string(options.Detect);
+        detect = upper(string(options.Detect));
     end
     if ~all(ismember(detect, ["LP" "BP" "H"]))
         error("phasecont:model:badOption", ...
@@ -997,7 +998,7 @@ function [detectBpc, direction] = delayCycleSwitch(options, meshAdapt)
 % no adapted mesh for a switch.
 detectBpc = false;
 if ~isa(options.Detect, "missing")
-    detect = string(options.Detect);
+    detect = upper(string(options.Detect));
     if ~all(detect == "BPC")
         error("phasecont:model:badOption", ...
             "Detect for Type = ""LC"" of a delay model takes ""BPC"" only.");

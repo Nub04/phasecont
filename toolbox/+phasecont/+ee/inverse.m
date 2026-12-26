@@ -1,7 +1,7 @@
 function [X, info] = inverse(A, options)
 %INVERSE Invert a small matrix by a hand method.
 %   [X, INFO] = phasecont.ee.inverse(A, Method = M) gives inv(A) for a real
-%   or complex double A of order 1 to 8. Method is required:
+%   or complex double A of order 1 to 8. Method is required, in any case:
 %
 %     "adjugate"     X = adj(A)/det(A), adj(A) the transpose of the
 %                    cofactor matrix
