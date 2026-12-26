@@ -61,6 +61,25 @@ classdef EaseRepairsTest < matlab.unittest.TestCase
             end
         end
 
+        function longSliderLimitsShowWhole(testCase)
+            [st, ~] = testCase.studio("x'=y" + newline + "y'=-a*x-y" + newline ...
+                + "par a=1" + newline + "init x=1,y=0" + newline + "done" + newline);
+            st.Figure.Position(3:4) = [1100 700];
+            st.applyLayout();
+            testCase.enter(st, "pc-slider-from-1", -0.000123456);
+            testCase.enter(st, "pc-slider-to-1", 123456);
+            for tag = ["pc-slider-from-1" "pc-slider-to-1"]
+                box = findobj(st.Figure, "Tag", tag);
+                shown = strtrim(sprintf(box.ValueDisplayFormat, box.Value));
+                width = box.Parent.ColumnWidth{box.Layout.Column};
+                testCase.verifyGreaterThanOrEqual(width, 7 * strlength(shown) + 8, ...
+                    tag + " cuts " + shown);
+            end
+            % The slider keeps a length that can be dragged.
+            row = findobj(st.Figure, "Tag", "pc-slider-1").Parent;
+            fixed = sum([row.ColumnWidth{[1 2 4 5 6 7]}]) + 6 * row.ColumnSpacing;
+            testCase.verifyLessThanOrEqual(fixed, st.plotWidth() - 40);
+        end
         function aZAxisChosenInTheListHoldsTheRun(testCase)
             st = phasecont.app.Studio(Visible="off");
             testCase.addTeardown(@() delete(st));
