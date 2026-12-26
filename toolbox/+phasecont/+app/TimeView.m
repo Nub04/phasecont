@@ -14,7 +14,9 @@ classdef TimeView < handle
     % pc-time-period (the line under the plot with the period of the last
     % run of an ODE with two or more variables). pc-time-equilibrium is a
     % line at a marked equilibrium of a one-variable model, solid when it is
-    % stable and dashed when it is not.
+    % stable and dashed when it is not. An ODE with one variable has its
+    % slope field behind the curves (pc-time-field), which the check box
+    % "Slope field" (pc-time-slopes) takes away.
 
     properties (Constant, Access = private)
         % With two or more runs the variables differ by these.
@@ -24,6 +26,11 @@ classdef TimeView < handle
         % A period is shown when the run comes back to within this part of
         % its size, the floor of phasecont.internal.lastReturn.
         CloseEnough = 1e-3
+        % The segments of the slope field along t and along x, and the part
+        % of the distance to the next one that each is long.
+        FieldColumns = 20
+        FieldRows = 15
+        FieldLength = 0.6
     end
 
     properties (Access = private)
@@ -41,6 +48,8 @@ classdef TimeView < handle
         Stopped (1,1) double = 0
         Ends (:,2) double = zeros(0, 2)
         Cut (1,1) logical = false
+        % True while draw sets the limits, which it does not follow.
+        Drawing (1,1) logical = false
     end
 
     methods (Hidden)
@@ -143,6 +152,106 @@ classdef TimeView < handle
     end
 
     methods (Access = private)
+        function drawn(obj)
+            obj.Drawing = false;
+        end
+
+        function limitsChanged(obj)
+            % A zoom or pan: the title follows, and the slope field covers
+            % what is now in view.
+            obj.retitle();
+            if obj.Drawing || ~isfield(obj.Ui, "Axes") || ~isvalid(obj.Ui.Axes)
+                return
+            end
+            ax = obj.Ui.Axes;
+            old = findobj(ax, "Tag", "pc-time-field");
+            if ~isempty(old)
+                delete(old);
+                h = obj.drawField(ax.XLim, ax.YLim);
+                uistack(h, "bottom");
+            end
+        end
+
+        function [xr, yr] = fieldRange(obj, runs)
+            % The limits of the plot with a slope field: the times of the
+            % runs, or 0 to T, and their values with the equilibria, or the
+            % x range of the window.
+            p = obj.Plane;
+            if isempty(runs)
+                T = p.runTime();
+                if isempty(T)
+                    T = 1;
+                end
+                xr = [0 T];
+                if p.Direction == "Backward"
+                    xr = [-T 0];
+                end
+                yr = p.Window(1:2);
+                return
+            end
+            t = cellfun(@(r) [min(r.T) max(r.T)], runs, UniformOutput = false);
+            t = vertcat(t{:});
+            xr = [min(t(:, 1)) max(t(:, 2))];
+            if ~(xr(2) > xr(1))
+                xr = xr(1) + [0 1];
+            end
+            yr = obj.cutLimits(runs, 1);
+            if ~isempty(yr)
+                return
+            end
+            v = cellfun(@(r) r.X(:, 1), runs, UniformOutput = false);
+            v = [vertcat(v{:}); p.lineEquilibria().'];
+            v = v(isfinite(v));
+            if isempty(v)
+                yr = p.Window(1:2);
+                return
+            end
+            yr = [min(v) max(v)];
+            margin = 0.08 * diff(yr);
+            if ~(margin > 1e-9 * max(1, max(abs(yr))))
+                margin = max(1, max(abs(yr))) / 2;
+            end
+            yr = yr + [-margin margin];
+        end
+
+        function h = drawField(obj, xr, yr)
+            % Short lines with the slope of the solutions at the points of a
+            % grid over [xr] by [yr]. They are as long in pixels as each
+            % other; a point where f is not a number has none.
+            p = obj.Plane;
+            m = p.Model;
+            ax = obj.Ui.Axes;
+            nt = obj.FieldColumns;
+            nx = obj.FieldRows;
+            step = [diff(xr) / nt, diff(yr) / nx];
+            t = xr(1) + ((1:nt) - 0.5) * step(1);
+            u = yr(1) + ((1:nx).' - 0.5) * step(2);
+            if m.Autonomous
+                F = repmat(reshape(m.rhs(u.', p.Params), [], 1), 1, nt);
+            else
+                F = zeros(nx, nt);
+                % One call for each column, since rhs takes one time.
+                for k = 1:nt
+                    F(:, k) = reshape(m.rhs(u.', p.Params, t(k)), [], 1);
+                end
+            end
+            pix = ax.InnerPosition(3:4);
+            if any(pix < 50)
+                pix = [400 300];
+            end
+            per = pix ./ [diff(xr) diff(yr)];
+            angle = atan2(per(2) * F, per(1) * ones(nx, nt));
+            half = obj.FieldLength / 2 * min(pix ./ [nt nx]);
+            hx = half * cos(angle) / per(1);
+            hy = half * sin(angle) / per(2);
+            [tc, uc] = meshgrid(t, u);
+            keep = isfinite(angle);
+            X = [tc(keep) - hx(keep), tc(keep) + hx(keep), nan(nnz(keep), 1)].';
+            Y = [uc(keep) - hy(keep), uc(keep) + hy(keep), nan(nnz(keep), 1)].';
+            h = line(ax, X(:), Y(:), Color = [0.55 0.55 0.55], LineWidth = 0.75, ...
+                Tag = "pc-time-field", PickableParts = "none");
+        end
+
         function showPeriod(obj)
             % The period of the last run of the plane, by the rule that
             % starts a limit cycle from a run (phasecont.internal.lastReturn).
@@ -156,6 +265,9 @@ classdef TimeView < handle
             label.Visible = shown;
             label.Text = '';
             label.Tooltip = '';
+            if obj.Ui.Slopes.Visible
+                obj.Ui.Grid.RowHeight{3} = obj.FootHeight;
+            end
             runs = p.ownRuns();
             if ~shown || isempty(runs)
                 return
@@ -266,16 +378,22 @@ classdef TimeView < handle
             ui.Period.Layout.Row = 3;
             ui.Period.Layout.Column = 2;
             ui.Grid = g;
+            ui.Slopes = uicheckbox(g, Text = "Slope field", Value = true, Tag = "pc-time-slopes", ...
+                Visible = "off", ValueChangedFcn = @(~, ~) obj.draw());
+            ui.Slopes.Layout.Row = 3;
+            ui.Slopes.Layout.Column = 1;
             obj.Ui = ui;
             obj.Names = strings(1, 0);
             % A zoom or pan can take the marks out of view or bring them in.
-            addlistener(ui.Axes, "XLim", "PostSet", @(~, ~) obj.retitle());
-            addlistener(ui.Axes, "YLim", "PostSet", @(~, ~) obj.retitle());
+            addlistener(ui.Axes, "XLim", "PostSet", @(~, ~) obj.limitsChanged());
+            addlistener(ui.Axes, "YLim", "PostSet", @(~, ~) obj.limitsChanged());
             addlistener(ui.Axes, "XLimMode", "PostSet", @(~, ~) obj.retitle());
             addlistener(ui.Axes, "YLimMode", "PostSet", @(~, ~) obj.retitle());
         end
 
         function draw(obj)
+            obj.Drawing = true;
+            free = onCleanup(@() obj.drawn());
             p = obj.Plane;
             ax = obj.Ui.Axes;
             list = obj.Ui.List;
@@ -293,7 +411,7 @@ classdef TimeView < handle
             end
             chosen = string(list.Value);
             at = find(ismember(vars, chosen));
-            delete(findobj(ax, "-regexp", "Tag", "^pc-time-(series|stop|empty|equilibrium)$"));
+            delete(findobj(ax, "-regexp", "Tag", "^pc-time-(series|stop|empty|equilibrium|field)$"));
             runs = p.Items(cellfun(@(c) isa(c, "phasecont.Trajectory"), p.Items));
             % With two or more runs the color says which run, the line
             % style which variable.
@@ -312,6 +430,18 @@ classdef TimeView < handle
             ax.XLimMode = "auto";
             ax.YLimMode = "auto";
             colors = ax.ColorOrder;
+            % The slope field goes under the curves, so it is drawn first,
+            % over limits that are known before they are.
+            slopes = ~m.IsMap && ~m.IsDelay && isscalar(vars);
+            obj.Ui.Slopes.Visible = slopes;
+            obj.Ui.Slopes.Tooltip = "Short lines with the slope " + vars(1) + "' at each point. " ...
+                + "Every solution follows them.";
+            xr = [];
+            yr = [];
+            if slopes && obj.Ui.Slopes.Value && ~isempty(at)
+                [xr, yr] = obj.fieldRange(runs);
+                obj.drawField(xr, yr);
+            end
             stopped = 0;
             % A tip template for each curve costs time, so the curves of a
             % held slider have none: they get theirs when it is let go.
@@ -359,6 +489,11 @@ classdef TimeView < handle
             limits = obj.cutLimits(runs, at);
             if ~isempty(limits)
                 ax.YLim = limits;
+            end
+            if ~isempty(xr)
+                % The segments reach to the edges and are not to widen them.
+                ax.XLim = xr;
+                ax.YLim = yr;
             end
             obj.Stopped = stopped;
             obj.Ends = ends;

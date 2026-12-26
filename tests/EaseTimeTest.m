@@ -155,5 +155,64 @@ classdef EaseTimeTest < matlab.unittest.TestCase
             testCase.showTime(st);
             testCase.verifyEmpty(findobj(st.Figure, "Tag", "pc-time-equilibrium"));
         end
+
+        % ---- the slope field ----
+
+        function theSlopeFieldHasTheSlopesOfTheModel(testCase)
+            for text = [testCase.Forced1 testCase.Cubic]
+                [st, p] = testCase.open(text);
+                p.addTrajectory(0.5, 0);
+                testCase.showTime(st);
+                box = testCase.one(st, "pc-time-slopes");
+                testCase.verifyTrue(logical(box.Visible));
+                testCase.verifyTrue(box.Value);
+                h = testCase.one(st, "pc-time-field");
+                x = reshape(h.XData, 3, []);
+                y = reshape(h.YData, 3, []);
+                testCase.verifyGreaterThan(size(x, 2), 100);
+                t = mean(x(1:2, :), 1);
+                u = mean(y(1:2, :), 1);
+                slope = (y(2, :) - y(1, :)) ./ (x(2, :) - x(1, :));
+                if p.Model.Autonomous
+                    want = u - u.^3;
+                else
+                    want = -u + sin(t);
+                end
+                testCase.verifyEqual(atan(slope), atan(want), AbsTol = 1e-6);
+                % The segments stay inside the limits of the runs.
+                ax = testCase.one(st, "pc-time-axes");
+                run = p.Items{1};
+                testCase.verifyEqual(ax.XLim, [0 run.T(end)], AbsTol = 1e-9);
+                testCase.verifyGreaterThanOrEqual(min(y(:)), ax.YLim(1));
+                testCase.verifyLessThanOrEqual(max(y(:)), ax.YLim(2));
+                % The box takes it away and brings it back.
+                box.Value = false;
+                box.ValueChangedFcn(box, struct());
+                testCase.verifyEmpty(findobj(st.Figure, "Tag", "pc-time-field"));
+                box.Value = true;
+                box.ValueChangedFcn(box, struct());
+                testCase.verifyNumElements(findobj(st.Figure, "Tag", "pc-time-field"), 1);
+            end
+        end
+
+        function theSlopeFieldFollowsAZoom(testCase)
+            [st, p] = testCase.open(testCase.Cubic);
+            p.addTrajectory(0.5, 0);
+            testCase.showTime(st);
+            ax = testCase.one(st, "pc-time-axes");
+            ax.XLim = [100 110];
+            h = testCase.one(st, "pc-time-field");
+            testCase.verifyGreaterThanOrEqual(min(h.XData), 100);
+            testCase.verifyLessThanOrEqual(max(h.XData), 110);
+        end
+
+        function twoVariablesHaveNoSlopeField(testCase)
+            [st, p] = testCase.open(testCase.Center);
+            p.addTrajectory(1, 0);
+            testCase.showTime(st);
+            testCase.verifyEmpty(findobj(st.Figure, "Tag", "pc-time-field"));
+            box = findobj(st.Figure, "Tag", "pc-time-slopes");
+            testCase.verifyFalse(logical(box.Visible));
+        end
     end
 end
