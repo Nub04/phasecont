@@ -9,7 +9,7 @@ lines = "  " + head;
 for k = 1:size(rows, 1)
     lines(end+1) = "    " + pad(rows(k, 1), 12) + " " + rows(k, 2); %#ok<AGROW>
 end
-lines(end+1) = "    (properties(" + class_ + ") lists all properties)";
+lines(end+1) = "    (properties " + class_ + " lists all properties)";
 lines = regexprep(lines, "[\r\n]+", " ");
 fprintf("%s\n\n", phasecont.internal.displayText(strjoin(lines, newline)));
 end

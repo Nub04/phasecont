@@ -145,6 +145,19 @@ classdef EaseDisplayTest < matlab.unittest.TestCase
             testCase.shown(s.br);
             testCase.shown(s.tr);
         end
+        function theHintOfTheDisplayIsACommandThatRuns(testCase)
+            m = testCase.model("par a=1" + newline + "x'=a-x" + newline + "init x=1");
+            p = phasecont.equilibrium(m, 1);
+            br = phasecont.continuation(m, p, Free = "a", MaxSteps = 3);
+            tr = phasecont.simulate(m, 1, [0 1]);
+            for object = {m, p, br, tr}
+                out = testCase.shown(object{1});
+                command = regexp(out, "properties[\s(]*phasecont\.\w+\)?", "match", "once");
+                listed = string(evalc(command));
+                testCase.verifySubstring(listed, class(object{1}));
+                testCase.verifySubstring(listed, "Model");
+            end
+        end
     end
 
     methods
