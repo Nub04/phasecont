@@ -165,4 +165,13 @@ fn every_stop_on_an_error_says_what_the_engine_knows() {
     assert!(calls.starts_with("recursion limit: a call of f"), "{calls}");
     let timed = read("par a=1\nx'=a-x+sin(t)\ndone\n", ep);
     assert!(timed.contains("depends on t"), "{timed}");
+    // A singular matrix past the first point stops the branch. The engine's sentence, that the
+    // matrix is singular to working precision, says no more than the name of the stop.
+    assert_eq!(
+        read(
+            "par a=1\nx'=a-abs(x)\ndone\n",
+            r#"{"type":"EP","free":"a","options":{"bounds":[-1,3],"direction":-1,"hmax":0.1}}"#
+        ),
+        "Singular []"
+    );
 }

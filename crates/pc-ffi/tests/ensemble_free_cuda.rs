@@ -192,7 +192,10 @@ fn free_during_a_compile_returns_at_once_and_keeps_the_kernel() {
     let third = start(big, 5);
     wait_done(third);
     let compile = began.elapsed();
-    println!("the big kernel was ready after {compile:?}");
+    println!(
+        "the big kernel was ready after {compile:?}; then {}",
+        process()
+    );
     assert_eq!(kernel_compiles(), 3, "one compile for each kernel");
     free(third);
     for model in [big, new, kept] {
