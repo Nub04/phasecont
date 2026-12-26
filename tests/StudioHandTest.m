@@ -372,6 +372,21 @@ classdef StudioHandTest < matlab.unittest.TestCase
             testCase.verifyEqual(extractBefore(testCase.pointNames(st), " "), ["P1" "P2" "P3"]);
         end
 
+        function aNewPointDoesNotTakeANameAcrossTheScaleOfAnotherState(testCase)
+            % x runs to 1e6 and y to 0.004: a point at y = 0.004 is not the
+            % one that was at y = 0.001.
+            [st, p] = testCase.open("x'=x*(1e6-x)/1e6" + newline ...
+                + "y'=-(y-0.001)*(y-0.004)*1e3" + newline ...
+                + "@ xlo=-1e5,xhi=1.1e6,ylo=0,yhi=0.002" + newline + "done" + newline);
+            low = testCase.pointNames(st);
+            testCase.assertNumElements(low, 2, join(low, ", "));
+            p.setWindow([-1e5 1.1e6 0.003 0.005]);
+            high = testCase.pointNames(st);
+            testCase.assertNumElements(high, 2, join(high, ", "));
+            testCase.verifyEmpty(intersect(extractBefore(low, " "), extractBefore(high, " ")), ...
+                join(low, ", ") + " then " + join(high, ", "));
+        end
+
         function aPointThatIsAloneStaysP1(testCase)
             [st, p] = testCase.open("par a=2" + newline + "x'=y" + newline ...
                 + "y'=a-x-y" + newline + "done" + newline);

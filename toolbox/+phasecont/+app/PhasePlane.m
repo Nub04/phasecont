@@ -8588,7 +8588,8 @@ function [num, mem, memNum] = sameNumbers(old, oldNum, new, reserve)
 % NUM is the number in the name of each row of NEW: a row that lies near a
 % row of OLD takes its number, each other the smallest number that no row of
 % NEW has. The first column is the kind of the point, which must be equal.
-% Near is within a quarter of the spread of the points in every variable.
+% Near is within a quarter, in every variable, of the spread of the points or
+% of the largest value of the variable where that is more.
 % With RESERVE the rows of OLD that none took keep their numbers, so that a
 % point of a window that left them out does not take one: MEM and MEMNUM are
 % the rows of NEW and, after them, those rows, at most 64, the ones that were
@@ -8604,7 +8605,7 @@ if ~isempty(old)
     both = [old; new];
     scale = max(max(both, [], 1) - min(both, [], 1), max(abs(both), [], 1));
     % A variable that is rounding residue of 0 at every point.
-    scale = max(scale, 1e-6 * max(scale));
+    scale = max(scale, 1e-12 * max(scale));
     scale(scale == 0) = 1;
     D = zeros(size(old, 1), n);
     for i = 1:size(old, 1)
