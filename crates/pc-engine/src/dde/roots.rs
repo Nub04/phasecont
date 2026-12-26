@@ -1186,10 +1186,10 @@ struct Unread {
     block: Vec<f64>,
 }
 
-/// `sum_k a_k x_k` and the sum of the moduli of its terms.
-fn dot_terms(a: &[f64], x: &[f64]) -> (f64, f64) {
-    a.iter().zip(x).fold((0.0, 0.0), |(v, s), (a, x)| {
-        let t = a * x;
+/// `sum_k a_k x_k` over the columns `k` of `at`, and the sum of the moduli of its terms.
+fn dot_at(a: &[f64], x: &[f64], at: &[usize]) -> (f64, f64) {
+    at.iter().fold((0.0, 0.0), |(v, s), &k| {
+        let t = a[k] * x[k];
         (v + t, s + t.abs())
     })
 }
@@ -1217,10 +1217,27 @@ fn unread(p: &LinearDde) -> Option<Unread> {
         .collect();
     let mut pivot = found.pivot;
     pivot.sort_unstable();
+    // Vector `i` is 0 outside the pivot states and `free[i]`, so a product with it has these terms
+    // only: the others are 0 times a finite entry, which changes no bit of either sum. In a model
+    // that is read through a few states this is most of the work. The rows of every `A_j` are
+    // finite, as `read_rows` took each of them in; `A_0` is looked at here.
+    let finite = p.a0.iter().all(|v| v.is_finite());
+    let width = if finite { pivot.len() + 1 } else { d };
+    let mut columns = Vec::with_capacity(free.len() * width);
+    for &f in &free {
+        if finite {
+            let before = pivot.partition_point(|&c| c < f);
+            columns.extend_from_slice(&pivot[..before]);
+            columns.push(f);
+            columns.extend_from_slice(&pivot[before..]);
+        } else {
+            columns.extend(0..d);
+        }
+    }
     for (_, a) in &p.delays {
         for row in a.chunks(d) {
-            for v in &basis {
-                let (value, terms) = dot_terms(row, v);
+            for (v, at) in basis.iter().zip(columns.chunks(width)) {
+                let (value, terms) = dot_at(row, v, at);
                 if !is_rounding(value, terms) {
                     return None;
                 }
@@ -1229,8 +1246,8 @@ fn unread(p: &LinearDde) -> Option<Unread> {
     }
     let k = free.len();
     let mut block = vec![0.0; k * k];
-    for (j, v) in basis.iter().enumerate() {
-        let (w, t): (Vec<f64>, Vec<f64>) = p.a0.chunks(d).map(|row| dot_terms(row, v)).unzip();
+    for (j, (v, at)) in basis.iter().zip(columns.chunks(width)).enumerate() {
+        let (w, t): (Vec<f64>, Vec<f64>) = p.a0.chunks(d).map(|row| dot_at(row, v, at)).unzip();
         for &c in &pivot {
             let (mut value, mut terms) = (w[c], t[c]);
             for (i, &f) in free.iter().enumerate() {
@@ -2307,6 +2324,37 @@ mod tests {
         assert_eq!(whole.roots.len(), split.roots.len(), "{:?}", whole.roots);
         for (x, y) in whole.roots.iter().zip(&split.roots) {
             assert!((x.re - y.re).hypot(x.im - y.im) <= 1e-12, "{x:?} {y:?}");
+        }
+    }
+
+    // Two states are read, through one delayed entry, and six are not: every product with a
+    // basis vector is formed over three columns of eight, with the bits of the full sum.
+    #[test]
+    fn the_block_of_a_split_off_part_has_the_bits_of_the_full_products() {
+        let d = 8;
+        let mut a0 = vec![0.0; d * d];
+        for r in 0..d {
+            for c in 0..d {
+                if (r < 2) == (c < 2) || (r >= 2 && c < 2) {
+                    a0[r * d + c] = 0.1 + 1.0 / (1 + r + 3 * c) as f64;
+                }
+            }
+        }
+        let mut a1 = vec![0.0; d * d];
+        a1[1] = 0.7;
+        let p = LinearDde {
+            dim: d,
+            a0,
+            delays: vec![(1.0, a1)],
+        };
+        let u = unread(&p).unwrap();
+        assert_eq!(u.pivot, [0, 1]);
+        for (j, v) in u.basis.iter().enumerate() {
+            for (i, &f) in u.free.iter().enumerate() {
+                let full: f64 = (0..d).fold(0.0, |s, c| s + p.a0[f * d + c] * v[c]);
+                let block = u.block[i * u.free.len() + j];
+                assert_eq!(block.to_bits(), full.to_bits(), "{i} {j}");
+            }
         }
     }
 }
