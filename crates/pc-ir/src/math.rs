@@ -320,24 +320,41 @@ const SMALLEST_PRODUCT: f64 = f64::from_bits((1023 - 969) << 52);
 const LARGEST_PRODUCT: f64 = f64::from_bits((1023 + 1020) << 52);
 
 /// Whether `x` is at or above node `k` of a table of `n = npts - 1` segments on `[lo, hi]`,
-/// `hi > lo`: the sign of `n (x - lo) - k (hi - lo)`, without rounding. It is `false`, so that
-/// the segment of the quotient stays, where a product leaves the range in which every step here
-/// is exact.
+/// `hi > lo`: the sign of `n (x - lo) - k (hi - lo)`, without rounding.
+///
+/// Where a product of that sum leaves the range in which every step is exact, all three are
+/// first multiplied by one power of two, which keeps the sign and brings the largest of them
+/// to 2^970. It is `false`, so that the segment of the quotient stays, where that does not
+/// help: a value would lose digits, or they are too far apart for one scale.
+#[cold]
+#[inline(never)]
+fn reaches(x: f64, lo: f64, hi: f64, npts: usize, k: usize) -> bool {
+    let (n, k) = (npts.saturating_sub(1) as f64, k as f64);
+    exact_sign(x, lo, hi, n, k)
+        .or_else(|| {
+            let shift = 970_i32.saturating_sub(libm::ilogb(x.abs().max(lo.abs()).max(hi.abs())));
+            let scaled = |v: f64| {
+                let w = libm::scalbn(v, shift);
+                (libm::scalbn(w, shift.saturating_neg()) == v).then_some(w)
+            };
+            exact_sign(scaled(x)?, scaled(lo)?, scaled(hi)?, n, k)
+        })
+        .unwrap_or(false)
+}
+
+/// [`reaches`] for values whose products are all in range, else `None`.
 ///
 /// The sum `n x + (k - n) lo - k hi` is kept as doubles that do not overlap, one term added at
 /// a time (the expansions and GROW-EXPANSION of J. R. Shewchuk, "Adaptive Precision
 /// Floating-Point Arithmetic and Fast Robust Geometric Predicates", Discrete and Computational
 /// Geometry 18, 1997); the largest part that is not zero has the sign of the sum.
-#[cold]
-#[inline(never)]
-fn reaches(x: f64, lo: f64, hi: f64, npts: usize, k: usize) -> bool {
-    let (n, k) = (npts.saturating_sub(1) as f64, k as f64);
+fn exact_sign(x: f64, lo: f64, hi: f64, n: f64, k: f64) -> Option<bool> {
     let mut parts = [0.0_f64; 6];
     let mut len = 0_usize;
     for (a, b) in [(n, x), (k - n, lo), (-k, hi)] {
         let h = a * b;
         if h != 0.0 && !(SMALLEST_PRODUCT..=LARGEST_PRODUCT).contains(&h.abs()) {
-            return false;
+            return None;
         }
         // The rounding error of the product, then the product.
         for mut s in [libm::fma(a, b, -h), h] {
@@ -353,11 +370,13 @@ fn reaches(x: f64, lo: f64, hi: f64, npts: usize, k: usize) -> bool {
             len = len.saturating_add(1);
         }
     }
-    parts
-        .iter()
-        .rev()
-        .find(|e| **e != 0.0)
-        .is_none_or(|e| *e > 0.0)
+    Some(
+        parts
+            .iter()
+            .rev()
+            .find(|e| **e != 0.0)
+            .is_none_or(|e| *e > 0.0),
+    )
 }
 
 /// Segment index, node position, step and the two end values for `x`.

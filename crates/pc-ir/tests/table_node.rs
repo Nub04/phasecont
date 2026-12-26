@@ -173,22 +173,52 @@ fn a_node_whose_distance_from_the_left_end_rounds_takes_the_right_segment() {
 }
 
 #[test]
-fn ends_at_the_limits_of_a_double_keep_the_segment_of_the_quotient() {
-    // Products that overflow, and errors of products that are no doubles.
-    for (npts, hi) in [(101_usize, 1.0e307), (15, 1.0e-300), (15, 1.0e308)] {
-        let mut t = vec![npts as f64, 0.0, hi];
+fn ranges_near_the_limits_of_a_double_take_the_exact_segment_too() {
+    // There the products of the exact comparison overflow, or their errors are no doubles.
+    let (mut checked, mut moved) = (0, 0);
+    for (npts, lo, hi) in [
+        (101_usize, 0.0, 1.0e307),
+        (15, 0.0, 1.0e308),
+        (101, -5.0e307, 5.0e307),
+        (15, 0.0, 1.0e-300),
+        (101, 1.0e-300, 2.0e-300),
+        (15, 0.0, 1.0e-320),
+    ] {
+        let mut t = vec![npts as f64, lo, hi];
         t.extend((0..npts).map(|i| (i * i) as f64));
         let n = (npts - 1) as f64;
         for node in 0..npts {
-            let near = node as f64 / n * hi;
-            for steps in -2..=2 {
+            let near = lo + node as f64 * ((hi - lo) / n);
+            for steps in -4..=4 {
                 let x = floats_away(near, steps);
-                let (v, s, _) = by_quotient(&t, x);
+                let (v, s, i) = by_quotient(&t, x);
+                let Some(up) = at_or_above(x, lo, hi, npts as i128 - 1, i as i128 + 1) else {
+                    continue;
+                };
+                // A table whose step is no normal number has lost its digits already.
+                if !((hi - lo) / n).is_normal() {
+                    continue;
+                }
+                checked += 1;
+                let (v, s) = if up && i < npts - 2 {
+                    moved += 1;
+                    (value_of(&t, i + 1, x), slope_of(&t, i + 1))
+                } else {
+                    (v, s)
+                };
                 assert_eq!(table_slope(&t, x).to_bits(), s.to_bits(), "{hi:e} {x:e}");
                 assert_eq!(table(&t, x).to_bits(), v.to_bits(), "{hi:e} {x:e}");
             }
         }
     }
+    assert!(checked > 2000 && moved > 0, "{checked} {moved}");
+}
+
+#[test]
+fn an_end_far_smaller_than_the_other_does_not_hide_a_node() {
+    // Node 7 of 15 points on [-1e-300, 9] lies below 4.5 by half of 1e-300.
+    let t = squares(15, -1.0e-300, 9.0);
+    assert_eq!(table_slope(&t, 4.5).to_bits(), slope_of(&t, 7).to_bits());
 }
 
 /// The lookup as it was before the node rule: the segment of the rounded quotient.
