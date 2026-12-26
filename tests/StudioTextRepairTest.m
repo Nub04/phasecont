@@ -153,6 +153,37 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "1 steps"), st.Status);
         end
 
+        function otherCountsOfOneReadAsOne(testCase)
+            st = testCase.open("par a=1" + newline + "x'=a-x");
+            r = st.Runner;
+            r.setState(1);
+            r.setSteps(3);
+            testCase.startButton(st);
+            testCase.verifyError(@() r.pickSpecial(7, 1), "phasecont:app:badPoint");
+            try
+                r.pickSpecial(7, 1);
+            catch err
+                testCase.verifySubstring(err.message, "There is 1 branch");
+            end
+            file = testCase.folder() + "/one.pcsession.json";
+            st.saveSession(file);
+            st.openSession(file);
+            testCase.verifyFalse(contains(st.Status, "1 branches"), st.Status);
+        end
+
+        function oneMemberIsOneMember(testCase)
+            st = testCase.open(testCase.Decay);
+            E = st.Ensembler;
+            E.setT(1);
+            E.setGrid(1);
+            E.setPrecision("double");
+            E.start();
+            testCase.verifyFalse(contains(st.Status, "1 members"), st.Status);
+            testCase.assertTrue(E.waitRun(60));
+            testCase.verifySubstring(st.Status, "1 member ");
+            testCase.verifyFalse(contains(st.Status, "1 members"), st.Status);
+        end
+
     end
 
     methods

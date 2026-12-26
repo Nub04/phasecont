@@ -252,7 +252,7 @@ classdef EnsemblePanel < handle
             obj.Busy = true;
             obj.Studio.claimBusy("ensemble");
             obj.refreshControls();
-            obj.setStatus(sprintf("Ensemble running: %d members.", size(x0, 2)) + obj.droppedText());
+            obj.setStatus("Ensemble running: " + memberCount(size(x0, 2)) + "." + obj.droppedText());
             obj.startTimer();
         end
 
@@ -756,6 +756,9 @@ classdef EnsemblePanel < handle
             t = "";
             if obj.Dropped > 0
                 t = sprintf(" %d grid points of the window had no model coordinates and were dropped.", obj.Dropped);
+                if obj.Dropped == 1
+                    t = " 1 grid point of the window had no model coordinates and was dropped.";
+                end
             end
         end
 
@@ -799,8 +802,8 @@ classdef EnsemblePanel < handle
             obj.draw();
             obj.fillTable();
             lab = res.Label;
-            text = sprintf("Ensemble: %d members on %s (%s), %s precision, %.1f s.", ...
-                res.Members, lab.Backend, lab.Device, lab.Precision, toc(obj.Started));
+            text = sprintf("Ensemble: %s on %s (%s), %s precision, %.1f s.", ...
+                memberCount(res.Members), lab.Backend, lab.Device, lab.Precision, toc(obj.Started));
             nOk = nnz(res.Status == "ok");
             text = text + sprintf(" %d ended ok.", nOk);
             text = text + obj.droppedText();
@@ -1082,5 +1085,13 @@ function v = meanOrDash(x)
 v = mean(x, "omitnan");
 if isnan(v)
     v = '-';
+end
+end
+
+function text = memberCount(n)
+% "1 member" or "N members".
+text = sprintf("%d members", n);
+if n == 1
+    text = "1 member";
 end
 end

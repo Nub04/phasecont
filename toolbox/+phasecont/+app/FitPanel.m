@@ -201,8 +201,12 @@ classdef FitPanel < handle
             clear release
             obj.fillTable();
             obj.draw();
-            obj.setStatus(sprintf("Fit: cost %.6g after %d iterations, stop %s%s.", ...
-                r.Cost, r.Iterations, r.Stop, convergedText(r)) ...
+            said = sprintf("Fit: cost %.6g after %d iterations, stop %s%s.", ...
+                r.Cost, r.Iterations, r.Stop, convergedText(r));
+            if r.Iterations == 1
+                said = replace(said, "after 1 iterations", "after 1 iteration");
+            end
+            obj.setStatus(said ...
                 + obj.apartText() + obj.shortText() + obj.lineText() + obj.outsideText());
         end
 
