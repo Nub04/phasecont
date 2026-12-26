@@ -26,7 +26,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::ast::{BinaryOp, Expr, Ident, MarkovLine, Model, StmtKind, UnaryOp, Unsupported};
-use crate::builtins::{Status, builtin, yields_to_model};
+use crate::builtins::{Status, builtin, xppaut_keeps, xppaut_word, yields_to_model};
 use crate::diag::{Code, Diagnostic, MAX_DIAGNOSTICS, Sink, with_summary};
 use crate::parser::expr::{PORTABILITY, QUOTE_MAX, clip};
 use crate::parser::stmt::UNSUPPORTED_SUM_OF;
@@ -576,20 +576,30 @@ impl<'a> Checker<'a> {
             self.report(RESERVED_NAME, name.span, message, Vec::new());
             return;
         }
-        if yields_to_model(name.key()) {
+        // A parameter `hom_bcs` gets no warning, as probe `hom-bcs-name` pins it.
+        if xppaut_keeps(name.key()) && !(kind == SymbolKind::Parameter && name.key() == "hom_bcs") {
             // XPPAUT 8.5.2 refuses every other declaration of the name, but loads a file
-            // with such an `aux` quantity and only reports it (measured 2026-12-24).
+            // with such an `aux` quantity and only reports it (measured 2026-12-24 and 26).
+            let builtin = yields_to_model(name.key());
+            let what = if builtin {
+                format!("has a builtin `{}`", name.text)
+            } else {
+                format!("keeps the name `{}` for itself", name.text)
+            };
             let message = if kind == SymbolKind::Aux {
+                let formulas = if builtin {
+                    format!("; a formula that calls `{}` means the builtin", name.text)
+                } else {
+                    String::new()
+                };
                 format!(
-                    "XPPAUT 8.5.2 has a builtin `{0}` and reports this aux quantity as a \"duplicate \
-                     name\", though it loads the file; a formula that calls `{0}` means the builtin",
-                    name.text
+                    "XPPAUT 8.5.2 {what} and reports this aux quantity as a \"duplicate name\", \
+                     though it loads the file{formulas}"
                 )
             } else {
                 format!(
-                    "XPPAUT 8.5.2 has a builtin `{}` and refuses this name (\"is a duplicate name\"); \
-                     PhaseCont uses the model's own. Give it another name to load the file in XPPAUT",
-                    name.text
+                    "XPPAUT 8.5.2 {what} and refuses this name (\"is a duplicate name\"); \
+                     PhaseCont uses the model's own. Give it another name to load the file in XPPAUT"
                 )
             };
             self.report(PORTABILITY, name.span, message, Vec::new());
@@ -805,6 +815,15 @@ impl<'a> Checker<'a> {
                 let note = (first.span, "the first one is here".to_string());
                 self.report(DUPLICATE_NAME, p.span, message, vec![note]);
             } else {
+                if xppaut_word(p.key()) {
+                    let message = format!(
+                        "XPPAUT 8.5.2 keeps the name `{}` for itself and refuses a function \
+                         argument of that name; give the argument another name to load the file \
+                         in XPPAUT",
+                        p.text
+                    );
+                    self.report(PORTABILITY, p.span, message, Vec::new());
+                }
                 group.push(p);
             }
         }

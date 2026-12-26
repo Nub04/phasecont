@@ -49,3 +49,29 @@ fn a_global_line_is_named_as_an_event_that_is_not_run() {
     let found = refusals("wiener w\nv'=-v+w\ndone\n");
     assert_eq!(found[0].0, "the model is for simulation only");
 }
+
+/// The front end adds its sentence about noise terms where the message says
+/// that the model has noise as well as events.
+#[test]
+fn a_global_line_beside_noise_names_both() {
+    for (src, noise) in [
+        ("wiener w\nv'=-v+w\nglobal 1 v-0.5 {v=0}\ndone\n", true),
+        (
+            "markov z 2\n{0} {1}\n{1} {0}\nv'=1-v+z\nglobal 1 v-0.5 {v=0}\ndone\n",
+            true,
+        ),
+        ("v'=1-v\nglobal 1 v-0.5 {v=0}\ndone\n", false),
+    ] {
+        let found = refusals(src);
+        let (message, _) = &found[0];
+        assert!(
+            message.contains("PhaseCont does not run global events"),
+            "{message}"
+        );
+        assert_eq!(
+            message.contains("simulation only and has noise"),
+            noise,
+            "{src:?}: {message}"
+        );
+    }
+}

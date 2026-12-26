@@ -1,0 +1,9 @@
+# name-end-fixed: Can a fixed quantity be named end (XPPAUT 8.5.2)?
+# xpp: error
+# pc: ODE0013
+x'=0
+x(0)=3
+end=9
+aux v=end
+@ total=0,dt=1
+done

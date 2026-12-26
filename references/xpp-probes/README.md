@@ -265,6 +265,15 @@ In the status column, "matches" means PhaseCont agrees with XPPAUT (same value, 
 | `name-11` | Can a single 11-character parameter be used in a formula? | `par abcdefghijk=5`, `aux v=abcdefghijk` | error (no output) | ODE0013 warning, XPPAUT 8.0 rejects this | PhaseCont choice |
 | `name-arg1-outside` | What does arg1 read as outside a function? | `arg1` | 0 | ODE0050 error, `arg1` outside a function | PhaseCont choice |
 | `name-t-outside` | What does t read as in an aux at t=0? | `t` | 0 | no diagnostic; computes 0 | matches |
+| `name-set-par` | Can a parameter be named `set` (XPPAUT 8.5.2)? | `par set=9` | error (no output, "duplicate name") | ODE0013 warning, the model's own name | PhaseCont choice |
+| `name-sum-state` | Can a variable be named `sum` (XPPAUT 8.5.2)? | `sum'=0` | error (no output) | ODE0013 warning | PhaseCont choice |
+| `name-of-par` | Can a parameter be named `of` (XPPAUT 8.5.2)? | `par of=9` | error (no output) | ODE0013 warning | PhaseCont choice |
+| `name-end-fixed` | Can a fixed quantity be named `end` (XPPAUT 8.5.2)? | `end=9` | error (no output) | ODE0013 warning | PhaseCont choice |
+| `name-hom-bcs-fixed` | Can a fixed quantity be named `hom_bcs` (XPPAUT 8.5.2)? | `hom_bcs=9` | error (no output); the same for a variable, a number, a function and its argument | ODE0013 warning (none for a parameter, `hom-bcs-name`) | PhaseCont choice |
+| `name-ishift-par` | Can a parameter be named `ishift` (XPPAUT 8.5.2)? | `par ishift=9` | error (no output) | ODE0013 warning | PhaseCont choice |
+| `name-arg10-par` | Can a parameter be named `arg10` (XPPAUT 8.5.2)? | `par arg10=9` | error (no output); the same for `arg11` to `arg20`, not for `arg21` | ODE0013 warning | PhaseCont choice |
+| `name-set-formal` | Can a function argument be named `set` (XPPAUT 8.5.2)? | `f(set)=set+2` | error ("Illegal syntax"); the same for `sum`, `of`, `end`, `ishift`, not for `arg10` | ODE0013 warning | PhaseCont choice |
+| `name-aux-set` | Does XPPAUT 8.5.2 load an aux quantity named `set`? | `aux set=3` | 3 (loads, reports a duplicate name) | ODE0013 warning; computes 3 | matches |
 | `num-dot-exp` | Is 1.e2 a number? | `1.e2` | 100 | no diagnostic; computes 100 | matches |
 | `num-exp-dot` | Is 1e2.5 accepted? | `1e2.5` | error (no output) | ODE0001 error, malformed number | matches |
 | `num-exp-plus` | Is 1e+2 a number? | `1e+2` | 100 | no diagnostic; computes 100 | matches |
@@ -373,8 +382,12 @@ In the status column, "matches" means PhaseCont agrees with XPPAUT (same value, 
 | `set-repeat` | Which of two sets of one name runs (XPPAUT 8.5.2)? | `set s {a=5}`, `set s {b=7}`, `-internset 0 -uset s` | a=5 b=7 (both, in file order) | both are listed | matches |
 | `set-earlier` | Are the sets above the named one applied in a batch run (XPPAUT 8.5.2)? | `set u {a=9,b=9}`, `set t {a=8}`, `set s {b=6}`, `-internset 0 -uset t` | a=8 b=9 (u, then t) | each block is listed for itself | matches |
 | `set-repeat-apart` | Is a set between two sets of the named one applied (XPPAUT 8.5.2)? | `set s {a=5}`, `set t {b=7}`, `set s {a=7}`, `-internset 0 -uset s` | a=7 b=7 (all three) | each block is listed for itself | matches |
-| `set-semicolon-blank` | Is a semicolon after a blank a separator in a set (XPPAUT 8.5.2)? | `set s {a=5 ; b=7}` | a=5 b=7 | ODE0020 error | PhaseCont choice (the reader is unchanged) |
-| `set-lead-comma` | May a set start with a comma (XPPAUT 8.5.2)? | `set s {, a=5}` | a=5 | ODE0020 error | PhaseCont choice (the reader is unchanged) |
+| `set-semicolon-blank` | Is a semicolon after a blank a separator in a set (XPPAUT 8.5.2)? | `set s {a=5 ; b=7}` | a=5 b=7 | a=5 b=7 | matches |
+| `set-lead-comma` | May a set start with a comma (XPPAUT 8.5.2)? | `set s {, a=5}` | a=5 | a=5 | matches |
+| `set-double-separator` | Are two separators in a row read in a set (XPPAUT 8.5.2)? | `set s {a=5,, ;b=7}` | a=5 b=7 | a=5 b=7 | matches |
+| `set-end-separator` | May separators stand before the closing brace of a set (XPPAUT 8.5.2)? | `set s {a=5;b=7 ; ,}` | a=5 b=7 | a=5 b=7 | matches |
+| `set-tab-separator` | Are tabs around the separators of a set passed over (XPPAUT 8.5.2)? | `set s {<tab>,a=5<tab>;<tab>,b=7<tab>}` | a=5 b=7 | a=5 b=7 | matches |
+| `set-trailing-separator` | May separators follow the closing brace of a set (XPPAUT 8.5.2)? | `set s {a=5} ;,` | a=5 (it reads nothing after the brace) | a=5; other text after the brace stays ODE0021 | PhaseCont choice |
 
 ## Notes
 

@@ -125,6 +125,23 @@ pub fn yields_to_model(key: &str) -> bool {
     matches!(key, "besseli" | "besselis")
 }
 
+/// True for the words, not builtins here, that XPPAUT 8.5.2 keeps for itself: it refuses a file
+/// that declares one ("is a duplicate name") or has one as a function argument.
+pub fn xppaut_word(key: &str) -> bool {
+    matches!(key, "set" | "sum" | "of" | "end" | "ishift" | "hom_bcs")
+}
+
+/// True for a name that PhaseCont reads as the model's own and XPPAUT 8.5.2 refuses to see
+/// declared, except by an `aux` line, which it reports and loads (measured 2026-12-26, probes
+/// `name-*`): [`xppaut_word`], the builtins of [`yields_to_model`] and `arg10` to `arg20`.
+pub fn xppaut_keeps(key: &str) -> bool {
+    yields_to_model(key)
+        || xppaut_word(key)
+        || key
+            .strip_prefix("arg")
+            .is_some_and(|n| n.len() == 2 && n.parse::<u8>().is_ok_and(|n| (10..=20).contains(&n)))
+}
+
 /// The builtin with the lower-case name `key`.
 pub fn builtin(key: &str) -> Option<&'static Builtin> {
     BUILTINS.iter().find(|b| b.name == key)

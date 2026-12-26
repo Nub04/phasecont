@@ -1,0 +1,8 @@
+# name-sum-state: Can a variable be named sum (XPPAUT 8.5.2)?
+# xpp: error
+# pc: ODE0013
+sum'=0
+sum(0)=3
+aux v=sum
+@ total=0,dt=1
+done

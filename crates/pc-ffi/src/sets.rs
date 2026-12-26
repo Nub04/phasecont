@@ -1,15 +1,14 @@
 //! The `set name {a=1, b=2}` blocks of a model, as `model_info` lists them.
 //!
-//! The reader keeps the entries as text. This module reads them as XPPAUT 8.5.2
-//! does in a batch run (probes `set-*` in `references/xpp-probes/`): blanks,
-//! commas and semicolons separate entries, an entry with a blank next to `=` is
-//! ignored, and so is one that only a tab separates from the entry before. It
-//! differs where XPPAUT reads the number at the front of a text and takes any
+//! The reader keeps the entries as text and marks those that XPPAUT 8.5.2 does
+//! not read in a batch run (probes `set-*` in `references/xpp-probes/`): one with
+//! a blank next to `=`, and one that only a tab separates from the entry before.
+//! It differs where XPPAUT reads the number at the front of a text and takes any
 //! other text as 0: here only a whole number gives a value.
 
 use std::collections::HashMap;
 
-use pc_ode::{Model, SourceMap, StmtKind};
+use pc_ode::{Model, StmtKind};
 use serde_json::{Value, json};
 
 /// One `set` block, with its entries in file order.
@@ -29,9 +28,8 @@ struct Entry {
     value: Option<f64>,
 }
 
-/// The `set` blocks of the expanded model, in file order. `map` holds the text the
-/// spans of the statements point into.
-pub(crate) fn read(model: &Model, map: &SourceMap) -> Vec<SetBlock> {
+/// The `set` blocks of the expanded model, in file order.
+pub(crate) fn read(model: &Model) -> Vec<SetBlock> {
     model
         .statements
         .iter()
@@ -40,18 +38,10 @@ pub(crate) fn read(model: &Model, map: &SourceMap) -> Vec<SetBlock> {
                 return None;
             };
             let mut out = Vec::with_capacity(entries.len());
-            // Where the entry before ends, and whether a `;` is its last byte.
-            let mut before: Option<(usize, bool)> = None;
             for e in entries {
-                let source = map.text(e.span.file);
-                let between = |from: usize, to: usize| source.get(from..to).unwrap_or("");
-                let glued = before.is_some_and(|(end, semicolon)| {
-                    !semicolon && !between(end, e.name.span.start()).contains([' ', ',', ';'])
-                });
-                let spaced = between(e.name.span.end(), e.value_span.start()).contains(' ');
                 let mut pieces = e.value.split(';');
                 if let Some(first) = pieces.next() {
-                    out.push(entry(&e.name.text, first, !glued && !spaced));
+                    out.push(entry(&e.name.text, first, !e.spaced));
                 }
                 for piece in pieces {
                     if let Some((n, text)) = piece.split_once('=')
@@ -60,7 +50,6 @@ pub(crate) fn read(model: &Model, map: &SourceMap) -> Vec<SetBlock> {
                         out.push(entry(n, text, true));
                     }
                 }
-                before = Some((e.value_span.end(), e.value.ends_with(';')));
             }
             Some(SetBlock {
                 name: name.text.to_string(),

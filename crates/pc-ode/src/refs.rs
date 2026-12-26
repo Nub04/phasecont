@@ -10,7 +10,7 @@ use std::collections::HashSet;
 
 use crate::Expanded;
 use crate::ast::{Expr, Ident, MarkovLine, Model, RawAssign, StmtKind, Unsupported, Value};
-use crate::builtins::{builtin, yields_to_model};
+use crate::builtins::{builtin, xppaut_keeps, yields_to_model};
 use crate::check::{ModelInfo, SymbolKind, arg_number, reserved_reason};
 use crate::diag::{Diagnostic, Severity};
 use crate::lexer::{TokenKind, lex, lex_file};
@@ -452,7 +452,15 @@ fn refused_name(new: &str) -> Option<String> {
             "`{new}` is a builtin function; choose another name"
         ));
     }
-    reserved_reason(&key).map(|why| format!("`{new}` {why}; choose another name"))
+    if let Some(why) = reserved_reason(&key) {
+        return Some(format!("`{new}` {why}; choose another name"));
+    }
+    xppaut_keeps(&key).then(|| {
+        format!(
+            "XPPAUT 8.5.2 keeps the name `{new}` for itself and refuses a file that declares \
+             it; choose another name"
+        )
+    })
 }
 
 /// The statement of `span`'s file that holds it.

@@ -71,8 +71,8 @@
 //! `Model::suppressed`, which the parser never sets.
 
 use crate::ast::{
-    BinaryOp, Comment, Entry, Expr, Ident, Index, IndexOp, MarkovLine, Model, OdeForm, RawAssign,
-    Stmt, StmtKind, UnaryOp, Value,
+    BinaryOp, Comment, Entry, Expr, Ident, Index, IndexOp, MarkovLine, Model, OdeForm, Stmt,
+    StmtKind, UnaryOp, Value,
 };
 
 /// Writes `model` as `.ode` text in the canonical form described in the
@@ -217,11 +217,16 @@ fn stmt(out: &mut String, s: &Stmt) {
             out.push_str(path);
         }
         StmtKind::Set { name, entries } => {
-            out.push_str(&format!(
-                "set {} {{{}}}",
-                ident(name),
-                raw_assigns(entries, ",")
-            ));
+            // An entry that XPPAUT does not read stays written so that it
+            // does not read it.
+            let entries: Vec<String> = entries
+                .iter()
+                .map(|a| {
+                    let eq = if a.spaced { " =" } else { "=" };
+                    format!("{}{eq}{}", ident(&a.name), a.value)
+                })
+                .collect();
+            out.push_str(&format!("set {} {{{}}}", ident(name), entries.join(",")));
         }
         StmtKind::Global {
             sign,
@@ -335,14 +340,6 @@ fn entry_list(out: &mut String, keyword: &str, entries: &[Entry]) {
     out.push_str(keyword);
     out.push(' ');
     out.push_str(&entries.join(","));
-}
-
-fn raw_assigns(entries: &[RawAssign], sep: &str) -> String {
-    let entries: Vec<String> = entries
-        .iter()
-        .map(|a| format!("{}={}", ident(&a.name), a.value))
-        .collect();
-    entries.join(sep)
 }
 
 fn ident(id: &Ident) -> String {

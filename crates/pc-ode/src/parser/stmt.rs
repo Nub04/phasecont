@@ -2003,15 +2003,23 @@ impl StmtParser<'_> {
         Some(self.end_statement(start, StmtKind::Set { name, entries }, false))
     }
 
-    /// The entries of a `set` block, after its `{`.
+    /// The entries of a `set` block, after its `{`. XPPAUT separates them at
+    /// blanks, commas and semicolons, one or many, also before the first one.
+    /// An entry it does not read is marked `spaced`: one with a blank next to
+    /// `=`, and one that only a tab separates from the entry before.
     fn set_entries(&mut self, open: Span, entries: &mut Vec<RawAssign>) {
         loop {
             match self.kind(0) {
                 TokenKind::RBrace => {
+                    // XPPAUT reads nothing after the `}`; separators there
+                    // hide nothing.
                     self.advance();
+                    while matches!(self.kind(0), TokenKind::Comma | TokenKind::Semicolon) {
+                        self.advance();
+                    }
                     return;
                 }
-                TokenKind::Comma if !entries.is_empty() => {
+                TokenKind::Comma | TokenKind::Semicolon => {
                     self.advance();
                     continue;
                 }
@@ -2034,19 +2042,29 @@ impl StmtParser<'_> {
                 return;
             };
             let span = name.span.to(value_span);
+            let blank_eq = self
+                .src(self.span(name.span.end(), value_span.start()))
+                .contains(' ');
+            let tab_only = entries.last().is_some_and(|before| {
+                !before.value.ends_with(';')
+                    && !self
+                        .src(self.span(before.value_span.end(), name.span.start()))
+                        .contains([' ', ',', ';'])
+            });
             entries.push(RawAssign {
                 name,
                 value,
                 value_span,
                 span,
-                spaced: false,
+                spaced: blank_eq || tab_only,
             });
         }
     }
 
     /// A value kept as text: the tokens from here up to a comma, a blank, a
-    /// comment, the line end or (when `in_braces`) a `}`. The first token
-    /// may follow a blank. Returns `None` when there is no value.
+    /// comment, the line end or (when `in_braces`) a `}` or a `;` that the
+    /// next `name=` follows. The first token may follow a blank. Returns
+    /// `None` when there is no value.
     fn raw_value(&mut self, in_braces: bool) -> Option<(String, Span)> {
         let stops = |kind: &TokenKind| {
             ends_line(kind)
@@ -2059,7 +2077,23 @@ impl StmtParser<'_> {
         let start = self.span_at(0).start();
         self.advance();
         while !stops(self.kind(0)) && !self.ends_value(0) {
-            self.advance();
+            if !(in_braces && *self.kind(0) == TokenKind::Semicolon) {
+                self.advance();
+                continue;
+            }
+            // A run of `;` with no blank in it, taken as one step, so that a
+            // long run is read once.
+            let mut run = 1;
+            while *self.kind(run) == TokenKind::Semicolon && !self.blank_at(run) {
+                run += 1;
+            }
+            if !self.blank_at(run)
+                && *self.kind(run) == TokenKind::Name
+                && *self.kind(run + 1) == TokenKind::Eq
+            {
+                break;
+            }
+            self.pos += run;
         }
         let span = self.span(start, self.prev_end(start));
         self.raw.push((span.start(), span.end()));

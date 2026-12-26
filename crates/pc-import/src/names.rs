@@ -9,16 +9,6 @@ use std::collections::HashMap;
 
 use crate::error::{ImportError, Kind, Result};
 
-/// True for a lower-case `key` that PhaseCont reads as a name and XPPAUT 8.5.2 refuses as a
-/// duplicate (measured 2026-12-24): `sum`, `of`, `besseli`, `ishift`, `end` and `arg10` to `arg20`.
-/// The importer keeps these names, so that scripts can still set them, and warns.
-fn xppaut_keeps(key: &str) -> bool {
-    matches!(key, "sum" | "of" | "besseli" | "ishift" | "end")
-        || key
-            .strip_prefix("arg")
-            .is_some_and(|r| r.len() == 2 && r.parse::<u8>().is_ok_and(|n| (10..=20).contains(&n)))
-}
-
 /// The internal key for the time variable. It cannot be a source name, so a species called `t`
 /// never reads as time.
 pub const TIME: &str = "\u{1}time";
@@ -118,7 +108,7 @@ impl Namer {
                 ),
             ));
         }
-        if xppaut_keeps(&key) {
+        if pc_ode::builtins::xppaut_keeps(&key) {
             self.warnings.push(format!(
                 "XPPAUT 8.5.2 reserves the name `{name}` and refuses the file; PhaseCont reads it. \
                  Rename it to run the file in XPPAUT"

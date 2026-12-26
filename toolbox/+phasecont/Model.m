@@ -777,9 +777,7 @@ classdef Model < handle & matlab.mixin.CustomDisplay
                 if text == ""
                     text = file + ": " + string(msg);
                 end
-                if contains(text, "for simulation only") && ~contains(text, "global events")
-                    text = text + ". PhaseCont has no noise terms yet (XPPAUT runs them).";
-                end
+                text = phasecont.internal.noiseNote(text);
                 phasecont.internal.displayError("phasecont:engine:model", "%s", text);
             end
             aot = phasecont.Model.emptyAotInfo();

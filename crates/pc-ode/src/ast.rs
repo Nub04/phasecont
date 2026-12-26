@@ -458,7 +458,8 @@ pub struct RawAssign {
     pub span: Span,
     /// True for an `@` entry with a blank or tab around `=`. XPPAUT 8.0
     /// ignores such an entry, and the parser warns about it (ODE0025).
-    /// Always false in a `set` block.
+    /// In a `set` block: true for an entry XPPAUT does not read (see
+    /// `set_entries` in the parser).
     pub spaced: bool,
 }
 

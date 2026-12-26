@@ -198,7 +198,7 @@ fn parse_inline(text: String) -> Outcome {
             result: Err(Error::Model(msg)),
         };
     }
-    let mut sets = sets::read(&loaded.expanded, &map);
+    let mut sets = sets::read(&loaded.expanded);
     drop(map);
     let result = match lower_either(&loaded.expanded, &loaded.info) {
         Ok(ir) => {

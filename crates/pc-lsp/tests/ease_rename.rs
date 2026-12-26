@@ -481,3 +481,30 @@ fn an_unknown_method_and_bad_parameters_still_get_errors() {
         );
     }
 }
+
+#[test]
+fn a_name_is_renamed_on_set_lines_with_blanks_and_semicolons() {
+    for set in [
+        "set s {a=1 ; b=2}",
+        "set s {;a=1;b=2}",
+        "set s {, a=1, ;b=2}",
+        "set s {a=1;;b=2 ;}",
+        "set s {a =1 ;b=2}",
+    ] {
+        let got = renamed(&format!("par a=1, |b=2\nx'=a*x+b\n{set}\ndone\n"), "rate");
+        let want = format!(
+            "par a=1, rate=2\nx'=a*x+rate\n{}\ndone\n",
+            set.replace('b', "rate")
+        );
+        assert_eq!(got.as_deref(), Ok(want.as_str()), "{set}");
+    }
+}
+
+/// A name that the reader reports as one XPPAUT refuses is not given by a rename.
+#[test]
+fn a_rename_to_a_name_that_xppaut_keeps_is_refused() {
+    for new in ["set", "Sum", "of", "end", "ishift", "arg10", "hom_bcs"] {
+        refused("par |a=1\nx'=-a*x\ndone\n", new, "XPPAUT 8.5.2");
+        refused("f(|u)=u\nx'=-f(x)\ndone\n", new, "XPPAUT 8.5.2");
+    }
+}
