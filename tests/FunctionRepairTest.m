@@ -232,21 +232,32 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(r.Estimate, 2, "RelTol", 1e-3);
         end
 
-        function aShortTrianglePulseMadeWithMaxThatLeavesTheHeightWrongIsSaid(testCase)
-            % max makes a corner, which the solver can step over as a jump.
-            % The fit ended at a = 2.97 and a = 2.14 without a word.
+        function aPulseBetweenTheDataTimesThatIsSteppedOverIsSaid(testCase)
+            % No step of the fit ends at the start of the pulse, so the check
+            % with tighter tolerances can step over it too. The fit kept a
+            % wrong height, its start value even, without a word.
             t = (0.1:0.1:3).';
-            for w = [3e-4 1e-3]                % half width
-                c = 1.0537 + w;
-                m = testCase.model("par a=2" + newline + "x'=-x+a*max(0,1-abs(t-" ...
-                    + compose("%.17g", c) + ")/" + compose("%.17g", w) + ")" + newline ...
-                    + "init x=1" + newline + "done" + newline);
-                % After the pulse; no data time is inside it.
-                Y = exp(-t) + 2 * (2 * cosh(w) - 2) / w * exp(-(t - c)) .* (t > c);
-                r = testCase.verifyWarning(@() testCase.fitOf(m, 1, struct(a = 3), t, Y, "a", ...
-                    "Observe", "x", "Rtol", 1e-6, "Atol", 1e-9), "phasecont:fit:inaccurate", ...
-                    "width " + w);
-                testCase.verifyGreaterThan(abs(r.Estimate - 2), 0.1, "width " + w);
+            cases = [1e-4 1.5; 1e-4 3; 3e-4 1.5; 3e-4 3];   % width, start
+            for i = 1:size(cases, 1)
+                [m, Y] = testCase.pulse(1.0537, cases(i, 1), t);
+                fit = @(varargin) testCase.fitOf(m, 1, struct(a = cases(i, 2)), t, Y, "a", ...
+                    "Observe", "x", varargin{:});
+                testCase.quiet("phasecont:fit:stoppedShort");
+                r = testCase.verifyWarning(@() fit("Rtol", 1e-6, "Atol", 1e-9), ...
+                    "phasecont:fit:inaccurate", "case " + i);
+                testCase.verifyGreaterThan(abs(r.Estimate - 2), 0.2, "case " + i);
+                testCase.verifySubstring(strjoin(r.Warnings), "Give Dt instead", "case " + i);
+                % What the warning says to do finds the height.
+                r = testCase.verifyWarningFree(@() fit("Dt", 1e-5, "MaxSteps", 5e5), "case " + i);
+                testCase.verifyEqual(r.Estimate, 2, "RelTol", 5e-2, "case " + i);
+            end
+            % Here the fit saw the pulse and its estimate is right, but the
+            % check with tighter tolerances stepped over it.
+            for right = [1.0537 5e-4 1.5; 1.2345 3e-4 2.6].'    % start, width, a0
+                [m, Y] = testCase.pulse(right(1), right(2), t);
+                r = testCase.verifyWarningFree(@() testCase.fitOf(m, 1, struct(a = right(3)), ...
+                    t, Y, "a", "Observe", "x", "Rtol", 1e-6, "Atol", 1e-9), "width " + right(2));
+                testCase.verifyEqual(r.Estimate, 2, "RelTol", 1e-2, "width " + right(2));
             end
         end
 
@@ -269,6 +280,24 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
                     "phasecont:fit:stoppedShort", mat2str(tols.'));
                 testCase.verifyFalse(contains(strjoin(r.Warnings), "far from the best ones for"), ...
                     mat2str(tols.'));
+            end
+        end
+
+        function aShortTrianglePulseMadeWithMaxThatLeavesTheHeightWrongIsSaid(testCase)
+            % max makes a corner, which the solver can step over as a jump.
+            % The fit ended at a = 2.97 and a = 2.14 without a word.
+            t = (0.1:0.1:3).';
+            for w = [3e-4 1e-3]                % half width
+                c = 1.0537 + w;
+                m = testCase.model("par a=2" + newline + "x'=-x+a*max(0,1-abs(t-" ...
+                    + compose("%.17g", c) + ")/" + compose("%.17g", w) + ")" + newline ...
+                    + "init x=1" + newline + "done" + newline);
+                % After the pulse; no data time is inside it.
+                Y = exp(-t) + 2 * (2 * cosh(w) - 2) / w * exp(-(t - c)) .* (t > c);
+                r = testCase.verifyWarning(@() testCase.fitOf(m, 1, struct(a = 3), t, Y, "a", ...
+                    "Observe", "x", "Rtol", 1e-6, "Atol", 1e-9), "phasecont:fit:inaccurate", ...
+                    "width " + w);
+                testCase.verifyGreaterThan(abs(r.Estimate - 2), 0.1, "width " + w);
             end
         end
 
