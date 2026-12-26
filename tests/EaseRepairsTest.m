@@ -120,6 +120,9 @@ classdef EaseRepairsTest < matlab.unittest.TestCase
             testCase.verifySubstring(string(ax.Title.String), "stopped early");
             ax.XLim = [0 tr.T(end) * 1.1];
             testCase.verifySubstring(string(ax.Title.String), "(x)");
+            ax.XLim = [0 tr.T(end) / 2];
+            ax.XLimMode = "auto";
+            testCase.verifySubstring(string(ax.Title.String), "(x)");
         end
 
         function aPointKeepsItsNameAfterAStartValueChanged(testCase)

@@ -173,6 +173,8 @@ classdef TimeView < handle
             % A zoom or pan can take the marks out of view or bring them in.
             addlistener(ui.Axes, "XLim", "PostSet", @(~, ~) obj.retitle());
             addlistener(ui.Axes, "YLim", "PostSet", @(~, ~) obj.retitle());
+            addlistener(ui.Axes, "XLimMode", "PostSet", @(~, ~) obj.retitle());
+            addlistener(ui.Axes, "YLimMode", "PostSet", @(~, ~) obj.retitle());
         end
 
         function draw(obj)
@@ -294,8 +296,17 @@ classdef TimeView < handle
             end
             t = obj.Ends(:, 1);
             y = obj.Ends(:, 2);
-            if any(isfinite(y) & t >= ax.XLim(1) & t <= ax.XLim(2) ...
-                    & y >= ax.YLim(1) & y <= ax.YLim(2))
+            % Limits that MATLAB chooses hold all the data, and until the
+            % plot is drawn they still read as the limits of before. Only a
+            % zoom or pan is asked.
+            seen = isfinite(y);
+            if ax.XLimMode == "manual"
+                seen = seen & t >= ax.XLim(1) & t <= ax.XLim(2);
+            end
+            if ax.YLimMode == "manual"
+                seen = seen & y >= ax.YLim(1) & y <= ax.YLim(2);
+            end
+            if any(seen)
                 head = head + " (x)";
             end
             if obj.Cut
