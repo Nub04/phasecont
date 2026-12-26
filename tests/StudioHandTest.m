@@ -244,6 +244,16 @@ classdef StudioHandTest < matlab.unittest.TestCase
                 ["x = r cos(th)" "y = r sin(th)"]);
         end
 
+        % ---- a delay model ----
+
+        function theDelaySentenceHasNoEngineText(testCase)
+            err = MException("phasecont:engine:badArg", "The model has delay terms, and " ...
+                + "simulate is for ODE models and maps. For a delay model use " ...
+                + "phasecont.continuation with Roots = struct(N = ..., ReMin = ...).");
+            testCase.verifyEqual(string(phasecont.app.RunPanel.plainError(err)), ...
+                "The model has delay terms, so the plane runs nothing for it: " ...
+                + "start runs in the Run tab.");
+        end
     end
 end
 
