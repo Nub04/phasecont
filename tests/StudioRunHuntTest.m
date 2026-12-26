@@ -136,8 +136,10 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
             res = phasecont.session.replay(file);
             testCase.verifyTrue(all([res.Pass]));
             % A branch of a session file keeps no run to repeat.
-            [st2, r2] = testCase.open(testCase.Cascade);
+            st2 = testCase.open(testCase.Cascade);
             st2.openSession(file);
+            % The session brings its own runner.
+            r2 = st2.Runner;
             testCase.assertNumElements(r2.Branches, 5, st2.Status);
             testCase.clickBp(r2, 3, 0.5);
             testCase.verifySubstring(st2.Status, "a session file does not keep how this");
