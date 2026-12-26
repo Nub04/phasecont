@@ -58,6 +58,18 @@ classdef StopReasonTest < matlab.unittest.TestCase
             testCase.verifySubstring(string(msg), "a matrix became singular");
         end
 
+        function aWarningNamesTheOptionsAsMatlabDoes(testCase)
+            % The small term breaks the branch point apart below TolF.
+            m = phasecont.Model.fromSource("par r=1" + newline ...
+                + "x'=9e-11+r*x-x^3" + newline + "init x=1" + newline + "done" + newline);
+            testCase.addTeardown(@() delete(m));
+            [~] = evalc("br = phasecont.continuation(m, 1, Free=""r"", Bounds=[-1 1.5], " ...
+                + "Hmax=0.15, Direction=-1);");
+            w = join(string(br.Warnings), newline);
+            testCase.verifySubstring(w, "run again with TolF = 1e-");
+            testCase.verifyFalse(contains(w, "tol_f"));
+        end
+
         function anotherStopGivesNoReason(testCase)
             m = testCase.model("x'=-x", 1);
             lastwarn("");
