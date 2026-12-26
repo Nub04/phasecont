@@ -216,6 +216,11 @@ classdef RunPanel < handle
         SourceFile (1,1) string = ""
         % The branches of that file as they were loaded, for Copy as script.
         LoadedList (1,:) cell = cell(1, 0)
+        % The parameter values of the box Marks, what they mark on each
+        % branch (cached), and the marks drawn now.
+        Marks (1,:) double = zeros(1, 0)
+        MarkCache (1,:) cell = cell(1, 0)
+        Marked (1,:) cell = cell(1, 0)
         % How often the other points of a branch of F^K were computed.
         ImagesComputed (1,1) double = 0
     end
@@ -915,6 +920,9 @@ classdef RunPanel < handle
                 return
             end
             obj.applyPick(hit);
+            if isfield(hit, "Mark")
+                hit = rmfield(hit, "Mark");
+            end
         end
 
         function pickPoint(obj, branch, index)
@@ -1085,6 +1093,28 @@ classdef RunPanel < handle
     end
 
     methods (Hidden)
+        function setMarks(obj, value)
+            % setMarks(OBJ, V) marks the values V of the parameter on the x
+            % axis on every branch of the diagram (the box Marks); V is a
+            % vector or text such as "0.5 1 1.5", and [] or "" takes the
+            % marks back. A click on a mark moves the plane there.
+            obj.requireIdle();
+            [values, wrong] = readMarks(value);
+            if wrong ~= ""
+                obj.Ui.Marks.Value = char(strjoin(compose("%.15g", obj.Marks), " "));
+                error("phasecont:app:badOption", "Marks takes numbers, such as " ...
+                    + "0.5 1 1.5, and ""%s"" is not one.", wrong);
+            end
+            if isnumeric(value)
+                obj.Ui.Marks.Value = char(strjoin(compose("%.15g", values), " "));
+            else
+                obj.Ui.Marks.Value = char(value);
+            end
+            obj.takeMarks(values);
+            obj.drawAll();
+            obj.setStatus(obj.marksText());
+        end
+
         function deleteBranch(obj, k)
             % deleteBranch(OBJ, K) removes branch K of the diagram (the
             % button Delete branch). A branch that the run of another one
@@ -1217,7 +1247,7 @@ classdef RunPanel < handle
             % differs from the empty box of a new model, and Dir, NTST and
             % NCOL when they differ from +1, 40 and 4.
             s = struct();
-            for f = ["From" "To" "Steps" "More" "RootsN" "ReMin"]
+            for f = ["From" "To" "Steps" "More" "RootsN" "ReMin" "Marks"]
                 text = char(obj.Ui.(f).Value);
                 if ~isempty(text)
                     s.(f) = text;
@@ -1240,7 +1270,7 @@ classdef RunPanel < handle
             obj.requireIdle();
             note = "";
             bad = "Some Run settings of the session were not read. Check the boxes of the Run tab.";
-            names = ["From" "To" "Steps" "More" "RootsN" "ReMin"];
+            names = ["From" "To" "Steps" "More" "RootsN" "ReMin" "Marks"];
             for f = names
                 obj.Ui.(f).Value = '';
             end
@@ -1248,6 +1278,7 @@ classdef RunPanel < handle
             for k = 1:size(kept, 1)
                 obj.Ui.(kept{k, 2}).Value = kept{k, 3};
             end
+            obj.takeMarks(zeros(1, 0));
             if ~isstruct(s) || ~isscalar(s)
                 note = bad;
                 return
@@ -1272,6 +1303,16 @@ classdef RunPanel < handle
                 else
                     note = bad;
                 end
+            end
+            [values, wrong] = readMarks(obj.Ui.Marks.Value);
+            if wrong ~= ""
+                note = bad;
+                obj.Ui.Marks.Value = '';
+                values = zeros(1, 0);
+            end
+            if ~isempty(values)
+                obj.takeMarks(values);
+                obj.drawAll();
             end
         end
 
@@ -2642,6 +2683,154 @@ classdef RunPanel < handle
             end
         end
 
+        function takeMarks(obj, values)
+            obj.Marks = values;
+            obj.MarkCache = cell(1, 0);
+        end
+
+        function found = marksOf(obj, br)
+            % Where the branch BR passes the values of Marks: FOUND has the
+            % points in At and the values at which Newton's method failed in
+            % Failed. An equilibrium is solved at the value, a delay model
+            % interpolated, and a cycle is its nearest computed point.
+            for k = 1:numel(obj.MarkCache)
+                if obj.MarkCache{k}.Br == br
+                    found = obj.MarkCache{k};
+                    return
+                end
+            end
+            at = cell(1, 0);
+            failed = zeros(1, 0);
+            a = br.Alpha(:, 1);
+            cycle = br.Type == "LC";
+            for v = obj.Marks
+                d = a - v;
+                i = find(d(1:end-1) .* d(2:end) < 0 | d(2:end) == 0);
+                if ~isempty(d) && d(1) == 0
+                    i = [1; i]; %#ok<AGROW>
+                end
+                % Steps that pass the value one after another are one mark.
+                if ~isempty(i)
+                    i = i([true; diff(i) > 1]);
+                end
+                for j = i(1:numel(i) * (numel(a) > 1)).'
+                    t = 0;
+                    if d(j + 1) ~= d(j)
+                        t = d(j) / (d(j) - d(j + 1));
+                    end
+                    row = j + (t > 0.5);
+                    m = struct("Value", v, "Row", row, "X", a(row), "State", br.U(row, :), ...
+                        "Point", [], "Cycle", cycle);
+                    if ~cycle
+                        step = br.U(j + 1, :) - br.U(j, :);
+                        x = br.U(j, :) + t * step;
+                        m.X = v;
+                        m.State = x;
+                        if ~obj.Model.IsDelay
+                            p = br.P;
+                            p(br.FreeIndex) = v;
+                            more = cell(1, 0);
+                            if obj.Model.IsMap && br.Iterate > 1
+                                more = {"Iterate", br.Iterate};
+                            end
+                            try
+                                m.Point = phasecont.equilibrium(obj.Model, x.', "Params", p, more{:});
+                                m.State = m.Point.U(:).';
+                            catch
+                                failed(end+1) = v; %#ok<AGROW>
+                                continue
+                            end
+                            % Newton may run off to another equilibrium.
+                            if norm(m.State - x) > norm(step) && ~obj.sameState(x, m.State)
+                                failed(end+1) = v; %#ok<AGROW>
+                                continue
+                            end
+                        end
+                    end
+                    at{end+1} = m; %#ok<AGROW>
+                end
+            end
+            found = struct("Br", br, "At", {at}, "Failed", failed);
+            obj.MarkCache{end+1} = found;
+        end
+
+        function drawMarks(obj, k, br, color)
+            found = obj.marksOf(br);
+            way = obj.cycleAxis();
+            for j = 1:numel(found.At)
+                m = found.At{j};
+                if way == ""
+                    [y, low] = obj.reduce(br, m.State);
+                else
+                    y = br.Period(m.Row);
+                    if way == "frequency"
+                        y = 1 / y;
+                    end
+                    low = NaN;
+                end
+                for v = [y low(~isnan(low))]
+                    line(obj.Ui.Axes, m.X, v, Marker = "d", MarkerSize = 9, LineStyle = "none", ...
+                        LineWidth = 1.5, Color = color, Tag = "pc-diagram-mark", ...
+                        PickableParts = "none", HitTest = "off");
+                    obj.Marked{end+1} = struct("Branch", k, "X", m.X, "Y", v, "Mark", m);
+                end
+            end
+        end
+
+        function text = marksText(obj)
+            % What the box Marks did, for the status line.
+            if isempty(obj.Marks)
+                text = "Marks taken off the diagram.";
+                return
+            end
+            name = obj.DiagramFree;
+            mine = obj.Branches(cellfun(@(b) ~isempty(b.Alpha) && isscalar(b.Free) ...
+                && b.Free == name && any(b.Type == ["EP" "LC"]), obj.Branches));
+            if obj.View ~= "branches"
+                text = "Marks show in the view of the branches, not in a parameter plane.";
+                return
+            elseif isempty(mine)
+                text = "The marks show when a branch is in the diagram.";
+                return
+            end
+            passed = zeros(1, 0);
+            failed = zeros(1, 0);
+            near = strings(1, 0);
+            for k = 1:numel(mine)
+                found = obj.marksOf(mine{k});
+                failed = [failed found.Failed]; %#ok<AGROW>
+                for j = 1:numel(found.At)
+                    m = found.At{j};
+                    passed(end+1) = m.Value; %#ok<AGROW>
+                    if m.Cycle && m.X ~= m.Value
+                        near(end+1) = sprintf("%.6g for %.6g", m.X, m.Value); %#ok<AGROW>
+                    end
+                end
+            end
+            listed = @(v) strjoin(compose("%.6g", v), ", ");
+            text = "";
+            marked = obj.Marks(ismember(obj.Marks, passed));
+            if ~isempty(marked)
+                text = "Marked " + name + " = " + listed(marked) + "; click a mark to move the plane there.";
+            end
+            missed = obj.Marks(~ismember(obj.Marks, [passed failed]));
+            if ~isempty(missed)
+                text = text + " No branch passes " + name + " = " + listed(missed) + ".";
+            end
+            if ~isempty(failed)
+                text = text + " Newton's method failed on a branch at " + name + " = " ...
+                    + listed(unique(failed)) + ", so it has no mark there.";
+            end
+            if ~isempty(near)
+                text = text + " On a branch of cycles a mark is its nearest computed point (" ...
+                    + name + " = " + strjoin(near, ", ") + ").";
+            end
+            if obj.Model.IsDelay && ~isempty(marked)
+                text = text + " The marks of a delay model are interpolated between computed points.";
+            end
+            text = strip(text);
+        end
+
         function askDelete(obj)
             % The Delete branch button: it takes the branch of the last click
             % and asks when that would lose an unsaved branch.
@@ -2979,7 +3168,13 @@ classdef RunPanel < handle
                 Tooltip = "Further options of phasecont.continuation as Name = value pairs; " ...
                 + "a delay cycle takes Floquet = struct(NHist = 12, Count = 4)");
             ui.More.Layout.Row = 7;
-            ui.More.Layout.Column = [2 6];
+            ui.More.Layout.Column = [2 4];
+            lbl(g, 7, 5, "Marks");
+            ui.Marks = uieditfield(g, "text", Tag = "pc-run-marks", Placeholder = "values", ...
+                Tooltip = "Parameter values to mark on each branch, like 0.5 1 1.5; a click on a mark moves the plane there.", ...
+                ValueChangedFcn = @(s, ~) obj.guard(@() obj.setMarks(string(s.Value))));
+            ui.Marks.Layout.Row = 7;
+            ui.Marks.Layout.Column = 6;
             ui.Start = uibutton(g, Text = "Start", Tag = "pc-run-start", ...
                 ButtonPushedFcn = @(~, ~) obj.guard(@() obj.pressStart()));
             ui.Start.Layout.Row = 8;
@@ -3051,7 +3246,7 @@ classdef RunPanel < handle
             ui = obj.Ui;
             idle = ~obj.Busy;
             on = matlab.lang.OnOffSwitchState(idle);
-            for name = ["Use" "Type" "Free" "Direction" "From" "To" "Steps" "More" "State"]
+            for name = ["Use" "Type" "Free" "Direction" "From" "To" "Steps" "More" "State" "Marks"]
                 ui.(name).Enable = on;
             end
             type = obj.Type;
@@ -3867,6 +4062,7 @@ classdef RunPanel < handle
             panned = onCleanup(@() obj.panAnew());
             obj.DrawnAs = [];
             delete(findobj(ax, "-regexp", "Tag", "^pc-diagram-"));
+            obj.Marked = cell(1, 0);
             obj.Drawn = obj.Drawn([]);
             ax.ColorOrderIndex = 1;
             colors = obj.branchColors();
@@ -4541,6 +4737,9 @@ classdef RunPanel < handle
             rx = max(x) - min(x);
             ry = max([hi; lo(~isnan(lo))]) - min([hi; lo(~isnan(lo))]);
             obj.drawSpecials(sp, px, py, rx, ry);
+            if ~isempty(obj.Marks)
+                obj.drawMarks(k, br, color);
+            end
             entry = struct("Index", k, "X", x, "Y", hi, "Lo", lo, ...
                 "SX", px, "SY", py, "SK", (1:numel(sp)).');
             obj.Drawn(end+1) = entry;
@@ -4626,6 +4825,19 @@ classdef RunPanel < handle
             end
             if ~isempty(hit)
                 hit = obj.nextHere(hit, at, sx, sy);
+                return
+            end
+            best = Inf;
+            for j = 1:numel(obj.Marked)
+                m = obj.Marked{j};
+                dist = hypot((m.X - x) * sx, (m.Y - y) * sy);
+                if dist <= obj.SpecialPixels && dist < best
+                    best = dist;
+                    hit = struct("Branch", m.Branch, "Index", m.Mark.Row, "Special", 0, ...
+                        "Label", "", "Mark", m.Mark);
+                end
+            end
+            if ~isempty(hit)
                 return
             end
             best = Inf;
@@ -4731,11 +4943,19 @@ classdef RunPanel < handle
             else
                 k = hit.Index;
                 values = br.Alpha(k, :);
+                mark = [];
+                if isfield(hit, "Mark") && ~hit.Mark.Cycle
+                    mark = hit.Mark;
+                    values = mark.X;
+                end
                 if orbitType
                     [~, orbit] = br.cycle(k);
                     u = orbit(1, :).';
                 else
                     u = br.U(k, :).';
+                    if ~isempty(mark)
+                        u = mark.State.';
+                    end
                 end
             end
             obj.SeedAt = double.empty(1, 0);
@@ -4775,6 +4995,15 @@ classdef RunPanel < handle
             owed = onCleanup(@() obj.payOwed());
             msg = strjoin(compose("%s = %.6g", br.Free(:), values(:)), ", ") + ".";
             msg = strip(msg + " " + pointWords(label));
+            if isfield(hit, "Mark")
+                if hit.Mark.Cycle
+                    msg = msg + sprintf(" A mark: the computed point nearest to %.6g.", hit.Mark.Value);
+                elseif obj.Model.IsDelay
+                    msg = msg + " A mark: the state is interpolated between computed points.";
+                else
+                    msg = msg + " A mark: the equilibrium computed at that value.";
+                end
+            end
             if obj.AlsoHere ~= ""
                 msg = msg + " The " + obj.AlsoHere + " point lies here too: click again for it.";
                 obj.AlsoHere = "";
@@ -4931,7 +5160,9 @@ classdef RunPanel < handle
                 p = br.P;
                 p(br.FreeIndex) = values;
                 pargs = {};
-                if size(br.Eigenvalues, 2) > 0
+                if isfield(hit, "Mark") && ~isempty(hit.Mark.Point)
+                    pargs = {"Eigenvalues", hit.Mark.Point.Eigenvalues};
+                elseif size(br.Eigenvalues, 2) > 0 && ~isfield(hit, "Mark")
                     pargs = {"Eigenvalues", br.Eigenvalues(k, :).'};
                 end
                 seed = phasecont.Point("U", u, "P", p, "Label", "EP", pargs{:}, ...
@@ -5306,6 +5537,32 @@ switch type
         elseif label == "PD"
             text = "the points of twice the period";
         end
+end
+end
+
+function [values, wrong] = readMarks(value)
+% The numbers of VALUE, a vector or a text, each once, and in WRONG the
+% first part that is no finite number, or "".
+wrong = "";
+if isnumeric(value)
+    values = double(value(:).');
+    bad = find(~isfinite(values) | imag(values) ~= 0, 1);
+    if ~isempty(bad)
+        wrong = string(values(bad));
+    end
+else
+    parts = split(string(value), [" " "," ";" "[" "]"]);
+    parts = parts(parts ~= "").';
+    values = str2double(parts);
+    bad = find(~isfinite(values) | imag(values) ~= 0, 1);
+    if ~isempty(bad)
+        wrong = parts(bad);
+    end
+end
+if wrong ~= ""
+    values = zeros(1, 0);
+else
+    values = unique(real(values), "stable");
 end
 end
 

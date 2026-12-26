@@ -332,6 +332,89 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             testCase.verifyTrue(~any(strcmp(testCase.yBox(st).Items, 'period')));
         end
 
+        function aMarkIsDrawnAndAClickOnItMovesThePlaneThere(testCase)
+            st = testCase.open(EaseDiagramTest.Decay);
+            st.Plane.selectPoint(1);
+            r = st.Runner;
+            r.setFree("a");
+            r.setBounds([0.5 3]);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            box = testCase.one(st, "pc-run-marks");
+            box.Value = '1.5 2 7';
+            box.ValueChangedFcn(box, struct());
+            testCase.verifySubstring(st.Status, "Marked a = 1.5, 2 on the diagram");
+            testCase.verifySubstring(st.Status, "No branch passes a = 7.");
+            marks = findobj(testCase.diagramAxes(st), "Tag", "pc-diagram-mark");
+            testCase.assertNumElements(marks, 2);
+            testCase.verifyEqual(sort([marks.XData]), [1.5 2], "AbsTol", 1e-12);
+            hit = r.clickDiagram(1.5, marks([marks.XData] == 1.5).YData);
+            testCase.assertNotEmpty(hit);
+            testCase.verifyEqual(st.Plane.Params(1), 1.5);
+            testCase.verifySubstring(st.Status, "A mark: the equilibrium computed at that value.");
+            testCase.verifyError(@() r.setMarks("1 two"), "phasecont:app:badOption");
+            testCase.verifyEqual(box.Value, '1.5 2 7');
+            r.setMarks([]);
+            testCase.verifyEmpty(findobj(testCase.diagramAxes(st), "Tag", "pc-diagram-mark"));
+            testCase.verifySubstring(st.Status, "Marks taken off");
+        end
+
+        function theMarksOfASessionComeBack(testCase)
+            st = testCase.open(EaseDiagramTest.Decay);
+            st.Plane.selectPoint(1);
+            r = st.Runner;
+            r.setFree("a");
+            r.setBounds([0.5 3]);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            r.setMarks("1.5");
+            file = fullfile(testCase.applyFixture( ...
+                matlab.unittest.fixtures.TemporaryFolderFixture).Folder, "ease.mat");
+            st.saveSession(file);
+            other = testCase.open(EaseDiagramTest.Decay);
+            other.openSession(file);
+            testCase.verifyEqual(other.Runner.Marks, 1.5);
+            testCase.verifyNumElements(findobj(testCase.diagramAxes(other), "Tag", "pc-diagram-mark"), 1);
+        end
+
+        function aMarkOnACycleBranchSaysWhichPointItIs(testCase)
+            st = testCase.open(EaseDiagramTest.Brusselator);
+            st.Plane.selectPoint(1);
+            r = st.Runner;
+            r.setFree("b");
+            r.setBounds([0.5 3]);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            r.pickSpecial(1, find([r.Branches{1}.Specials.Label] == "H", 1));
+            r.setSteps(20);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            lc = r.Branches{end};
+            v = mean(lc.Alpha([10 11]));
+            r.setMarks(v);
+            testCase.verifySubstring(st.Status, "nearest computed point (b = ");
+            marks = findobj(testCase.diagramAxes(st), "Tag", "pc-diagram-mark");
+            testCase.verifyGreaterThanOrEqual(numel(marks), 2);
+            testCase.verifyTrue(all(ismember([marks.XData], [v; lc.Alpha])));
+        end
+
+        function marksOfADelayModelSayThatTheyAreInterpolated(testCase)
+            st = testCase.open("par a=0.5" + newline + "x'=-a*delay(x,1)" + newline ...
+                + "init x=0" + newline + "done" + newline);
+            r = st.Runner;
+            r.setState(0);
+            r.setFree("a");
+            r.setBounds([0.2 1]);
+            r.setRoots(30, -2);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            r.setMarks("0.6");
+            testCase.verifySubstring(st.Status, "interpolated between computed points");
+            marks = findobj(testCase.diagramAxes(st), "Tag", "pc-diagram-mark");
+            testCase.assertNumElements(marks, 1);
+            testCase.verifyEqual(marks.XData, 0.6);
+        end
+
         function atMostTwentyEquilibriaAreFollowedAndTheStatusSaysSo(testCase)
             st = testCase.open("par r=1" + newline + "x'=sin(pi*x)" + newline + "y'=r-y" ...
                 + newline + "init x=1, y=1" + newline + "done" + newline);
