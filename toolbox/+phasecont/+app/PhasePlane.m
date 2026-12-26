@@ -2964,16 +2964,17 @@ classdef PhasePlane < handle
             loose = loose(keep);
         end
 
-        function E = foundRows(app, d, noLine)
-            % The equilibria that the search found, one row each, in the
-            % first D coordinates of the axes; with NOLINE without those
-            % that have a zero eigenvalue, the points of a line.
+        function E = foundRows(app, d, noLine, more)
+            % The equilibria that the search found and those of MORE, one
+            % row each, in the first D coordinates of the axes; with NOLINE
+            % without those that have a zero eigenvalue, the points of a
+            % line.
             E = zeros(0, d);
             idx = app.plottedIndices();
             if app.oneAxis()
                 idx = app.XIndex;
             end
-            for pt = app.AutoEquilibria
+            for pt = [reshape(app.AutoEquilibria, 1, []), more]
                 if noLine && app.zeroRate(pt)
                     continue
                 end
@@ -3013,7 +3014,12 @@ classdef PhasePlane < handle
             % the window on the next press.
             % A line of equilibria runs through every window: its points,
             % counted, would widen the window at each press.
-            E = app.foundRows(size(P, 2), app.notIsolated());
+            % The equilibria of the box count too: a window zoomed far in
+            % found only those inside it.
+            pts = app.equilibriaOfBox(box, zbox);
+            zero = arrayfun(@(pt) app.zeroRate(pt), pts);
+            noLine = app.notIsolated() || nnz(zero) >= app.LineCount;
+            E = app.foundRows(size(P, 2), noLine, pts);
             if ~isempty(P)
                 out = false(size(E, 1), 1);
                 for k = 1:size(P, 2)
@@ -3040,6 +3046,23 @@ classdef PhasePlane < handle
                     if size(P, 2) == 3
                         zw = paddedRange(P(:, 3));
                     end
+            end
+        end
+
+        function pts = equilibriaOfBox(app, w, zw)
+            % The equilibria of the box W and z range ZW of Fit; none when
+            % the window is that box, whose search is on screen already, or
+            % where the search is off, does not apply or fails.
+            pts = phasecont.Point.empty(1, 0);
+            if sameRanges(w, app.Window) && sameRanges(zw, app.ZWindow) ...
+                    || ~app.EquilibriaOn || app.Coordinates ~= "euclidean" ...
+                    || ~app.autoApplicable() || app.Model.IsDelay || app.missingText() ~= ""
+                return
+            end
+            try
+                pts = reshape(app.searchBox(w, zw), 1, []);
+            catch
+                % The box can leave the domain of the model.
             end
         end
 

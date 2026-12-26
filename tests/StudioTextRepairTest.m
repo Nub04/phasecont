@@ -504,6 +504,24 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(st2.Plane.Window(3:4), [-7 7]);
         end
 
+        function aFirstFitFromAZoomGivesTheSameWindow(testCase)
+            st = testCase.open("x'=x-x^3");
+            p = st.Plane;
+            p.clickAt(0.1, 0);
+            testCase.press(st, "pc-fit-window");
+            usual = p.Window;
+            testCase.verifyEqual(usual(1:2), [-1.1 1.1], AbsTol = 0.02);
+            st = testCase.open("x'=x-x^3");
+            p = st.Plane;
+            p.clickAt(0.1, 0);
+            p.setWindow([0.45 0.55 p.Window(3:4)]);
+            testCase.press(st, "pc-fit-window");
+            testCase.verifyEqual(p.Window(1:2), usual(1:2), AbsTol = 1e-9);
+            first = p.Window;
+            testCase.press(st, "pc-fit-window");
+            testCase.verifyEqual(p.Window, first);
+        end
+
     end
 
     methods
