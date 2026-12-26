@@ -17,15 +17,16 @@ use std::ops::Range;
 use crate::dense::{LinalgError, check};
 use crate::scale::times_pow2;
 
-/// Francis steps without a split before the run is given up: 30 for each of 10 rows. A
-/// factor can leave convergence linear, so far more than the two or three of a plain matrix.
+/// Francis steps without a split before the run is given up, 30 rounds of `EXCEPTIONAL_EVERY`.
+/// A factor can leave convergence linear, so far more than the two or three of a plain matrix.
 const STEPS: usize = 300;
 
-/// Every such step takes other shifts, sized by the last two entries under the diagonal of
-/// the product (the exceptional shifts of EISPACK's hqr, `s = |h_{p,p-1}| + |h_{p-1,p-2}|`
-/// at `h_pp + 3s/4` with the product of the two -7s^2/16), which ends the cycle that equal
-/// moduli can hold the shifts in. They are still shifts of the product, so a split that is
-/// nearly reached stays.
+/// Every such step takes other shifts, to end a cycle that equal moduli can hold the usual
+/// ones in: `h_pp + s (7/8 +- i/2)` with `s = |h_{p,p-1}| + |h_{p-1,p-2}|`, from the last two
+/// entries under the diagonal of the product. Any pair that breaks the cycle would do. This one
+/// lies about as far from `h_pp` as `s`, the size of what still couples the block, and off both
+/// axes through `h_pp`, so no symmetry of the eigenvalues about them holds it too. They are
+/// still shifts of the product, so a split that is nearly reached stays.
 const EXCEPTIONAL_EVERY: usize = 10;
 
 /// Where no row has split after twice `EXCEPTIONAL_EVERY` steps, an entry under the diagonal
@@ -333,8 +334,8 @@ impl Periodic {
         let (tr, det) = if exceptional {
             // c and p(hi - 2, 0) are the entries under the diagonal, a and d on it.
             let size = c.abs() + p(hi - 2, 0).abs();
-            let at = (d + 0.75 * size) * w;
-            (2.0 * at, at * at + 0.4375 * (size * w) * (size * w))
+            let at = (d + 0.875 * size) * w;
+            (2.0 * at, at * at + 0.25 * (size * w) * (size * w))
         } else {
             ((a + d) * w, (a * d - b * c) * w * w)
         };
@@ -463,6 +464,11 @@ impl Periodic {
             };
             let mut lo = hi - 1;
             while lo > 0 {
+                // Wilkinson's test of an entry under the diagonal against the two diagonal
+                // entries beside it, as Ahues and Tisseur state it ("A new deflation criterion
+                // for the QR algorithm", LAPACK Working Note 122, 1997, (1.2), with eps = 2^-52
+                // where they write u). Where both are 0 the largest entry that the factor
+                // started with stands for them, as the norm does in their (1.1).
                 let beside = self.at(last, lo - 1, lo - 1).abs() + self.at(last, lo, lo).abs();
                 let beside = if beside > 0.0 { beside } else { size };
                 if self.at(last, lo, lo - 1).abs() <= (f64::EPSILON * beside).max(stalled) {
@@ -927,5 +933,74 @@ mod tests {
         let b = balanced(&a, 2);
         assert!((0.5..2.0).contains(&(b[1] / b[2])), "{b:?}");
         assert!((b[1] * b[2] - 1.0).abs() < 1e-15, "{b:?}");
+    }
+
+    /// The usual shifts of a signed cycle are both 0 and leave it as it is, so it splits by
+    /// the exceptional shifts only. Its eigenvalues are the n-th roots of its sign.
+    #[test]
+    fn a_cycle_ends_by_the_exceptional_shifts() {
+        let mut rng = Rng(3);
+        for n in 3..=12 {
+            for sign in [1.0, -1.0] {
+                let mut cycle = vec![0.0; n * n];
+                (0..n)
+                    .for_each(|i| cycle[(i + 1) % n + n * i] = if i + 1 < n { 1.0 } else { sign });
+                let one: Vec<f64> = (0..n * n)
+                    .map(|e| f64::from(u8::from(e % n == e / n)))
+                    .collect();
+                for count in [1, 2, 7, 40] {
+                    // A reflector at every joint leaves the product similar to the cycle.
+                    let joints: Vec<Vec<f64>> = (0..count)
+                        .map(|_| {
+                            let v: Vec<f64> = (0..n).map(|_| rng.unit()).collect();
+                            let vv: f64 = v.iter().map(|x| x * x).sum();
+                            (0..n * n)
+                                .map(|e| one[e] - 2.0 * v[e % n] * v[e / n] / vv)
+                                .collect()
+                        })
+                        .collect();
+                    for turned in [false, true] {
+                        let mut f = Vec::new();
+                        for j in 0..count {
+                            let d = if j == 0 { &cycle } else { &one };
+                            if turned {
+                                f.extend(mul(&mul(&joints[(j + 1) % count], d, n), &joints[j], n));
+                            } else {
+                                f.extend_from_slice(d);
+                            }
+                        }
+                        let got = product_eigenvalues(&f, n).unwrap();
+                        for k in 0..n {
+                            let turn = if sign > 0.0 { 0.0 } else { 0.5 };
+                            let a = std::f64::consts::TAU * (k as f64 + turn) / n as f64;
+                            let near = got
+                                .iter()
+                                .map(|g| (g.0 - a.cos()).hypot(g.1 - a.sin()))
+                                .fold(f64::INFINITY, f64::min);
+                            assert!(near <= 1e-12, "n {n} sign {sign} count {count}: {got:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn equal_moduli_with_both_signs_end() {
+        use Mu::*;
+        let right = std::f64::consts::FRAC_PI_2;
+        for r in [1.0, 3.0] {
+            finds(&[Real(r), Real(-r), Pair(r, right)], 0.0, 1e-9);
+            finds(
+                &[Pair(r, 0.3), Pair(r, right), Pair(r, 2.8), Real(-r)],
+                0.0,
+                1e-9,
+            );
+            finds(
+                &[Real(r), Real(r), Real(-r), Real(-r), Pair(r, 1.0)],
+                0.0,
+                1e-9,
+            );
+        }
     }
 }
