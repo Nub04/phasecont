@@ -1,6 +1,7 @@
 classdef EaseEditorHintsTest < matlab.unittest.TestCase
-    % Tests sentences of the LaTeX tab of phasecont.app.Studio: counts of
-    % one. The windows are hidden.
+    % Tests sentences of the model editor and the LaTeX tab of
+    % phasecont.app.Studio: formula lines in the OK line, counts of one, and
+    % a window that was read from a .fig file. The windows are hidden.
 
     methods (TestClassSetup)
         function addToolbox(testCase)
@@ -38,9 +39,38 @@ classdef EaseEditorHintsTest < matlab.unittest.TestCase
                 fileattrib(char(stub), "+x");
             end
         end
+
+        function ed = typed(testCase, equations)
+            st = testCase.window();
+            ed = st.Editor;
+            ed.setEquations(equations);
+            testCase.assertTrue(ed.check(), ed.Status);
+        end
     end
 
     methods (Test)
+        function theOkLineNamesAFormulaLine(testCase)
+            ed = testCase.typed(["x' = y"; "y = -4*x"]);
+            testCase.verifySubstring(ed.Status, ...
+                "y is a formula, not a variable; for an equation write y' = ....");
+        end
+
+        function theOkLineNamesEveryFormulaLineOfAMap(testCase)
+            ed = testCase.typed(["x(t+1) = r + s"; "r = x^2"; "s = 2*x"]);
+            testCase.verifySubstring(ed.Status, "r, s are formulas, not variables; " ...
+                + "for an equation write r(t+1) = ..., s(t+1) = ....");
+        end
+
+        function aModelWithoutAFormulaSaysNothingOfOne(testCase)
+            ed = testCase.typed(["x' = -x"; "y' = x - y"]);
+            testCase.verifyFalse(contains(ed.Status, "formula"));
+            % A number alone is a constant, which another sentence says.
+            ed.setEquations(["x' = -k*x"; "k = 2"]);
+            testCase.verifyTrue(ed.check(), ed.Status);
+            testCase.verifyFalse(contains(ed.Status, "formula"));
+            testCase.verifySubstring(ed.Status, "fixed constant");
+        end
+
         function oneErrorIsCountedAsOne(testCase)
             stub = testCase.stubWithOneError();
             app = phasecont.app.LatexStudio(Visible = "off", Executable = stub);

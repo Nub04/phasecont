@@ -571,7 +571,8 @@ classdef ModelEditor < handle
                     + strjoin(typed.names + " = " + compose("%g", typed.values), ", ") + ".";
             end
             if app.Tab == "Equations"
-                status = status + constantNote(app.lines(app.Ui.Eq), m.Variables);
+                status = status + constantNote(app.lines(app.Ui.Eq), m.Variables) ...
+                    + formulaNote(app.lines(app.Ui.Eq), m.Variables);
             end
             status = status + caseNote(app.formulaNames(), [m.Variables m.Parameters]);
             app.setStatus(status);
@@ -2207,6 +2208,40 @@ elseif ~isempty(fixed)
     note = note + " " + strjoin(fixed, ", ") ...
         + " are fixed constants; put them in Parameters to get sliders.";
 end
+end
+
+function note = formulaNote(lines, variables)
+% A line y = -4*x on the Equations tab is a formula: y is no variable. Name
+% such lines, and say what an equation looks like. A line with a number
+% alone is the business of constantNote.
+note = "";
+names = strings(1, 0);
+plain = phasecont.internal.plainEquations(lines);
+for line = reshape(string(plain), 1, [])
+    if ~isempty(regexpi(line, '^\s*d(one)?\s*(#.*)?$', "once"))
+        break
+    end
+    tok = regexp(line, '^\s*([A-Za-z_]\w*)\s*=\s*(.*)$', "tokens", "once");
+    if isempty(tok) || any(strcmpi(variables, tok{1})) || ~isempty(regexp(tok{2}, ...
+            '^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*;?\s*(?:#.*)?$', "once"))
+        continue
+    end
+    names(end+1) = string(tok{1}); %#ok<AGROW>
+end
+if isempty(names)
+    return
+end
+left = names + "'";
+index = mapIndex(lines);
+if index ~= ""
+    left = names + "(" + index + "+1)";
+end
+what = " is a formula, not a variable";
+if numel(names) > 1
+    what = " are formulas, not variables";
+end
+note = " " + strjoin(names, ", ") + what + "; for an equation write " ...
+    + strjoin(left + " = ...", ", ") + ".";
 end
 
 function note = caseNote(names, declared)
