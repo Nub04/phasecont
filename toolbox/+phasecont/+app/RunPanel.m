@@ -559,7 +559,8 @@ classdef RunPanel < handle
             % has no default and an empty one is phasecont:app:badOption).
             % The mesh goes with the LC type only, Roots with EP and H of a
             % delay model when N and ReMin are both given, Index with HOM and
-            % Switch with takesSwitch when it is not empty.
+            % Switch, when it is not empty, with EP, or with LC of a delay
+            % model.
             type = obj.Type;
             curve = phasecont.app.RunPanel.isCurveType(type);
             args = {"Type", char(type)};
