@@ -1,4 +1,4 @@
-classdef Trajectory < handle
+classdef Trajectory < handle & matlab.mixin.CustomDisplay
     % A computed solution of an initial value problem, or the iterates of
     % a map.
     %
@@ -233,6 +233,18 @@ classdef Trajectory < handle
         end
     end
 
+    methods (Access = protected)
+        function displayScalarObject(tr)
+            % What typing tr shows.
+            try
+                [head, rows] = tr.summary();
+                phasecont.internal.showSummary(head, rows, "phasecont.Trajectory");
+            catch
+                fprintf("  phasecont.Trajectory (no summary)\n\n");
+            end
+        end
+    end
+
     methods (Access = private)
         function names = storedNames(tr)
             % The variable names that are still known: of the model, else
@@ -246,6 +258,49 @@ classdef Trajectory < handle
             if numel(names) ~= n
                 names = "x" + (1:n);
             end
+        end
+
+        function [head, rows] = summary(tr)
+            count = numel(tr.T);
+            variable = "t";
+            one = "row";
+            if tr.Map
+                variable = "n";
+                one = "iterate";
+            end
+            head = "phasecont.Trajectory: " + count + " " + one;
+            if count ~= 1
+                head = head + "s";
+            end
+            rows = strings(0, 2);
+            if count > 0
+                head = head + sprintf(", %s from %.6g to %.6g", variable, tr.T(1), tr.T(end));
+                names = tr.storedNames();
+                rows(end+1, :) = ["Start", phasecont.internal.shortList( ...
+                    phasecont.internal.namedValues(names, tr.X(1, :)))];
+                rows(end+1, :) = ["End", phasecont.internal.shortList( ...
+                    phasecont.internal.namedValues(names, tr.X(end, :)))];
+            end
+            if ~isempty(tr.P)
+                pars = "p" + (1:numel(tr.P));
+                if ~isempty(tr.Model) && isvalid(tr.Model) ...
+                        && numel(tr.Model.Parameters) == numel(tr.P)
+                    pars = tr.Model.Parameters;
+                end
+                rows(end+1, :) = ["Parameters", phasecont.internal.shortList( ...
+                    phasecont.internal.namedValues(pars, tr.P))];
+            end
+            stop = tr.Stop;
+            if stop == ""
+                stop = "unknown";
+            end
+            if ~isempty(tr.Thin)
+                stop = stop + sprintf("; rows left out (Thin = %g)", tr.Thin);
+            end
+            if ~isempty(tr.Warnings)
+                stop = stop + "; see Warnings";
+            end
+            rows(end+1, :) = ["Stop", stop];
         end
     end
 

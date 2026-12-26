@@ -1,4 +1,4 @@
-classdef Model < handle
+classdef Model < handle & matlab.mixin.CustomDisplay
     % A model read from an XPP/XPPAUT .ode file: an ODE, a map or a model
     % with delays.
     %
@@ -348,6 +348,19 @@ classdef Model < handle
         end
     end
 
+    methods (Access = protected)
+        function displayScalarObject(obj)
+            % What typing m shows. It reads the properties only: no call of
+            % the engine.
+            try
+                [head, rows] = obj.summary();
+                phasecont.internal.showSummary(head, rows, "phasecont.Model");
+            catch
+                fprintf("  phasecont.Model (no summary)\n\n");
+            end
+        end
+    end
+
     methods (Hidden)
         function p = paramVector(obj, p)
             % Parameter vector from a numeric vector or a scalar struct.
@@ -670,6 +683,41 @@ classdef Model < handle
     end
 
     methods (Access = private)
+        function [head, rows] = summary(obj)
+            n = numel(obj.Variables);
+            kind = "ODE";
+            if obj.IsDelay
+                kind = "delay model";
+            elseif obj.IsMap
+                kind = "map";
+            end
+            if ~obj.Autonomous
+                kind = kind + " that uses t";
+            end
+            count = n + " variables";
+            if n == 1
+                count = "1 variable";
+            end
+            head = "phasecont.Model: " + kind + ", " + count;
+            [~, stem, ext] = fileparts(obj.File);
+            name = stem + ext;
+            if strlength(name) > 30
+                name = extractBefore(name, 28) + "...";
+            end
+            if name ~= ""
+                head = head + " (" + name + ")";
+            end
+            rows = ["Variables", phasecont.internal.shortList( ...
+                phasecont.internal.namedValues(obj.Variables, obj.Init))];
+            parameters = "none";
+            if ~isempty(obj.Parameters)
+                parameters = phasecont.internal.shortList( ...
+                    phasecont.internal.namedValues(obj.Parameters, obj.ParameterValues));
+            end
+            rows(end+1, :) = ["Parameters", parameters];
+            rows(end+1, :) = ["Evaluator", obj.Evaluator];
+        end
+
         function build(obj)
             % Parse, compile and read back the model for obj.Source.
             % Set before the id, for delete; loadobj ends here too.

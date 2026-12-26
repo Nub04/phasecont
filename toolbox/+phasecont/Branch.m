@@ -1,4 +1,4 @@
-classdef Branch < handle
+classdef Branch < handle & matlab.mixin.CustomDisplay
     % A computed branch with its special points: a branch of equilibria
     % (Type "EP"), a curve of fold points ("LP") or Hopf points ("H"), a
     % branch of periodic orbits ("LC"), a curve of fold ("LPC"),
@@ -566,6 +566,110 @@ classdef Branch < handle
         end
     end
 
+    methods (Access = protected)
+        function displayScalarObject(br)
+            % What typing br shows.
+            try
+                [head, rows] = br.summary();
+                phasecont.internal.showSummary(head, rows, "phasecont.Branch");
+            catch
+                fprintf("  phasecont.Branch (no summary)\n\n");
+            end
+        end
+    end
+
+    methods (Access = private)
+        function [head, rows] = summary(br)
+            npts = size(br.Alpha, 1);
+            isMap = br.hasModel() && br.Model.IsMap;
+            head = sprintf("phasecont.Branch: %s (%s), %s", kindText(br, isMap), ...
+                br.Type, plural(npts, "point", "points"));
+            rows = strings(0, 2);
+            two = size(br.Alpha, 2) > 1;
+            for k = 1:size(br.Alpha, 2)
+                a = br.Alpha(:, k);
+                a = a(isfinite(a));
+                if ~isempty(a) && numel(br.Free) >= k
+                    what = "Parameter";
+                    if two
+                        what = "Parameter " + k;
+                    end
+                    rows(end+1, :) = [what, sprintf("%s from %.6g to %.6g", ...
+                        br.Free(k), min(a), max(a))]; %#ok<AGROW>
+                end
+            end
+            vars = br.stateNames();
+            if isempty(vars)
+                n = br.stateCount();
+                if isfinite(n) && n == round(n)
+                    vars = "u" + (1:n);
+                end
+            end
+            if ~isempty(vars)
+                rows(end+1, :) = ["Variables", phasecont.internal.shortList(vars)];
+            end
+            sp = br.Specials;
+            marks = strings(1, numel(sp));
+            for k = 1:numel(sp)
+                marks(k) = sp(k).Label;
+                if ~two && numel(br.FreeIndex) == 1 && br.FreeIndex <= numel(sp(k).P)
+                    marks(k) = marks(k) + sprintf(" at %s = %.4g", br.Free(1), sp(k).P(br.FreeIndex));
+                end
+            end
+            if isempty(marks)
+                marks = "none";
+            end
+            rows(end+1, :) = ["Special", phasecont.internal.shortList(marks)];
+            if any(br.Type == ["EP" "LC"]) && numel(br.Stable) == npts ...
+                    && ~(br.Type == "LC" && size(br.Tests, 2) == 0)
+                rows(end+1, :) = ["Stable", sprintf("%d of %d", nnz(br.Stable), npts)];
+            end
+            stop = br.Stop;
+            if stop == ""
+                stop = "unknown";
+            end
+            if ~isempty(br.Warnings)
+                stop = stop + "; " + plural(numel(br.Warnings), "warning", "warnings") ...
+                    + " in Warnings";
+            end
+            rows(end+1, :) = ["Stop", stop];
+        end
+
+        function text = kindText(br, isMap)
+            what = "equilibria";
+            if isMap
+                what = "fixed points";
+            end
+            ofMap = any(br.Type == ["PD" "NS"]) && isnan(br.NTST);
+            switch br.Type
+                case "EP"
+                    text = "branch of " + what;
+                case "LC"
+                    text = "branch of periodic orbits";
+                case "LP"
+                    text = "curve of fold points";
+                case "H"
+                    text = "curve of Hopf points";
+                case "LPC"
+                    text = "curve of folds of cycles";
+                case "PD"
+                    text = "curve of period doublings of cycles";
+                    if ofMap
+                        text = "curve of period doublings";
+                    end
+                case "NS"
+                    text = "curve of Neimark-Sacker points of cycles";
+                    if ofMap
+                        text = "curve of Neimark-Sacker points";
+                    end
+                case "HOM"
+                    text = "curve of homoclinic orbits";
+                otherwise
+                    text = "branch";
+            end
+        end
+    end
+
     methods (Access = private)
         function h = drawOne(br, ax, var)
             % Draw this branch on ax: stability runs, then special points.
@@ -912,5 +1016,12 @@ for k = 1:numel(specials)
     h(end+1, 1) = text(ax, px(k), py(k), specials(k).Label, ...
         HorizontalAlignment = "left", VerticalAlignment = "bottom", ...
         Clipping = "on", UserData = [px(k) py(k)], Tag = "pc-label"); %#ok<AGROW>
+end
+end
+
+function text = plural(n, one, many)
+text = sprintf("%d %s", n, many);
+if n == 1
+    text = "1 " + one;
 end
 end
