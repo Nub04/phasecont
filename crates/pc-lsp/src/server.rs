@@ -10,7 +10,10 @@
 //! includes. The server keeps what each open document reported per target
 //! file and publishes the merged list for a target, so two documents that
 //! include the same file do not erase each other's diagnostics.
+//! An open file that another open model includes is a part of it: the errors
+//! it has only for being read alone are left to the model.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
@@ -18,12 +21,15 @@ use lsp_types::{
     CodeActionKind, CodeActionOptions, CodeActionParams, CodeActionProviderCapability,
     CompletionOptions, CompletionParams, CompletionResponse, Diagnostic,
     DidChangeTextDocumentParams, DidChangeWatchedFilesParams, DidChangeWorkspaceFoldersParams,
-    DidCloseTextDocumentParams, DidOpenTextDocumentParams, DocumentSymbolParams,
-    DocumentSymbolResponse, FileChangeType, GotoDefinitionParams, GotoDefinitionResponse,
-    HoverParams, HoverProviderCapability, OneOf, PublishDiagnosticsParams, ServerCapabilities,
-    TextDocumentContentChangeEvent, TextDocumentSyncCapability, TextDocumentSyncKind,
-    TextDocumentSyncOptions, Uri, WorkspaceFoldersServerCapabilities, WorkspaceServerCapabilities,
+    DidCloseTextDocumentParams, DidOpenTextDocumentParams, DocumentLinkOptions, DocumentLinkParams,
+    DocumentSymbolParams, DocumentSymbolResponse, FileChangeType, GotoDefinitionParams,
+    GotoDefinitionResponse, HoverParams, HoverProviderCapability, NumberOrString, OneOf,
+    PrepareRenameResponse, PublishDiagnosticsParams, ReferenceParams, RenameOptions, RenameParams,
+    ServerCapabilities, TextDocumentContentChangeEvent, TextDocumentPositionParams,
+    TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, Uri, WorkspaceEdit,
+    WorkspaceFoldersServerCapabilities, WorkspaceServerCapabilities,
 };
+use pc_ode::{Code, FileId};
 use serde_json::{Value, json};
 
 use crate::analysis::{Analysis, analyze};
@@ -32,6 +38,7 @@ use crate::diagnostics::to_lsp;
 use crate::features;
 use crate::guard::guarded;
 use crate::overlay::{Overlay, normalize_path};
+use crate::rename;
 use crate::uri::{path_from_uri, uri_from_path};
 
 /// How a session ended.
@@ -76,6 +83,15 @@ pub fn capabilities() -> ServerCapabilities {
             ..CompletionOptions::default()
         }),
         definition_provider: Some(OneOf::Left(true)),
+        references_provider: Some(OneOf::Left(true)),
+        rename_provider: Some(OneOf::Right(RenameOptions {
+            prepare_provider: Some(true),
+            work_done_progress_options: Default::default(),
+        })),
+        document_link_provider: Some(DocumentLinkOptions {
+            resolve_provider: Some(false),
+            work_done_progress_options: Default::default(),
+        }),
         document_symbol_provider: Some(OneOf::Left(true)),
         code_action_provider: Some(CodeActionProviderCapability::Options(CodeActionOptions {
             code_action_kinds: Some(vec![CodeActionKind::QUICKFIX]),
@@ -137,8 +153,17 @@ fn handshake(conn: &Connection, state: &mut State) -> Result<bool, String> {
         match message {
             Message::Request(request) if request.method == "initialize" => {
                 state.initialize(&request.params);
+                let mut capabilities = capabilities();
+                // LSP 3.17: the options of rename are only for a client that says it
+                // can prepare one.
+                let prepares = request
+                    .params
+                    .pointer("/capabilities/textDocument/rename/prepareSupport");
+                if prepares != Some(&Value::Bool(true)) {
+                    capabilities.rename_provider = Some(OneOf::Left(true));
+                }
                 let result = json!({
-                    "capabilities": capabilities(),
+                    "capabilities": capabilities,
                     "serverInfo": { "name": "pc-lsp", "version": env!("CARGO_PKG_VERSION") },
                 });
                 return send(
@@ -216,6 +241,37 @@ fn reads_below(files: &HashSet<String>, name: &str, fold: bool) -> bool {
         };
         next == Some('/')
     })
+}
+
+/// The codes that a file read without the model that includes it can get only
+/// for lack of that model's names: an undeclared name (ODE0039, ODE0057), an
+/// initial value or a `global` target of a name it does not declare (ODE0044,
+/// ODE0058) and an `only` entry it does not declare (ODE0077). The model that
+/// includes the file checks the same text with its names, and reports each of
+/// them that is still wrong there.
+const NEEDS_THE_MODEL: [Code; 5] = [
+    pc_ode::check::UNDEFINED_NAME,
+    pc_ode::check::MAYBE_UNDEFINED,
+    pc_ode::check::INIT_NOT_STATE,
+    pc_ode::check::BAD_TARGET,
+    pc_ode::check::ONLY_DROPPED,
+];
+
+fn needs_the_model(d: &Diagnostic) -> bool {
+    matches!(&d.code, Some(NumberOrString::String(code))
+        if NEEDS_THE_MODEL.iter().any(|c| c.to_string() == *code))
+}
+
+/// The same file under two spellings of its name.
+fn same_file(a: &str, b: &str) -> bool {
+    a == b || (FOLD_CASE && lower(a).eq(lower(b)))
+}
+
+/// Whether `analysis` read the file `name` through an include.
+fn includes(analysis: &Analysis, name: &str) -> bool {
+    (0..analysis.map.file_count() as u32)
+        .map(FileId)
+        .any(|id| id != analysis.top && same_file(analysis.map.name(id), name))
 }
 
 /// One open document.
@@ -411,7 +467,10 @@ impl State {
             self.overlay.remove_buffer(path);
         }
         self.names.remove(&doc.name);
-        self.analyses.remove(uri);
+        let analysis = self.analyses.remove(uri);
+        if let Some(analysis) = analysis {
+            self.queue_parts(&analysis);
+        }
         self.reads.remove(uri);
         self.dirty.retain(|u| u != uri);
         let old = self.reported.remove(uri).unwrap_or_default();
@@ -521,18 +580,60 @@ impl State {
         // A file that was asked for and is missing may appear later.
         let read = analysis.file_names().into_iter().chain(asked).collect();
         self.reads.insert(top.clone(), read);
+        if let Some(old) = self.analyses.remove(top) {
+            self.queue_parts(&old);
+        }
+        self.queue_parts(&analysis);
         self.analyses.insert(top.clone(), analysis);
     }
 
-    /// Publishes the merged diagnostics of `target`.
+    /// Queues every open document that `analysis` includes, with the files it
+    /// reports on: what they show depends on being a part of that model.
+    fn queue_parts(&mut self, analysis: &Analysis) {
+        for (uri, doc) in &self.docs {
+            if includes(analysis, &doc.name) {
+                self.to_publish.push(uri.clone());
+                if let Some(reported) = self.reported.get(uri) {
+                    self.to_publish.extend(reported.keys().cloned());
+                }
+            }
+        }
+    }
+
+    /// Whether the open document `uri` is a part of another open one: of one
+    /// that includes it and that it does not include in turn.
+    fn is_part(&self, uri: &Uri) -> bool {
+        let Some(doc) = self.docs.get(uri) else {
+            return false;
+        };
+        let own = self.analyses.get(uri);
+        self.analyses.iter().any(|(other, analysis)| {
+            other != uri
+                && includes(analysis, &doc.name)
+                && !own
+                    .zip(self.docs.get(other))
+                    .is_some_and(|(own, other)| includes(own, &other.name))
+        })
+    }
+
+    /// Publishes the merged diagnostics of `target`. A part of another open
+    /// model does not report what it only lacks for being read alone.
     fn publish(&self, conn: &Connection, target: &Uri) -> Sent {
         // The target's own report comes first, then the others by URI.
         let mut tops: Vec<&Uri> = self.reported.keys().collect();
         tops.sort_by_key(|u| (*u != target, u.as_str().to_string()));
-        let lists: Vec<&Vec<Diagnostic>> = tops
+        let kept: Vec<Cow<'_, Vec<Diagnostic>>> = tops
             .into_iter()
-            .filter_map(|t| self.reported[t].get(target))
+            .filter_map(|t| {
+                let list = self.reported[t].get(target)?;
+                if !self.is_part(t) {
+                    return Some(Cow::Borrowed(list));
+                }
+                let own = list.iter().filter(|d| !needs_the_model(d));
+                Some(Cow::Owned(own.cloned().collect()))
+            })
             .collect();
+        let lists: Vec<&Vec<Diagnostic>> = kept.iter().map(|list| &**list).collect();
         let diagnostics = match lists.as_slice() {
             [] => Vec::new(),
             [one] => (*one).clone(),
@@ -575,6 +676,75 @@ impl State {
         self.analyses.get(uri)
     }
 
+    /// The analysis that answers for the names of `uri`, with the id of its
+    /// file there: of the open model it is a part of, when there is one, else
+    /// its own.
+    fn model_of(&self, uri: &Uri) -> Option<(&Analysis, FileId)> {
+        let own = self.analyses.get(uri)?;
+        if !self.is_part(uri) {
+            return Some((own, own.top));
+        }
+        let name = &self.docs.get(uri)?.name;
+        let whole = self
+            .analyses
+            .iter()
+            .filter(|(other, analysis)| {
+                *other != uri && includes(analysis, name) && !self.is_part(other)
+            })
+            .min_by_key(|(other, _)| other.as_str());
+        let Some((_, analysis)) = whole else {
+            return Some((own, own.top));
+        };
+        let file = (0..analysis.map.file_count() as u32)
+            .map(FileId)
+            .find(|&id| id != analysis.top && same_file(analysis.map.name(id), name))?;
+        Some((analysis, file))
+    }
+
+    /// What a rename in `uri` works on, or why there can be none.
+    fn renaming(&self, uri: &Uri) -> Result<rename::Request<'_>, String> {
+        let (model, file) = self
+            .model_of(uri)
+            .ok_or_else(|| "this file is not open".to_string())?;
+        let top = model.map.name(model.top);
+        let dir = self
+            .names
+            .get(top)
+            .and_then(|uri| self.docs.get(uri))
+            .and_then(|doc| doc.dir.as_deref());
+        Ok(rename::Request {
+            model,
+            file,
+            dir,
+            overlay: &self.overlay,
+            others: self
+                .analyses
+                .values()
+                .filter(|a| !std::ptr::eq(*a, model))
+                .collect(),
+            same: same_file,
+        })
+    }
+
+    fn workspace_edit(&self, edits: rename::Edits) -> Result<WorkspaceEdit, String> {
+        let changes = edits
+            .into_iter()
+            .map(|(name, edits)| {
+                let uri = self
+                    .names
+                    .get(&name)
+                    .cloned()
+                    .or_else(|| uri_from_path(&name))
+                    .ok_or_else(|| format!("{name} has no file to write to"))?;
+                Ok((uri, edits))
+            })
+            .collect::<Result<HashMap<_, _>, String>>()?;
+        Ok(WorkspaceEdit {
+            changes: Some(changes),
+            ..WorkspaceEdit::default()
+        })
+    }
+
     fn answer(&self, method: &str, params: Value) -> Result<Value, Failure> {
         macro_rules! params {
             ($ty:ty) => {
@@ -614,6 +784,51 @@ impl State {
                     .analysis(&at.text_document.uri)
                     .and_then(|a| features::definition(a, a.top, at.position, &mut uri_of));
                 value!(location.map(GotoDefinitionResponse::Scalar))
+            }
+            "textDocument/references" => {
+                let p = params!(ReferenceParams);
+                let at = p.text_document_position;
+                let names = &self.names;
+                let mut uri_of = |n: &str| names.get(n).cloned().or_else(|| uri_from_path(n));
+                let locations = self
+                    .model_of(&at.text_document.uri)
+                    .map(|(a, file)| {
+                        let declaration = p.context.include_declaration;
+                        features::references(a, file, at.position, declaration, &mut uri_of)
+                    })
+                    .unwrap_or_default();
+                value!(locations)
+            }
+            "textDocument/prepareRename" => {
+                let p = params!(TextDocumentPositionParams);
+                let (range, placeholder) = self
+                    .renaming(&p.text_document.uri)
+                    .and_then(|r| r.prepare(p.position))
+                    .map_err(|why| (ErrorCode::RequestFailed, why))?;
+                value!(PrepareRenameResponse::RangeWithPlaceholder { range, placeholder })
+            }
+            "textDocument/rename" => {
+                let p = params!(RenameParams);
+                let at = p.text_document_position;
+                let edits = self
+                    .renaming(&at.text_document.uri)
+                    .and_then(|r| r.edits(at.position, &p.new_name))
+                    .and_then(|edits| self.workspace_edit(edits))
+                    .map_err(|why| (ErrorCode::RequestFailed, why))?;
+                value!(edits)
+            }
+            "textDocument/documentLink" => {
+                let p = params!(DocumentLinkParams);
+                let uri = &p.text_document.uri;
+                let names = &self.names;
+                let mut uri_of = |n: &str| names.get(n).cloned().or_else(|| uri_from_path(n));
+                let dir = self.docs.get(uri).and_then(|d| d.dir.as_deref());
+                let mut loader = self.overlay.loader(dir);
+                let links = self
+                    .analysis(uri)
+                    .map(|a| features::document_links(a, &mut loader, &mut uri_of))
+                    .unwrap_or_default();
+                value!(links)
             }
             "textDocument/documentSymbol" => {
                 let p = params!(DocumentSymbolParams);

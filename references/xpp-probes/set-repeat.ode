@@ -1,0 +1,13 @@
+# set-repeat: Which of two sets of one name runs (XPPAUT 8.5.2)?
+# args: -internset 0 -uset s
+# xpp: va=5 vb=7
+# pc: ok
+x'=0
+x(0)=1
+par a=1,b=2
+set s {a=5}
+set s {b=7}
+aux va=a
+aux vb=b
+@ total=1,dt=0.5
+done

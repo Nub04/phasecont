@@ -2579,7 +2579,12 @@ impl<'a> Interp<'a> {
                     V::Vec(e, _) => e.len(),
                     _ => 0,
                 };
-                let idx = self.eval_indices(f, args, len, name)?;
+                let column = match &v {
+                    V::Vec(_, row) => !row,
+                    V::Empty => false,
+                    _ => true,
+                };
+                let idx = self.eval_indices(f, args, len, name, column)?;
                 self.select(f, ex.at, name, v, idx)
             }
             V::Poison(_) => self.read_name(f, ex.at, name),
@@ -2593,25 +2598,41 @@ impl<'a> Interp<'a> {
             .iter()
             .find(|c| c.name == name)
             .map_or(0, |c| c.vals.len());
-        let idx = self.eval_indices(f, args, len, name)?;
         let row = f
             .caps
             .vars
             .iter()
             .find(|c| c.name == name)
             .is_some_and(|c| c.row);
+        let idx = self.eval_indices(f, args, len, name, len == 1 || !row)?;
         let mut out = Vec::new();
         for i in &idx.0 {
             if let Some(s) = self.captured_elem(f, ex.at, name, *i)? {
                 out.push(s);
             }
         }
-        let _ = row;
         Ok(if idx.1 {
             norm(out, if len == 1 { true } else { row })
         } else {
             V::S(out.remove(0))
         })
+    }
+
+    /// True when `b` in `v(a,b)` is the number 1, so that `v(a,1)` of a column `v` is `v(a)`.
+    fn second_index_is_one(&mut self, f: &mut Frame, b: &Ex, name: &str) -> Result<bool> {
+        if matches!(b.k, Ek::Colon) {
+            return Ok(false);
+        }
+        f.ends.push(1);
+        let v = self.eval(f, b);
+        f.ends.pop();
+        match v? {
+            V::S(s) if s.k == Some(1.0) && !s.lg => {
+                self.whole(f, b.at, &s, &format!("an index of `{name}`"))?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
     }
 
     /// The indices of `name(args)`: (1-based positions, true when the result is a vector).
@@ -2621,7 +2642,12 @@ impl<'a> Interp<'a> {
         args: &[Ex],
         len: usize,
         name: &str,
+        column: bool,
     ) -> Result<(Vec<usize>, bool)> {
+        let args = match args {
+            [_, b] if column && self.second_index_is_one(f, b, name)? => &args[..1],
+            _ => args,
+        };
         if args.len() != 1 {
             let at = args.first().map_or(0, |a| a.at);
             if args.is_empty() {
@@ -3437,7 +3463,7 @@ impl<'a> Interp<'a> {
         };
         // A copy of the state or parameter vector is an ordinary vector once it changes.
         let cur = self.as_vec(f, at, cur)?;
-        let (mut elems, row) = match cur {
+        let (mut elems, mut row) = match cur {
             V::Empty => (Vec::new(), true),
             V::S(s) => (vec![s], true),
             V::Vec(e, r) => (e.into_vec(), r),
@@ -3449,6 +3475,13 @@ impl<'a> Interp<'a> {
                     format!("`{name}` cannot be indexed on the left"),
                 ));
             }
+        };
+        let args = match args {
+            [_, b] if (!row || elems.len() < 2) && self.second_index_is_one(f, b, name)? => {
+                row = false;
+                &args[..1]
+            }
+            _ => args,
         };
         if args.len() != 1 {
             return Err(self.e(

@@ -1,0 +1,12 @@
+# set-unknown: Does an unknown name in a set stop the other entries (XPPAUT 8.5.2)?
+# args: -uset s
+# xpp: va=5 vb=8
+# pc: ok
+x'=0
+x(0)=1
+par a=1,b=2
+set s {zz=3,a=5,b=8}
+aux va=a
+aux vb=b
+@ total=1,dt=0.5
+done

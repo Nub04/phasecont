@@ -1,5 +1,6 @@
 //! What the server answers besides diagnostics: hover, completion, document
-//! symbols, go to definition and code actions.
+//! symbols, go to definition, find references, the links of include lines and
+//! code actions.
 //!
 //! All of them work on one [`Analysis`] and on the file of the request.
 //! The name at a position is the one the lexer reads there, so a comment and
@@ -15,16 +16,18 @@ use std::collections::HashMap;
 
 use lsp_types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, CompletionItem, CompletionItemKind,
-    Diagnostic, DocumentSymbol, Hover, HoverContents, Location, MarkupContent, MarkupKind,
-    Position, Range, SymbolKind as LspKind, TextEdit, Uri, WorkspaceEdit,
+    Diagnostic, DocumentLink, DocumentSymbol, Hover, HoverContents, Location, MarkupContent,
+    MarkupKind, Position, Range, SymbolKind as LspKind, TextEdit, Uri, WorkspaceEdit,
 };
 use pc_ode::builtins::{BUILTINS, Builtin, builtin, yields_to_model};
 use pc_ode::options::{NAMES, NUMBERED};
+use pc_ode::refs::{self, NoTarget, Target};
 use pc_ode::{FileId, Ident, ModelKind, Span, StateKind, StmtKind, Symbol, SymbolKind, TokenKind};
 
 use crate::analysis::Analysis;
 use crate::convert::LineIndex;
 use crate::diagnostics::SOURCE;
+use crate::overlay::OverlayLoader;
 
 /// The byte range of the identifier that touches `offset`: the one the
 /// offset is inside, or the one that ends at it. Identifiers are ASCII
@@ -222,8 +225,44 @@ fn span_range(a: &Analysis, span: Span) -> Option<Range> {
     Some(LineIndex::new(text).range(span.start(), span.end()))
 }
 
-/// Hover text for the name at `pos`: what a declared name is, or the
-/// signature of a builtin.
+/// The most bytes of a declaring statement that hover shows.
+const HOVER_LINE_BYTES: usize = 200;
+
+/// The lines that declare `symbol`, without their indentation. A statement longer than
+/// [`HOVER_LINE_BYTES`] is cut to that many bytes around the name, with `...` at each cut.
+fn declaring_lines(a: &Analysis, symbol: &Symbol) -> Option<String> {
+    let stmt = a.loaded.expanded.statements.get(symbol.stmt)?;
+    let name = symbol.name.span;
+    if !stmt.span.contains(name) || name.file.0 as usize >= a.map.file_count() {
+        return None;
+    }
+    let text = a.map.text(name.file);
+    let from = text[..stmt.span.start()]
+        .rfind(['\n', '\r'])
+        .map_or(0, |i| i + 1);
+    let to = text[stmt.span.end()..]
+        .find(['\n', '\r'])
+        .map_or(text.len(), |i| stmt.span.end() + i);
+    let whole = text[from..to].trim();
+    if whole.len() <= HOVER_LINE_BYTES {
+        return Some(whole.to_string());
+    }
+    let mut start = name.start().saturating_sub(HOVER_LINE_BYTES / 2).max(from);
+    while !text.is_char_boundary(start) {
+        start -= 1;
+    }
+    let mut end = (start + HOVER_LINE_BYTES).min(to);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let before = if start > from { "... " } else { "" };
+    let after = if end < to { " ..." } else { "" };
+    Some(format!("{before}{}{after}", text[start..end].trim()))
+}
+
+/// Hover text for the name at `pos`: what a declared name is, with the line
+/// that declares it unless it is a state or noise, or the signature of a
+/// builtin.
 pub fn hover(a: &Analysis, file: FileId, pos: Position) -> Option<Hover> {
     let (text, start, end) = name_at(a, file, pos)?;
     let word = &text[start..end];
@@ -237,7 +276,14 @@ pub fn hover(a: &Analysis, file: FileId, pos: Position) -> Option<Hover> {
             )
         }
     } else if let Some(symbol) = symbol_of(a, word) {
-        format!("`{}`: {}", symbol.name.text, describe(a, symbol.kind))
+        let mut value = format!("`{}`: {}", symbol.name.text, describe(a, symbol.kind));
+        // A name that one line declares also shows that line.
+        if !matches!(symbol.kind, SymbolKind::State(_) | SymbolKind::Wiener)
+            && let Some(lines) = declaring_lines(a, symbol)
+        {
+            value.push_str(&format!("\n\n```ode\n{lines}\n```"));
+        }
+        value
     } else if let Some((low, high)) = is_indexed(text, end).then(|| array_of(a, word)).flatten() {
         let kind = describe(a, low.kind);
         let (low, high) = (&low.name.text, &high.name.text);
@@ -259,9 +305,63 @@ pub fn hover(a: &Analysis, file: FileId, pos: Position) -> Option<Hover> {
     })
 }
 
+/// The words that start a statement PhaseCont reads.
+const STATEMENT_WORDS: [&str; 12] = [
+    "par", "init", "number", "aux", "table", "global", "markov", "wiener", "set", "only", "done",
+    "#include",
+];
+
+/// The words that only a formula has.
+const FORMULA_WORDS: [&str; 5] = ["pi", "t", "if", "then", "else"];
+
+/// True when a formula can stand after `head`, the text of a line before the
+/// word at the cursor, without its indentation. A line that starts with a
+/// keyword and a blank is read by its first letter, as the parser reads it.
+fn in_formula(head: &str) -> bool {
+    // A comment, and the value of `x(0)=`, which is a number.
+    if head.contains(['#', '"']) || head.contains("(0)=") {
+        return false;
+    }
+    let word = head
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(head.len());
+    let (first, rest) = head.split_at(word);
+    let keyword = rest.starts_with([' ', '\t']) && !rest.trim_start().starts_with(['=', '(']);
+    match first.bytes().next().map(|b| b.to_ascii_lowercase()) {
+        // Lists of names and values.
+        Some(b'p' | b'n' | b'i' | b'w' | b'o' | b's') if keyword => false,
+        Some(b'a') if keyword => head.contains('='),
+        Some(b't' | b'g' | b'm') if keyword => true,
+        _ => head.contains([
+            '=', '{', '(', '+', '-', '*', '/', '^', '<', '>', '&', '|', ',',
+        ]),
+    }
+}
+
+/// The keywords that can stand after `head`: the words that start a statement
+/// at the start of a line, and in a formula the ones only a formula has.
+fn keyword_items(head: &str) -> Vec<CompletionItem> {
+    let (words, detail): (&[&str], &str) = match head {
+        "" => (&STATEMENT_WORDS, "starts a line"),
+        // The `#` is typed already.
+        "#" => (&["include"], "starts a line"),
+        _ if in_formula(head) => (&FORMULA_WORDS, "word of a formula"),
+        _ => (&[], ""),
+    };
+    words
+        .iter()
+        .map(|&word| CompletionItem {
+            label: word.to_string(),
+            kind: Some(CompletionItemKind::KEYWORD),
+            detail: Some(detail.to_string()),
+            ..CompletionItem::default()
+        })
+        .collect()
+}
+
 /// Completion items at `pos`. On a line that starts with `@` they are the
-/// option names. Elsewhere they are the builtins and the declared names. The
-/// client filters them by the prefix it has.
+/// option names. Elsewhere they are the builtins, the declared names and the
+/// keywords that can stand there. The client filters them by the prefix it has.
 pub fn completion(a: &Analysis, file: FileId, pos: Position) -> Vec<CompletionItem> {
     if file.0 as usize >= a.map.file_count() {
         return Vec::new();
@@ -305,6 +405,7 @@ pub fn completion(a: &Analysis, file: FileId, pos: Position) -> Vec<CompletionIt
         detail: Some(describe(a, s.kind)),
         ..CompletionItem::default()
     }));
+    items.extend(keyword_items(head));
     items
 }
 
@@ -354,6 +455,56 @@ pub fn document_symbols(a: &Analysis, file: FileId) -> Vec<DocumentSymbol> {
         .collect()
 }
 
+/// One link for each `#include` line of the document whose file the loader may
+/// read. A missing or refused file gives none; its diagnostic says why.
+pub fn document_links(
+    a: &Analysis,
+    loader: &mut OverlayLoader<'_>,
+    uri_of: &mut dyn FnMut(&str) -> Option<Uri>,
+) -> Vec<DocumentLink> {
+    let text = a.map.text(a.top);
+    let Some(last) = text.rfind("#include") else {
+        return Vec::new();
+    };
+    // Nothing after the last include line adds a link, so a long model is not
+    // parsed to its end. A backslash may join that line to the next one.
+    let end = text[last..]
+        .find(['\n', '\r'])
+        .map_or(text.len(), |n| last + n);
+    let head = if text[last..end].contains('\\') {
+        text
+    } else {
+        &text[..end]
+    };
+    // The analysis holds the statements of the included files instead of the
+    // include lines, so the document is parsed again.
+    let (model, _) = pc_ode::parse(head, a.top);
+    let from = a.map.name(a.top);
+    let index = LineIndex::new(text);
+    model
+        .statements
+        .iter()
+        .filter_map(|s| match &s.kind {
+            StmtKind::Include { path, path_span } => Some((path, path_span)),
+            _ => None,
+        })
+        .take(pc_ode::MAX_INCLUDES)
+        .filter_map(|(path, span)| {
+            // The include pass reads a name in quotes without them.
+            let quoted = ['"', '\'']
+                .iter()
+                .find_map(|&q| path.strip_prefix(q)?.strip_suffix(q));
+            let (name, _) = loader.resolve(from, quoted.unwrap_or(path)).ok()?;
+            Some(DocumentLink {
+                range: index.range(span.start(), span.end()),
+                target: Some(uri_of(&name)?),
+                tooltip: None,
+                data: None,
+            })
+        })
+        .collect()
+}
+
 /// Where the name at `pos` is declared. A builtin, an undeclared name and a
 /// declaration whose file has no URI give `None`.
 pub fn definition(
@@ -375,6 +526,54 @@ pub fn definition(
     let range = span_range(a, target)?;
     let uri = uri_of(a.map.name(target.file))?;
     Some(Location::new(uri, range))
+}
+
+/// The name of the model at `pos` with every place it stands.
+pub(crate) fn target_at(a: &Analysis, file: FileId, pos: Position) -> Result<Target, NoTarget> {
+    let (text, start, end) = name_at(a, file, pos).ok_or(NoTarget::Nothing)?;
+    refs::target(&a.loaded, file, start, &text[start..end])
+}
+
+/// The text of the model at `span`, when the span lies in a file of it.
+fn written(a: &Analysis, span: Span) -> Option<&str> {
+    if span.file.0 as usize >= a.map.file_count() {
+        return None;
+    }
+    a.map.text(span.file).get(span.start()..span.end())
+}
+
+/// Every place of the name at `pos` in the files of the model, with its
+/// declaration when `declaration`. A place where an array line writes the name
+/// with an index, such as `x[j]`, is not listed, and a name that the model
+/// does not declare has none.
+pub fn references(
+    a: &Analysis,
+    file: FileId,
+    pos: Position,
+    declaration: bool,
+    uri_of: &mut dyn FnMut(&str) -> Option<Uri>,
+) -> Vec<Location> {
+    let Ok(target) = target_at(a, file, pos) else {
+        return Vec::new();
+    };
+    let mut files: HashMap<FileId, Option<(Uri, LineIndex<'_>)>> = HashMap::new();
+    target
+        .places
+        .iter()
+        .filter(|p| declaration || !p.declaration)
+        .filter(|p| written(a, p.span).is_some_and(|w| w.eq_ignore_ascii_case(&target.key)))
+        .filter_map(|p| {
+            let (uri, index) = files
+                .entry(p.span.file)
+                .or_insert_with(|| {
+                    let uri = uri_of(a.map.name(p.span.file))?;
+                    Some((uri, LineIndex::new(a.map.text(p.span.file))))
+                })
+                .as_ref()?;
+            let range = index.range(p.span.start(), p.span.end());
+            Some(Location::new(uri.clone(), range))
+        })
+        .collect()
 }
 
 /// One fix that the server put into a diagnostic's `data`.

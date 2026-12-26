@@ -173,6 +173,19 @@ static void check(int32_t rc)
     fail(id, "%s", msg);
 }
 
+/* check() for a request of many columns. A numeric refusal of column done+1 (done < k)
+ * gets that column added to its text. */
+static void check_column(int32_t rc, size_t done, size_t k)
+{
+    const char *msg;
+    if (rc == PC_ERR_NUMERIC && done < k) {
+        msg = g_api->last_error();
+        if (msg && msg[0])
+            fail(kind_id(rc), "%s, column %zu", msg, done + 1);
+    }
+    check(rc);
+}
+
 /* ---- Loader ------------------------------------------------------------ */
 
 #ifdef _WIN32
@@ -771,7 +784,7 @@ static void cmd_model_rhs_batch(int nlhs, mxArray *plhs[], int nrhs, const mxArr
         rc = g_api->model_rhs_many(m, nrhs == 5 ? &t : NULL, x, n, k, p, np, out, n, &done);
         if (rc != 0)
             mxDestroyArray(f);
-        check(rc);
+        check_column(rc, done, k);
     } else {
         for (j = 0; j < k; j++) {
             if (nrhs == 5)
@@ -780,7 +793,7 @@ static void cmd_model_rhs_batch(int nlhs, mxArray *plhs[], int nrhs, const mxArr
                 rc = g_api->model_rhs(m, x + j * n, n, p, np, out + j * n, n);
             if (rc != 0)
                 mxDestroyArray(f);
-            check(rc);
+            check_column(rc, j, k);
         }
     }
     plhs[0] = f;

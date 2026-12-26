@@ -80,7 +80,8 @@ columns() {
 }
 
 # Runs XPPAUT on $1 in directory $2; leaves $2/out.txt (stdout and stderr) and
-# $2/o.dat, and sets xrc to the exit status.
+# $2/o.dat, and sets xrc to the exit status. A "# args:" line of the probe
+# gives more arguments, split at blanks.
 run_xpp() {
   local src=$1 dir=$2
   mkdir -p "$dir"
@@ -88,8 +89,10 @@ run_xpp() {
   # Helper files for the #include probes: the inc/ folder and *.inc files.
   [ -d "$here/inc" ] && cp -r "$here/inc" "$dir/inc"
   cp "$here"/*.inc "$dir/" 2>/dev/null || true
+  local extra=()
+  read -r -a extra <<<"$(sed -n 's/^# args:[[:space:]]*//p' "$src" | head -n 1)"
   xrc=0
-  (cd "$dir" && timeout 10 "$xpp_bin" p.ode -silent -outfile o.dat >out.txt 2>&1) 2>/dev/null || xrc=$?
+  (cd "$dir" && timeout 10 "$xpp_bin" p.ode -silent -outfile o.dat ${extra[@]+"${extra[@]}"} >out.txt 2>&1) 2>/dev/null || xrc=$?
 }
 
 # XPPAUT 8.2.2 refuses a bad file with exit status 0, no output file and a

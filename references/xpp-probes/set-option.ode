@@ -1,0 +1,12 @@
+# set-option: Does a set entry that names an option change it (XPPAUT 8.5.2)?
+# args: -uset s
+# xpp: rows=5
+# pc: ok
+x'=0
+x(0)=1
+par a=1,b=2
+set s {TOTAL=2}
+aux va=a
+aux vb=b
+@ total=1,dt=0.5
+done

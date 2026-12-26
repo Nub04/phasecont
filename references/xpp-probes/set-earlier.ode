@@ -1,0 +1,14 @@
+# set-earlier: Are the sets above the named one applied in a batch run (XPPAUT 8.5.2)?
+# args: -internset 0 -uset t
+# xpp: va=8 vb=9
+# pc: ok
+x'=0
+x(0)=1
+par a=1,b=2
+set u {a=9,b=9}
+set t {a=8}
+set s {b=6}
+aux va=a
+aux vb=b
+@ total=1,dt=0.5
+done

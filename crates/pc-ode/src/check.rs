@@ -195,7 +195,7 @@ fn habit_note(key: &str) -> Option<&'static str> {
 }
 
 /// Why `key` cannot be declared, or `None` when it can.
-fn reserved_reason(key: &str) -> Option<&'static str> {
+pub(crate) fn reserved_reason(key: &str) -> Option<&'static str> {
     match key {
         "t" => Some("is the time variable"),
         "pi" => Some("is a constant"),
@@ -220,7 +220,7 @@ fn formal_reserved_reason(key: &str) -> Option<&'static str> {
 }
 
 /// `K` for `arg1` to `arg9`.
-fn arg_number(key: &str) -> Option<usize> {
+pub(crate) fn arg_number(key: &str) -> Option<usize> {
     let rest = key.strip_prefix("arg")?;
     let b = rest.as_bytes();
     (b.len() == 1 && (b'1'..=b'9').contains(&b[0])).then(|| usize::from(b[0] - b'0'))
