@@ -142,3 +142,47 @@ fn the_other_roots_are_those_of_the_system_without_the_mode() {
         );
     }
 }
+
+// A root of the part that is never read has its residual in that part. Here the part is one
+// cycle with a multiple eigenvalue -1, once in like units, once with the states in units that
+// differ by 2^40, and once beside a read state with a rate of 1e9.
+#[test]
+fn a_root_of_a_part_that_is_never_read_has_a_small_residual() {
+    let small = |set: &RootSet, times: usize, what: &str| {
+        let near: Vec<_> = set
+            .roots
+            .iter()
+            .filter(|r| (r.re + 1.0).hypot(r.im) <= 1e-3)
+            .collect();
+        assert_eq!(near.len(), times, "{what}: {near:?}");
+        for r in near {
+            assert!(r.residual <= 1e-12, "{what}: {r:?}");
+        }
+    };
+    for (power, fast) in [(0, 1.0), (40, 1.0), (0, 1e9)] {
+        let u = 2.0_f64.powi(2 * power);
+        // x'' + 2 x' + x = 0, and y' = -fast y - 0.5 fast y(t - 1) beside it.
+        #[rustfmt::skip]
+        let a0 = [
+            0.0, u, 0.0,
+            -1.0 / u, -2.0, 0.0,
+            0.0, 0.0, -fast,
+        ];
+        let mut a1 = vec![0.0; 9];
+        a1[8] = -0.5 * fast;
+        let set = run(3, &a0, &a1, 1.0, -1.5);
+        small(&set, 2, &format!("double, units 2^{power}, fast {fast:e}"));
+    }
+    // The companion matrix of (lambda + 1)^3.
+    #[rustfmt::skip]
+    let a0 = [
+        0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        -1.0, -3.0, -3.0, 0.0,
+        0.0, 0.0, 0.0, -1.0,
+    ];
+    let mut a1 = vec![0.0; 16];
+    a1[15] = -0.5;
+    let set = run(4, &a0, &a1, 1.0, -1.5);
+    small(&set, 3, "triple");
+}

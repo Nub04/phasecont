@@ -7,7 +7,7 @@
 use super::balance::{BADLY_SCALED, root_bound, scaled_copy};
 use super::nodes::Nodes;
 use crate::error::EngineError;
-use pc_linalg::{LinalgError, Lu, eigenvalues};
+use pc_linalg::{LinalgError, Lu, eigenvalues, singular_values};
 use std::ops::{Add, Mul, Neg, Sub};
 
 /// Largest order `d + r n` of the pseudospectral matrix, `r` the number of states that a
@@ -1292,13 +1292,33 @@ fn strong_parts(a: &[f64], n: usize) -> Vec<Vec<usize>> {
     parts
 }
 
-/// `|(B - z) v| / (|v| (|z| + size))` of the eigenvalue `z` of the `m`-square row-major `b`,
-/// with `v` from two steps of inverse iteration; `None` when they give no vector.
-fn block_residual(b: &[f64], m: usize, z: C, size: f64, floor: f64) -> Option<f64> {
-    let mut shifted: Vec<C> = b.iter().map(|&v| C::new(v, 0.0)).collect();
-    let at = C::new(z.re + SHIFT * (floor + z.abs()), z.im);
+/// The residual of the eigenvalue `z` of the `m`-square row-major `b` of the norm `size`:
+/// `|(B - z) v| / (|v| (|z| + size))`, with `v` from two steps of inverse iteration, which is
+/// enough at a simple eigenvalue. Where that leaves more than [`RESIDUAL_BOUND`], as at a
+/// defective one, the smallest such quotient over every `v` is taken, from the smallest
+/// singular value of `B - z`.
+fn block_residual(b: &[f64], m: usize, z: C, size: f64) -> Result<f64, EngineError> {
+    let mut apart: Vec<C> = b.iter().map(|&v| C::new(v, 0.0)).collect();
     for i in 0..m {
-        shifted[i * m + i] = shifted[i * m + i] - at;
+        apart[i * m + i] = apart[i * m + i] - z;
+    }
+    if let Some(rho) = iterated_residual(&apart, m, z, size)
+        && rho <= RESIDUAL_BOUND
+    {
+        return Ok(rho);
+    }
+    let least = singular_values(&embed(&apart, m), 2 * m, 2 * m)?;
+    Ok(least.last().map_or(0.0, |s| s / (z.abs() + size)))
+}
+
+/// The quotient of [`block_residual`] for the vector of the inverse iteration, `apart` being
+/// `B - z`; `None` when the iteration gives no vector.
+fn iterated_residual(apart: &[C], m: usize, z: C, size: f64) -> Option<f64> {
+    // The shift follows the part itself: the rest of the model can be far larger.
+    let shift = SHIFT * (tolerance_floor(&(size, Vec::new())) + z.abs());
+    let mut shifted = apart.to_vec();
+    for i in 0..m {
+        shifted[i * m + i].re -= shift;
     }
     let factor = Factor::new(&embed(&shifted, m), 2 * m)?;
     let mut v: Vec<C> = (0..m)
@@ -1317,13 +1337,7 @@ fn block_residual(b: &[f64], m: usize, z: C, size: f64, floor: f64) -> Option<f6
             *x = x.scale(1.0 / nrm);
         }
     }
-    let mut bv: Vec<C> = (0..m)
-        .map(|r| (0..m).fold(C::ZERO, |s, c| s + v[c].scale(b[r * m + c])))
-        .collect();
-    for (w, x) in bv.iter_mut().zip(&v) {
-        *w = *w - z * *x;
-    }
-    let top = norm2(&bv);
+    let top = norm2(&mat_vec(apart, &v, m));
     Some(if top == 0.0 {
         0.0
     } else {
@@ -1332,21 +1346,21 @@ fn block_residual(b: &[f64], m: usize, z: C, size: f64, floor: f64) -> Option<f6
 }
 
 /// The eigenvalues of `u.block` with `Re >= re_min`, as roots.
-fn block_roots(u: &Unread, floor: f64, re_min: f64) -> Result<Vec<CharRoot>, EngineError> {
+fn block_roots(u: &Unread, re_min: f64) -> Result<Vec<CharRoot>, EngineError> {
     let k = u.free.len();
     let mut roots = Vec::with_capacity(k);
     for part in strong_parts(&u.block, k) {
         let m = part.len();
         if m == 1 {
             let i = part[0];
-            if u.block[i * k + i] < re_min {
-                continue;
+            let re = u.block[i * k + i];
+            if re >= re_min {
+                roots.push(CharRoot {
+                    re,
+                    im: 0.0,
+                    residual: 0.0,
+                });
             }
-            roots.push(CharRoot {
-                re: u.block[i * k + i],
-                im: 0.0,
-                residual: 0.0,
-            });
             continue;
         }
         pc_linalg::room(m, m)?;
@@ -1371,8 +1385,7 @@ fn block_roots(u: &Unread, floor: f64, re_min: f64) -> Result<Vec<CharRoot>, Eng
             if im < 0.0 || re < re_min {
                 continue;
             }
-            let z = C::new(re, im);
-            let residual = block_residual(&b, m, z, size, floor).unwrap_or(f64::EPSILON);
+            let residual = block_residual(&b, m, C::new(re, im), size)?;
             roots.push(CharRoot { re, im, residual });
             if im > 0.0 {
                 roots.push(CharRoot {
@@ -1406,8 +1419,6 @@ fn split_unread(
     re_min: f64,
 ) -> Result<Option<(LinearDde, Vec<CharRoot>)>, EngineError> {
     pc_linalg::room(p.dim, 2 * p.dim)?;
-    let norms = frobenius_norms(p);
-    let floor = tolerance_floor(&norms);
     let mut rest: Option<LinearDde> = None;
     let mut roots = Vec::new();
     // Passes in a row that found nothing: one for the columns and one for the rows.
@@ -1417,7 +1428,7 @@ fn split_unread(
         let turned = rows.then(|| transposed(current));
         let q = turned.as_ref().unwrap_or(current);
         if let Some(u) = unread(q) {
-            roots.extend(block_roots(&u, floor, re_min)?);
+            roots.extend(block_roots(&u, re_min)?);
             let smaller = LinearDde {
                 dim: u.pivot.len(),
                 a0: quotient(&q.a0, q.dim, &u),
