@@ -432,11 +432,12 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
         end
 
         function aWeaklyStableCycleKeepsItsWord(testCase)
-            [st, r] = testCase.cycleBranch(testCase.Hopf, "mu", [-1 0.5], 20);
+            % A small first cycle: multipliers close to 0.9999.
+            [st, r] = testCase.cycleBranch(testCase.Hopf, "mu", [-1 0.5], 20, "H0 = 0.003");
             br = r.Branches{end};
             other = arrayfun(@(k) min(abs(br.Eigenvalues(k, :))), 1:numel(br.Alpha));
             % Points whose other multiplier is close below 1.
-            weak = find(other > 0.99 & other < 0.99999 & br.Stable(:).');
+            weak = find(other > 0.999 & other < 0.99999 & br.Stable(:).');
             testCase.assertNotEmpty(weak);
             for i = weak
                 r.pickPoint(numel(r.Branches), i);
@@ -464,7 +465,7 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
         end
 
         % A branch of cycles from the Hopf point of the zero state.
-        function [st, r] = cycleBranch(testCase, lines, free, bounds, steps)
+        function [st, r] = cycleBranch(testCase, lines, free, bounds, steps, more)
             [st, r] = testCase.open(lines);
             r.setState(zeros(1, 1 + ~isscalar(st.Model.Variables)));
             r.setFree(free);
@@ -477,6 +478,9 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
             r.setType("LC");
             r.setSteps(steps);
             r.setMesh(20, 4);
+            if nargin > 5
+                r.setMore(more);
+            end
             testCase.runIt(r);
             testCase.assertGreaterThan(numel(r.Branches{end}.Alpha), 10, st.Status);
         end
