@@ -175,7 +175,7 @@ The source file src/math/pow.rs carries this notice:
 
 ### EISPACK (public domain)
 
-- Source: netlib, https://www.netlib.org/eispack/, routine `balanc` (B. N. Parlett and C. Reinsch, Numerische Mathematik 13, 1969, pages 293-304). EISPACK is outside the list of projects named for porting in the project rules.
+- Source: netlib, https://www.netlib.org/eispack/, routine `balanc` (from Numerische Mathematik 13, 1969, pages 293-304). EISPACK is outside the list of projects named for porting in the project rules.
 - Ported into: `crates/pc-linalg/src/periodic.rs`, function `balance`
-- What was ported: the scaling loop of `balanc` with radix 2 (the sums of a column and a row, the factor found by steps of the radix, the test against 0.95 of the old sum), applied to the largest modulus of each entry over the factors and not to one matrix, and without the permutations. The exceptional shifts of `hqr` and its test for a small entry under the diagonal are rules that the same file follows in its own periodic form; no code of `hqr` is taken (SPEC Section 7).
+- What was ported: the scaling loop of `balanc` with radix 2 (the sums of a column and a row, the factor found by steps of the radix, the test against 0.95 of the old sum), applied to the largest modulus of each entry over the factors and not to one matrix, and without the permutations. The same file follows two rules of `hqr` in its own periodic form, compared with `hqr.f`: the exceptional shifts (0.75 s and -0.4375 s^2 with s the sum of the moduli of the last two entries under the diagonal) and the test of an entry under the diagonal against the sum of the moduli of the two diagonal entries beside it. The code around them is not that of `hqr` (SPEC Section 7).
 - Notice: none; EISPACK is in the public domain.
