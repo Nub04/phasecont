@@ -69,11 +69,6 @@ fn norm2(values: impl Iterator<Item = f64> + Clone) -> f64 {
 /// than it. The largest entry may stand on the diagonal, which balancing keeps: the rate of a
 /// fast state there says nothing about the units of the others.
 fn balanced(a: &[f64], n: usize) -> Option<Balanced> {
-    // Two states with the largest entry on the diagonal have nothing to gain: balancing keeps
-    // that entry, and the solver's step for a 2 by 2 block is as accurate on the matrix itself.
-    if n == 2 && a[1].abs().max(a[2].abs()) <= a[0].abs().max(a[3].abs()) {
-        return None;
-    }
     let uneven = (0..n).any(|i| {
         let column = largest(a[n * i..n * i + n].iter().copied());
         let row = largest(a[i..].iter().step_by(n).copied());
@@ -458,17 +453,6 @@ mod tests {
                 "{lam:?}: {before} {after}"
             );
         }
-    }
-
-    #[test]
-    fn two_states_under_a_dominant_diagonal_are_left_as_they_are() {
-        // A stiff relaxation oscillator, column-major: the units are uneven, but the largest
-        // entry stays on the diagonal and the two by two step of the solver needs no help.
-        assert!(balanced(&[-3e5, -1.0, 1e5, 0.0], 2).is_none());
-        // With the largest entry off the diagonal it is balanced as before, and so is a
-        // larger matrix under a dominant diagonal.
-        assert!(balanced(&[0.0, -1.0, 1e5, 0.0], 2).is_some());
-        assert!(balanced(&[-3e5, -1.0, 0.0, 1e5, 0.0, 0.0, 0.0, 0.0, -1.0], 3).is_some());
     }
 
     #[test]
