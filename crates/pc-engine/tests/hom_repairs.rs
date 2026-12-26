@@ -203,7 +203,9 @@ fn a_hom_test_that_is_zero_everywhere_places_no_labels() {
     assert!(b.points.len() > 10, "{:?}", b.stop);
     assert_eq!(labels(&b, "NSA"), Vec::<f64>::new());
     assert!(
-        b.warnings.iter().any(|w| w.starts_with("NSA is zero")),
+        b.warnings
+            .iter()
+            .any(|w| w.starts_with("NSA cannot be told from rounding")),
         "{:?}",
         b.warnings
     );
@@ -306,7 +308,7 @@ fn a_hom_test_that_is_zero_everywhere_places_no_labels() {
         assert!(
             b.warnings
                 .iter()
-                .any(|w| w.starts_with(label) && w.contains("is zero")),
+                .any(|w| w.starts_with(label) && w.contains("cannot be told from rounding")),
             "{name}: {:?}",
             b.warnings
         );
