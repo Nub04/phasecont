@@ -768,6 +768,15 @@ classdef ModelEditor < handle
                     d(k).Message = d(k).Message + ". " + hint;
                     continue
                 end
+                % y = y*(2 - x - y): the prime of an equation is missing.
+                own = regexp(d(k).Message, '^`(\w+)` is defined in terms of itself$', ...
+                    "tokens", "once");
+                if app.Tab == "Equations" && ~isempty(own) ...
+                        && definedNames(app.lines(app.Ui.Eq), string(own{1}))
+                    hint = "In " + formulaSentence(string(own{1}), mapIndex(app.lines(app.Ui.Eq)));
+                    d(k).Message = d(k).Message + ". " + hint;
+                    continue
+                end
                 if isempty(tok)
                     continue
                 end

@@ -240,6 +240,15 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
             testCase.verifySubstring(said, "write y(t+1) = ...");
         end
 
+        function aMissingPrimeThatUsesItselfIsNamed(testCase)
+            st = testCase.window();
+            testCase.typeBox(st, "e", ["x' = y"; "y = -x - 0.2*y"]);
+            said = string(st.Editor.Diagnostics(1).Message);
+            testCase.verifySubstring(said, "defined in terms of itself");
+            testCase.verifySubstring(said, "In the Equations box y is a formula and not a variable");
+            testCase.verifySubstring(said, "write y' = ...");
+        end
+
         function aNameThatNoLineDefinesKeepsItsSentence(testCase)
             st = testCase.window();
             testCase.typeBox(st, "e", "x' = -x");
