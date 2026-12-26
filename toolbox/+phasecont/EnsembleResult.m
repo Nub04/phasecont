@@ -272,6 +272,9 @@ classdef EnsembleResult < handle
             if any(stopped)
                 parts(end+1) = sprintf("%d stopped early (x)", nnz(stopped));
             end
+            % What was drawn stands on the first line of the title, how to
+            % read it on a second one, so that a narrow axes holds both.
+            notes = strings(1, 0);
 
             if paths
                 t = [obj.Job.TSpan(1); obj.Times];
@@ -327,7 +330,7 @@ classdef EnsembleResult < handle
                     xName = "member";
                     yName = names(vars);
                 end
-                parts(end+1) = sprintf("end states at %s = %g", time, obj.Times(end));
+                notes(end+1) = sprintf("end states at %s = %g", time, obj.Times(end));
                 if ~isempty(good)
                     h(end+1, 1) = dots(ax, xAt(F, good), yAt(F, good), "pc-member-end", ...
                         "o", color);
@@ -338,19 +341,23 @@ classdef EnsembleResult < handle
                     h(end+1, 1) = dots(ax, xAt(F, bad), yAt(F, bad), ...
                         "pc-member-stopped-end", "x", orange);
                     if all(none)
-                        parts(end+1) = "x: the start of a stopped member";
+                        notes(end+1) = "x: the start of a stopped member";
                     elseif any(none)
-                        parts(end+1) = "x without an end state: at its start";
+                        notes(end+1) = "x without an end state: at its start";
                     end
                 end
             end
             if isfield(obj.Label, "SinglePrecision") && obj.Label.SinglePrecision
-                parts(end+1) = "single precision";
+                notes(end+1) = "single precision";
             end
             if isfield(obj.Label, "Math") && obj.Label.Math == "fma"
-                parts(end+1) = "FastMath";
+                notes(end+1) = "FastMath";
             end
-            title(ax, strjoin(parts, ", "), Interpreter = "none");
+            heading = strjoin(parts, ", ");
+            if ~isempty(notes)
+                heading = heading + newline + strjoin(notes, ", ");
+            end
+            title(ax, heading, Interpreter = "none");
             xlabel(ax, xName, Interpreter = "none");
             ylabel(ax, yName, Interpreter = "none");
             if nargout == 0
