@@ -322,8 +322,9 @@ fn a_simple_root_is_listed_once_whatever_number_of_starts_reaches_it() {
         all_simple(&s, &what);
         assert_eq!(unstable(&s), 1, "{what}: {:?}", s.roots);
         assert!(s.roots.iter().any(|r| (r.re - c).abs() <= 1e-12), "{what}");
-        // At tau = 2000 four pairs and two real roots of z are right of re_min beside c. The
-        // search finds them all: x and y are not read by the delayed term and are split off.
+        // At tau = 2000 many roots of z are right of re_min beside c. x and y, which the
+        // delayed term does not read, are split off, and at n = 20 the search of z lists two
+        // real roots and four pairs. A larger n lists more.
         let total = if tau < 1500.0 { 2 } else { 11 };
         assert_eq!(s.roots.len(), total, "{what}: {:?}", s.roots);
     }
