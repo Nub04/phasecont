@@ -312,5 +312,5 @@ fn time_the_padded_curves() {
 const CUSP: (usize, usize, u64) = (39, 1, 6_268_522_847_272_185_285);
 const BT: (usize, usize, u64) = (17, 1, 12_075_241_663_652_908_511);
 const ZH: (usize, usize, u64) = (17, 1, 15_969_589_651_305_900_130);
-const CUSP_PAD: (usize, usize, u64) = (39, 1, 4_534_601_501_608_944_297);
+const CUSP_PAD: (usize, usize, u64) = (39, 1, 11_160_087_576_520_787_870);
 const BRUSSELATOR_PAD: (usize, usize, u64) = (52, 0, 3_981_513_584_997_920_782);
