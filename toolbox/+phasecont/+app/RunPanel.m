@@ -559,7 +559,7 @@ classdef RunPanel < handle
             % has no default and an empty one is phasecont:app:badOption).
             % The mesh goes with the LC type only, Roots with EP and H of a
             % delay model when N and ReMin are both given, Index with HOM and
-            % Switch with EP (and LC of a delay model) when it is not empty.
+            % Switch with takesSwitch when it is not empty.
             type = obj.Type;
             curve = phasecont.app.RunPanel.isCurveType(type);
             args = {"Type", char(type)};
@@ -607,7 +607,7 @@ classdef RunPanel < handle
             end
             sw = strtrim(string(obj.Ui.Switch.Value));
             % The box keeps its text for another type, which is not sent it.
-            if sw ~= "" && (type == "EP" || (type == "LC" && obj.Model.IsDelay))
+            if sw ~= "" && takesSwitch(obj.Model, type)
                 args = [args, {"Switch", char(sw)}];
             end
             args = [args, phasecont.app.RunPanel.parseMore(string(obj.Ui.More.Value)), obj.RowMore];
@@ -2291,7 +2291,7 @@ classdef RunPanel < handle
             ui.Ncol.Enable = flag(type == "LC");
             ui.Free2.Enable = flag(phasecont.app.RunPanel.isCurveType(type));
             ui.Index.Enable = flag(type == "HOM");
-            ui.Switch.Enable = flag(type == "EP" || (type == "LC" && m.IsDelay));
+            ui.Switch.Enable = flag(takesSwitch(m, type));
             ui.RootsN.Enable = flag(m.IsDelay && any(type == ["EP" "H"]));
             ui.ReMin.Enable = flag(m.IsDelay && any(type == ["EP" "H"]));
             why = obj.noStart();
@@ -4123,6 +4123,12 @@ switch type
     otherwise
         style = ":";
 end
+end
+
+function tf = takesSwitch(m, type)
+% True when a run of TYPE of the model M takes Switch: equilibria, and of a
+% delay model its cycles only.
+tf = (type == "EP" && ~m.IsDelay) || (type == "LC" && m.IsDelay);
 end
 
 function tf = startsAt(br, point)

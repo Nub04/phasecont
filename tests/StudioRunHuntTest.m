@@ -252,6 +252,20 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(testCase.one(st, "pc-run-switch").Value), "BP1");
         end
 
+        function aSwitchTypedForADelayCycleIsNotSentToItsEquilibria(testCase)
+            [st, r] = testCase.open(testCase.DelayCascade);
+            r.setState([0 0]);
+            r.setFree("r");
+            r.setBounds([-1 2]);
+            r.setRoots(20, -0.5);
+            r.setSwitch("BPC1");
+            testCase.verifyEqual(r.Type, "EP");
+            testCase.verifyEqual(string(testCase.one(st, "pc-run-switch").Enable), "off");
+            testCase.runIt(r);
+            testCase.verifyNumElements(r.Branches, 1, st.Status);
+            testCase.verifyEmpty(testCase.option(r.LastCall, "Switch"));
+        end
+
         % ---- curves ----
 
         function aFailedCurveRunBringsTheViewBack(testCase)
