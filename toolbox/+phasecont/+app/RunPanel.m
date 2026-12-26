@@ -885,6 +885,9 @@ classdef RunPanel < handle
 
         function refreshTheme(obj)
             % Draw again with the colors of the theme the figure shows.
+            if isscalar(obj.Model) && ~isvalid(obj.Model)
+                return
+            end
             obj.drawAll();
         end
 
@@ -2263,6 +2266,9 @@ classdef RunPanel < handle
         end
 
         function refreshControls(obj)
+            if isscalar(obj.Model) && ~isvalid(obj.Model)
+                return
+            end
             ui = obj.Ui;
             idle = ~obj.Busy;
             on = matlab.lang.OnOffSwitchState(idle);
@@ -2341,6 +2347,10 @@ classdef RunPanel < handle
 
         function guard(obj, action)
             % Run a callback body; a failure goes to the status line.
+            if isscalar(obj.Model) && ~isvalid(obj.Model)
+                obj.setStatus("The model of this window was deleted. Open a model to go on.");
+                return
+            end
             try
                 action();
             catch err

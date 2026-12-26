@@ -1439,6 +1439,9 @@ classdef PhasePlane < handle
         function refreshTheme(app)
             % Redraw with the colors of the theme that the figure shows. The
             % Studio window calls this when its theme changes.
+            if app.modelGone()
+                return
+            end
             app.onTheme();
         end
 
@@ -1927,6 +1930,9 @@ classdef PhasePlane < handle
         function updateColorLine(app)
             % The line under the plot says what its marks and colors mean and
             % what a click does, for the view that shows.
+            if app.modelGone()
+                return
+            end
             if ~isfield(app.Ui, "ColorLine") || ~isvalid(app.Ui.ColorLine)
                 return
             end
@@ -2114,6 +2120,9 @@ classdef PhasePlane < handle
             % variable that is not plotted; a click on the 2D tab turns it
             % off. The Time tab leaves the z axis as it is.
             % The user chose this tab, so a new model keeps it.
+            if app.modelGone()
+                return
+            end
             if isappdata(app.Ui.Tabs, "pcTimeByApp")
                 rmappdata(app.Ui.Tabs, "pcTimeByApp");
             end
@@ -2298,6 +2307,9 @@ classdef PhasePlane < handle
         function onLimits(app)
             % A limit changed. Wait until the limits stop changing, then
             % take them over once (onLimitsSettled), not once per frame.
+            if app.modelGone()
+                return
+            end
             if app.ZIndex == 0 || app.limitsMatch()
                 return
             end
@@ -2319,6 +2331,9 @@ classdef PhasePlane < handle
         function onLimitsSettled(app)
             % The 3D axes limits are the view now: take them as the window
             % and the z range, redraw the field and run the search again.
+            if isvalid(app) && app.modelGone()
+                return
+            end
             if ~isvalid(app) || app.ZIndex == 0 || app.limitsMatch()
                 return
             end
@@ -5674,6 +5689,9 @@ classdef PhasePlane < handle
         function refreshControls(app)
             % Put the state of the app into the controls. Setting a Value
             % in code does not call the callbacks.
+            if app.modelGone()
+                return
+            end
             ui = app.Ui;
             m = app.Model;
             app.updateCoordNote();
@@ -7056,6 +7074,9 @@ classdef PhasePlane < handle
         function fitHeading(app)
             % The line above the buttons: the equations when they fit on it,
             % else the name of the model.
+            if app.modelGone()
+                return
+            end
             if ~isfield(app.Ui, "Heading") || ~isvalid(app.Ui.Heading)
                 return
             end
@@ -7071,6 +7092,9 @@ classdef PhasePlane < handle
 
         function fitPlot(app)
             % Place what depends on the size of the axes again.
+            if app.modelGone()
+                return
+            end
             app.placeLabels();
             app.redrawOrbits();
             app.fitStart();
@@ -7101,6 +7125,9 @@ classdef PhasePlane < handle
             % Size the note and status rows of the control column to their
             % text, so the column needs no scroll bar when the text is short.
             % Studio calls this when the width of the column changes.
+            if app.modelGone()
+                return
+            end
             if ~isfield(app.Ui, "Left") || ~isvalid(app.Ui.Left)
                 return
             end
@@ -7462,10 +7489,23 @@ classdef PhasePlane < handle
 
         % ---- callbacks ----
 
+        function gone = modelGone(app)
+            % True when the model of the plane was deleted: the callbacks of
+            % the window then do nothing, and the status says why, once.
+            gone = ~isempty(app.Model) && ~isvalid(app.Model);
+            text = "The model of this window was deleted. Open a model to go on.";
+            if gone && app.Status ~= text
+                app.setStatus(text);
+            end
+        end
+
         function guard(app, action)
             % Run a callback body. A failure goes to the status line and
             % the controls go back to the state of the app. A window that was
             % closed during the callback leaves nothing to report to.
+            if app.modelGone()
+                return
+            end
             try
                 action();
             catch err
@@ -7478,6 +7518,9 @@ classdef PhasePlane < handle
         end
 
         function onClick(app)
+            if app.modelGone()
+                return
+            end
             if app.View == "delay"
                 return
             end
@@ -7518,6 +7561,9 @@ classdef PhasePlane < handle
         end
 
         function onWheel(app, ev)
+            if app.modelGone()
+                return
+            end
             app.wheelAt(ev.VerticalScrollCount, app.pointerPixel());
         end
 
@@ -7561,6 +7607,9 @@ classdef PhasePlane < handle
 
         function takeWheel(app)
             % The wheel rests: the limits are the window now.
+            if isvalid(app) && app.modelGone()
+                return
+            end
             if isvalid(app) && app.ZIndex == 0
                 app.takeAxes();
             end
@@ -8281,7 +8330,7 @@ end
 
 function relabel(app)
 % Size callback of the plane tabs: put the type labels at their pixel offset.
-if isvalid(app)
+if isvalid(app) && ~app.modelGone()
     app.fitPlot();
 end
 end
@@ -8290,7 +8339,7 @@ function relabelMoved(app)
 % Size event of the axes: place the labels again when the axes have another
 % size than the labels were placed for.
 if isvalid(app) && ~isempty(app.Axes) && isvalid(app.Axes) ...
-        && any(abs(app.Axes.InnerPosition(3:4) - app.LabelSize) > 1)
+        && any(abs(app.Axes.InnerPosition(3:4) - app.LabelSize) > 1) && ~app.modelGone()
     app.placeLabels();
 end
 end

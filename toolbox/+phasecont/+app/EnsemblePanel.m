@@ -981,6 +981,10 @@ classdef EnsemblePanel < handle
         end
 
         function guard(obj, action)
+            if isscalar(obj.Model) && ~isvalid(obj.Model)
+                obj.setStatus("The model of this window was deleted. Open a model to go on.");
+                return
+            end
             try
                 action();
             catch err

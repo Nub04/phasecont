@@ -542,6 +542,31 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             testCase.verifySubstring(text, "keeps its digits");
         end
 
+        % ---- a model that was deleted ----
+
+        function aDeletedModelDoesNotBreakTheWindow(testCase)
+            m = phasecont.Model.fromSource("par a=1" + newline + "x'=y" + newline ...
+                + "y'=-x+a" + newline + "done" + newline);
+            st = phasecont.app.Studio(Visible = "off", Model = m);
+            testCase.addTeardown(@() delete(st));
+            testCase.resize(st, 1400, 850);
+            lastwarn("");
+            delete(m);
+            testCase.resize(st, 1100, 700);
+            testCase.verifyEqual(st.LayoutMode, "narrow");
+            testCase.resize(st, 1600, 850);
+            st.setTheme("dark");
+            drawnow;
+            st.setTheme("light");
+            for name = ["Ensemble" "Fit" "Diagram" "Run" "LaTeX" "Points" "Plane" "Model"]
+                st.show(name);
+                drawnow;
+            end
+            testCase.resize(st, 900, 600);
+            [~, id] = lastwarn();
+            testCase.verifyFalse(contains(string(id), "Callback"), string(id));
+        end
+
     end
 
     methods

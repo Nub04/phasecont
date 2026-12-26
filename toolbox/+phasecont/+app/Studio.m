@@ -1193,6 +1193,10 @@ classdef Studio < handle
 
         function onFigureTheme(app)
             % Fired by the figure when its theme changes.
+            if ~isempty(app.Model) && ~isvalid(app.Model)
+                app.setStatus("The model of this window was deleted. Open a model to go on.");
+                return
+            end
             if ~isempty(app.Plane) && isvalid(app.Plane)
                 app.Plane.refreshTheme();
             end
@@ -1714,7 +1718,7 @@ classdef Studio < handle
             % the model in the plane, at least 150 and at most 0.35 of the
             % window, so that the model above keeps its lines.
             h = 150;
-            if ~isempty(app.Model) && ~isempty(app.Plane) && isvalid(app.Plane)
+            if ~isempty(app.Model) && isvalid(app.Model) && ~isempty(app.Plane) && isvalid(app.Plane)
                 % The title, the paddings and the header take 61 px.
                 h = max(150, min(61 + 23 * numel(app.Model.Parameters), ...
                     round(0.35 * app.Figure.Position(4))));

@@ -773,6 +773,11 @@ classdef FitPanel < handle
         end
 
         function guard(obj, action)
+            plane = obj.Studio.Plane;
+            if ~isempty(plane) && isvalid(plane) && ~isvalid(plane.Model)
+                obj.setStatus("The model of this window was deleted. Open a model to go on.");
+                return
+            end
             try
                 action();
             catch err
