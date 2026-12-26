@@ -15,6 +15,7 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
         Hopf = ["par mu=-0.5"; "x'=mu*x-y-x*(x^2+y^2)"; "y'=x+mu*y-y*(x^2+y^2)"; "init x=0.1,y=0"]
         Cusp = ["par a=0,b=1"; "x'=a+b*x-x^3"; "init x=-1"]
         Delay = ["par r=1, k=1"; "x'=r*x*(1-delay(x,1))"; "y'=k*x-y"; "init x=1,y=1"]
+        DelayCascade = ["x'=r*delay(x,0.1)-x^3"; "y'=(x^2-0.5)*delay(y,0.1)-y^3"; "par r=-1"]
         VdP = ["par mu=-0.5"; "x'=y"; "y'=mu*(1-x^2)*y-x"; "init x=0,y=0"]
         Pendulum = ["par b=-0.1"; "x'=y"; "y'=-sin(x)-b*y"; "init x=0,y=0"]
     end
@@ -193,6 +194,21 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
             testCase.runIt(r);
             testCase.verifyNumElements(r.Branches, 3, st.Status);
             testCase.verifySubstring(st.Status, "did not switch at it");
+        end
+
+        function aBpOfADelayEquilibriumBranchOffersNoSwitch(testCase)
+            [st, r] = testCase.open(testCase.DelayCascade);
+            r.setState([0 0]);
+            r.setFree("r");
+            r.setBounds([-1 2]);
+            r.setRoots(20, -0.5);
+            testCase.runIt(r);
+            testCase.clickBp(r, 1, 0);
+            testCase.verifySubstring(st.Status, "BP point: a delay model has no switch here.");
+            testCase.verifyFalse(contains(st.Status, "switches at"), st.Status);
+            testCase.verifyEmpty(testCase.one(st, "pc-run-switch").Value);
+            seed = testCase.one(st, "pc-run-seed");
+            testCase.verifyFalse(contains(string(seed.Text), "switch"), string(seed.Text));
         end
 
         % ---- the Switch box after a click ----

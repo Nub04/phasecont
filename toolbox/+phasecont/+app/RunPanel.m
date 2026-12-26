@@ -90,7 +90,8 @@ classdef RunPanel < handle
     %   with the Switch. On the switched branch of such a run the new run
     %   starts at a point of that branch before the BP instead, goes towards
     %   it and switches there; a run that switches elsewhere is not kept and
-    %   the status says so. A point of a cycle branch offers HOM.
+    %   the status says so. A BP of a delay model offers no switch. A point
+    %   of a cycle branch offers HOM.
     %   The codim-2 labels of a curve start nothing.
     %   A dotted line marks the present value of the parameter on the x axis,
     %   a marker the present values of both parameters in a parameter plane
@@ -1357,7 +1358,8 @@ classdef RunPanel < handle
             % its curve (a PD point also the cycles of twice the period), an
             % ordinary point of a cycle branch a HOM curve, and a BP or BPC
             % point repeats the run of its branch with a Switch (type EP or
-            % LC). The codim-2 points of a curve start nothing, and neither
+            % LC; a BP of a delay model has none). The codim-2 points of a
+            % curve start nothing, and neither
             % do points the engine of that kind of model has no run for.
             m = m(1);
             branchType = string(branchType);
@@ -1388,7 +1390,10 @@ classdef RunPanel < handle
                         types = ["LC" "H"];
                     end
                 case "BP"
-                    types = "EP";
+                    % A delay equilibrium run takes no Switch.
+                    if ~m.IsDelay
+                        types = "EP";
+                    end
                 case "BPC"
                     types = "LC";
                 case "LPC"
@@ -3720,8 +3725,13 @@ classdef RunPanel < handle
             elseif isempty(types)
                 note = "";
                 if special
-                    msg = msg + " " + label + " point: no run starts from it.";
-                    % A codim-2 point changes nothing of what was picked.
+                    if label == "BP" && obj.Model.IsDelay
+                        msg = msg + " BP point: a delay model has no switch here. To follow " ...
+                            + "the other branch, type a State near it and press Start.";
+                    else
+                        msg = msg + " " + label + " point: no run starts from it.";
+                    end
+                    % Such a point changes nothing of what was picked.
                     obj.noteParams();
                 else
                     if phasecont.app.RunPanel.isCurveType(br.Type)
