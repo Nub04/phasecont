@@ -1185,9 +1185,17 @@ classdef PhasePlane < handle
                     "The cobweb view finds no equilibria by itself. The fixed points lie where the graph crosses the diagonal.");
             end
             app.requireAutonomous(on, "equilibrium search");
+            if on && ~app.EquilibriaOn && ~app.Model.IsDelay
+                % The sentence that the search is off goes first: the search
+                % can fail and then only adds to the status.
+                app.setStatus(strtrim(erase(app.Status, app.searchText())));
+            end
             app.EquilibriaOn = on;
             app.refreshControls();
             app.updateEquilibria(on);
+            if ~on && ~app.Model.IsDelay
+                app.setStatus(app.searchText());
+            end
         end
 
         function setCoordinates(app, system, convention)
@@ -1438,7 +1446,15 @@ classdef PhasePlane < handle
             % were drawn in: they follow a later change of the theme.
             if isprop(fig, "ThemeChangedFcn")
                 setappdata(ax, "pcColors", [inkOf(src); src.XColor]);
-                fig.ThemeChangedFcn = @(~, ~) recolorCopy(ax);
+                % From the figure: a saved and opened copy has other axes.
+                fig.ThemeChangedFcn = @(f, ~) phasecont.app.PhasePlane.recolorPopped(f);
+                % savefig does not keep ThemeChangedFcn: a figure opened
+                % from its file sets it again. Both are text: a handle
+                % would keep the folder of this toolbox, and after an
+                % update a change of theme would end in an error. Without
+                % the toolbox the colors stay.
+                again = 'try, phasecont.app.PhasePlane.recolorPopped(gcbo); catch, end';
+                fig.CreateFcn = sprintf('set(gcbo, ''ThemeChangedFcn'', ''%s'')', again);
             end
         end
 
@@ -1467,13 +1483,23 @@ classdef PhasePlane < handle
         end
     end
 
+    methods (Static, Hidden)
+        function recolorPopped(fig)
+            % The theme of the popped out figure FIG changed: recolor its
+            % axes.
+            for ax = reshape(findobj(fig, "Type", "axes"), 1, [])
+                recolorCopy(ax);
+            end
+        end
+    end
+
     methods (Access = private)
         function keepOpened(app)
             % What Reset goes back to.
             app.Opened = struct("Params", app.Params, "Slice", app.Slice, "T", app.T, ...
                 "Direction", app.Direction, "Window", app.Window, ...
                 "Pair", [app.XIndex app.YIndex], "Coordinates", app.Coordinates, ...
-                "MaxSteps", app.MaxSteps);
+                "MaxSteps", app.MaxSteps, "Portrait", false);
         end
 
         function init = modelStart(app)
@@ -3232,9 +3258,15 @@ classdef PhasePlane < handle
                 app.fitLeft();
             end
             if failure ~= ""
-                app.setStatus(app.Status + " Equilibrium search failed: " + failure);
+                % A second search of one change says nothing twice.
+                said = "Equilibrium search failed: " + failure;
+                if ~contains(app.Status, said)
+                    app.setStatus(app.Status + " " + said);
+                end
             elseif missing ~= ""
-                app.setStatus(app.Status + " " + missing);
+                if ~contains(app.Status, missing)
+                    app.setStatus(app.Status + " " + missing);
+                end
             elseif announce
                 one = "equilibrium";
                 many = "equilibria";
@@ -3376,6 +3408,15 @@ classdef PhasePlane < handle
         function text = searchText(app)
             % What the Points list holds, for its tooltip and the opening
             % status.
+            if ~app.EquilibriaOn && ~app.Model.IsDelay
+                % The name of the check box.
+                box = "Find equilibria";
+                if app.Model.IsMap
+                    box = "Find fixed points";
+                end
+                text = box + " is off: the Points list is empty.";
+                return
+            end
             what = "equilibria";
             one = "equilibrium";
             if app.Model.IsMap
@@ -5590,12 +5631,22 @@ classdef PhasePlane < handle
                     ui.StartField(k).Tooltip = char("Start value of " + name ...
                         + " for Run. Empty: not given.");
                     v = app.Slice(idx(k));
+                    wide = 54;
                     if isnan(v)
                         v = [];
+                    else
+                        % A box of 54 pixels holds 7 characters: a longer
+                        % number is never cut, and the tip says it whole.
+                        shown = strlength(strtrim(sprintf("%.4g", v)));
+                        if shown > 7
+                            wide = 7 * shown + 12;
+                        end
+                        ui.StartField(k).Tooltip = char(ui.StartField(k).Tooltip ...
+                            + " Now " + sprintf("%.15g", v) + ".");
                     end
                     ui.StartField(k).Value = v;
                     widths{2 * k} = "fit";
-                    widths{2 * k + 1} = 54;
+                    widths{2 * k + 1} = wide;
                 else
                     ui.StartField(k).UserData = "";
                 end
@@ -5625,10 +5676,11 @@ classdef PhasePlane < handle
             % "Start" and Run, a label and a field per variable, T, and the
             % gaps between the nine columns.
             need = 32 + 44 + group + 8 * ui.StartRow.ColumnSpacing;
+            fields = ui.StartRow.ColumnWidth;
             for k = 1:3
                 name = ui.StartField(k).UserData;
                 if ~isempty(name) && name ~= ""
-                    need = need + ceil(strlength(ui.StartLabel(k).Text) * app.CharPixels) + 4 + 54;
+                    need = need + ceil(strlength(ui.StartLabel(k).Text) * app.CharPixels) + 4 + fields{2 * k + 1};
                 end
             end
             strip = ui.Strip;
@@ -5649,7 +5701,7 @@ classdef PhasePlane < handle
             if ~isempty(shown)
                 names = arrayfun(@(l) ceil(strlength(l.Text) * app.CharPixels), ui.StartLabel(shown));
                 room = app.Studio.plotWidth() - 76 - group * ~own ...
-                    - 8 * ui.StartRow.ColumnSpacing - 58 * numel(shown);
+                    - 8 * ui.StartRow.ColumnSpacing - sum([widths{2 * shown + 1}]) - 4 * numel(shown);
                 if sum(names) > room
                     widths(2 * shown) = {max(24, floor(room / numel(shown)))};
                 else
@@ -6134,6 +6186,9 @@ classdef PhasePlane < handle
             % EquilibriumReach times as long. An axis on which everything
             % lies inside NarrowFraction of it, zero counted, narrows to that.
             % A window that the model sets stays.
+            % An opening picture: openWindowAgain may set this window anew,
+            % but never that of a session or of openModel.
+            app.Opened.Portrait = true;
             o = app.Model.Options;
             keys = windowKeys(o);
             none = strings(0, 1);
@@ -6165,6 +6220,7 @@ classdef PhasePlane < handle
                 return
             end
             said = app.Status;
+            had = app.searchText();
             app.setWindow(w);
             if ~isvalid(app)
                 return
@@ -6172,7 +6228,12 @@ classdef PhasePlane < handle
             app.Marks = bitand(app.Marks, bitcmp(app.YGivenBit));
             if ~contains(app.Status, "Equilibrium search failed")
                 % The sentence on a missed search is that of the wider window.
-                app.setStatus(strtrim(withoutMissed(said) + " " + app.Missed));
+                % The sentence on the list fits the window shown now.
+                now = app.searchText();
+                if app.Missed ~= ""
+                    now = "";
+                end
+                app.setStatus(strtrim(strrep(withoutMissed(said), had, now) + " " + app.Missed));
             end
             app.Marks = bitor(app.Marks, app.WidenedBit);
             app.Opened.Window = app.Window;
@@ -6206,6 +6267,9 @@ classdef PhasePlane < handle
             bits = bitand(app.Marks, bitor(app.PendingBit, bitor(app.DroppedBit, ...
                 bitor(app.WidenedBit, bitor(app.Nulls3DBit, app.YGivenBit)))));
             s.Opened = app.Opened.Window;
+            s.OpenedPair = app.Opened.Pair;
+            s.OpenedCoordinates = app.Opened.Coordinates;
+            s.Portrait = app.Opened.Portrait;
             could = m.Autonomous && ~m.IsDelay;
             if app.FieldOn || ~could || app.View ~= "ode"
                 bits = bitor(bits, app.FieldBit);
@@ -6331,6 +6395,7 @@ classdef PhasePlane < handle
             app.updateThreeDNote();
             app.dropWrongGrid();
             app.RerunHook = s.RerunHook;
+            app.Opened.Portrait = s.Portrait;
             app.refreshControls();
             % The panels of the new model opened with the T of the model.
             app.tellPanels("values");
@@ -6385,6 +6450,15 @@ classdef PhasePlane < handle
             if m.IsDelay
                 app.setStatus(app.Status + " " + app.delayText());
             end
+            % A first opening that could not make its run had less to fit
+            % its window to than the model now gives. A delay model opens
+            % without one. A window, axes, a z axis or coordinates that the
+            % user set are not those of the opening.
+            unrun = s.Portrait && isempty(s.Items) && (m.IsDelay || bitand(app.Marks, ...
+                bitor(app.PendingBit, app.DroppedBit)) == app.PendingBit);
+            untouched = sameAxes && s.ZIndex == 0 && isequal(s.Window, s.Opened) ...
+                && isequal([s.XIndex s.YIndex], s.OpenedPair) && s.Coordinates == s.OpenedCoordinates;
+            ran = false;
             if bitand(app.Marks, app.PendingBit) ~= 0 ...
                     && (isempty(app.Items) || bitand(app.Marks, app.DroppedBit) ~= 0)
                 [ran, why] = app.openingRun();
@@ -6397,14 +6471,42 @@ classdef PhasePlane < handle
                     app.setStatus(strip(app.Status + " " + why));
                 end
             end
+            again = unrun && untouched && (ran || restart);
+            if again
+                app.openWindowAgain();
+                if ~isvalid(app)
+                    return
+                end
+            elseif unrun && untouched
+                % Still the window of the opening, also for Reset.
+                app.Opened.Window = app.Window;
+            end
             if restart
                 % The widened window stays for Reset while it holds the start.
-                if widened && app.startShows(s.Opened)
+                if ~again && widened && app.startShows(s.Opened)
                     app.Marks = bitor(app.Marks, app.WidenedBit);
                     app.Opened.Window = s.Opened;
                 end
                 app.sayOutside();
             end
+        end
+
+        function openWindowAgain(app)
+            % The window of a first opening of the model as it is now: that
+            % of the start values, the search in it, then the fit.
+            app.Marks = bitand(app.Marks, bitcmp(app.WidenedBit));
+            w = app.defaultWindow(app.XIndex, app.YIndex);
+            % The same window needs no second drawing and search: that of a
+            % delay model never changes.
+            if ~isequal(w, app.Window)
+                app.setWindow(w);
+                if ~isvalid(app)
+                    return
+                end
+            end
+            app.Marks = bitand(app.Marks, bitcmp(app.YGivenBit));
+            app.Opened.Window = app.Window;
+            app.fitOpening();
         end
 
         function tf = startShows(app, w)
@@ -8310,7 +8412,7 @@ end
 function recolorCopy(ax)
 % Give the marks and labels of the popped out plot AX that had the ink or the
 % text color of the theme those of the theme it has now.
-if ~isgraphics(ax)
+if ~isgraphics(ax) || ~isappdata(ax, "pcColors")
     return
 end
 old = getappdata(ax, "pcColors");

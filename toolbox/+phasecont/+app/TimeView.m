@@ -189,6 +189,8 @@ classdef TimeView < handle
             ax.YLimMode = "auto";
             colors = ax.ColorOrder;
             stopped = 0;
+            % The values at which the x marks stand.
+            ends = zeros(1, 0);
             for k = 1:numel(runs)
                 tr = runs{k};
                 stopped = stopped + (tr.Stop ~= "End");
@@ -218,6 +220,7 @@ classdef TimeView < handle
                         line(ax, tr.T(end), tr.X(end, i), Color = color, LineStyle = "none", ...
                             Marker = "x", MarkerSize = 9, LineWidth = 1.5, Tag = "pc-time-stop", ...
                             PickableParts = "none");
+                        ends(end+1) = tr.X(end, i); %#ok<AGROW>
                     end
                 end
             end
@@ -228,9 +231,17 @@ classdef TimeView < handle
             if stopped == 0
                 title(ax, "");
             else
-                head = "1 run stopped early (x)";
+                head = "1 run stopped early";
                 if stopped > 1
-                    head = stopped + " runs stopped early (x)";
+                    head = stopped + " runs stopped early";
+                end
+                % The x is named only when one is in view.
+                seen = isfinite(ends);
+                if ~isempty(limits)
+                    seen = seen & ends >= limits(1) & ends <= limits(2);
+                end
+                if any(seen)
+                    head = head + " (x)";
                 end
                 if ~isempty(limits)
                     head = head + "; the plot does not follow a blow-up";

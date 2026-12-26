@@ -128,7 +128,7 @@ classdef StudioScript
                 end
                 call = calls{k};
                 try
-                    start = phasecont.app.StudioScript.startText(call{2}, branches, emitted);
+                    start = phasecont.app.StudioScript.startText(call{2}, branches, emitted, filled);
                 catch err
                     if err.identifier ~= "phasecont:app:scriptValue"
                         rethrow(err);
@@ -480,13 +480,16 @@ classdef StudioScript
             end
         end
 
-        function s = startText(start, branches, emitted)
+        function s = startText(start, branches, emitted, filled)
             % The text of the start argument of a run: a special point of
-            % an emitted branch, an emitted branch, a Point as numbers, or a
-            % state vector.
+            % an emitted branch, a branch that the script has (FILLED, also
+            % one it loads), a Point as numbers, or a state vector.
             val = @phasecont.app.StudioScript.value;
+            if nargin < 4
+                filled = emitted;
+            end
             if isa(start, "phasecont.Branch")
-                for j = find(emitted)
+                for j = find(filled)
                     if branches{j} == start
                         s = sprintf("branches{%d}", j);
                         return

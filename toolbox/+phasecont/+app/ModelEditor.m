@@ -124,6 +124,8 @@ classdef ModelEditor < handle
         % What the Equations boxes and the Table tab held at the last check
         % that built them: text or rows that differ never built.
         Built (1,1) struct = struct("Equations", [], "Table", [])
+        % The .m file of the last dialog of Open file and what was typed.
+        Answered (1,1) struct = struct("File", "", "Answer", {{'', '', ''}})
     end
 
     properties (Constant, Access = private)
@@ -736,7 +738,12 @@ classdef ModelEditor < handle
                 end
                 extra = split(string(tok{1}), ", ").';
                 inBox = extra(ismember(extra, app.BoxNames));
-                if ~isempty(inBox)
+                % A name that a line without a prime defines.
+                formulas = inBox(definedNames(app.lines(app.Ui.Eq), inBox));
+                if ~isempty(formulas)
+                    d(k).Message = "The Initial box names " + strjoin(inBox, ", ") + ", but in " ...
+                        + formulaSentence(formulas, app.lines(app.Ui.Eq));
+                elseif ~isempty(inBox)
                     d(k).Message = "The Initial box names " + strjoin(inBox, ", ") ...
                         + ", but the variables are " + string(tok{2}) ...
                         + ". Change or empty that box.";
@@ -782,6 +789,15 @@ classdef ModelEditor < handle
                 end
                 if other ~= ""
                     hint = other;
+                    d(k).Message = d(k).Message + ". " + hint;
+                    continue
+                end
+                % y = y*(2 - x - y): the prime of an equation is missing.
+                own = regexp(d(k).Message, '^`(\w+)` is defined in terms of itself$', ...
+                    "tokens", "once");
+                if app.Tab == "Equations" && ~isempty(own) ...
+                        && definedNames(app.lines(app.Ui.Eq), string(own{1}))
+                    hint = "In " + formulaSentence(string(own{1}), app.lines(app.Ui.Eq));
                     d(k).Message = d(k).Message + ". " + hint;
                     continue
                 end
@@ -1275,8 +1291,8 @@ classdef ModelEditor < handle
             answer = inputdlg({ ...
                 "Initial values, one per state (numbers separated by spaces or commas)", ...
                 "State names (optional, separated by spaces or commas)", ...
-                "Parameters (optional, name = value, name = value)"}, ...
-                "Open MATLAB function", [1 70]);
+                "Parameters (name = value, name = value; leave empty only if the function reads none)"}, ...
+                "Open MATLAB function", [1 70], app.matlabDefaults(file));
             figure(app.Figure);
             if isempty(answer)
                 return
@@ -1288,7 +1304,8 @@ classdef ModelEditor < handle
             % openMatlabFile(app, FILE, ANSWER) reads the MATLAB function
             % FILE with the three answers of the dialog of openAsked.
             % Each word is read as the value box of the editor reads it.
-            words = splitWords(answer{1});
+            app.Answered = struct("File", file, "Answer", {reshape(cellstr(string(answer)), 1, [])});
+            words = splitWords(unbracket(answer{1}));
             init = zeros(numel(words), 1);
             for k = 1:numel(words)
                 try
@@ -1305,9 +1322,27 @@ classdef ModelEditor < handle
                 end
                 init(k) = v;
             end
-            names = splitWords(answer{2});
-            par = parseAssignments(string(answer{3}), "Parameters");
-            app.openFile(file, Init = init, Params = par, StateNames = names);
+            names = splitWords(unbracket(answer{2}));
+            par = parseAssignments(unbracket(answer{3}), "Parameters");
+            try
+                app.openFile(file, Init = init, Params = par, StateNames = names);
+            catch err
+                said = shortFields(err.message, file, ...
+                    [numel(init) numel(names) numel(fieldnames(par))]);
+                if said == ""
+                    rethrow(err);
+                end
+                phasecont.internal.displayError(err.identifier, "%s", said);
+            end
+        end
+
+        function answer = matlabDefaults(app, file)
+            % answer = matlabDefaults(app, FILE) is what the dialog of Open
+            % file holds for FILE: the answers typed for it last, else none.
+            answer = {'', '', ''};
+            if app.Answered.File == string(file)
+                answer = app.Answered.Answer;
+            end
         end
     end
 
@@ -1383,6 +1418,43 @@ for line = reshape(string(lines), 1, [])
 end
 end
 
+function tf = definedNames(lines, names)
+% Which of NAMES a line name = ... of LINES defines. Names ignore case, and
+% a line after done is not read.
+tf = false(size(names));
+for line = reshape(phasecont.internal.plainEquations(lines), 1, [])
+    if ~isempty(regexpi(line, '^\s*d(one)?\s*(#.*)?$', "once"))
+        break
+    end
+    tok = regexp(line, '^\s*([A-Za-z_]\w*)\s*=', "tokens", "once");
+    if ~isempty(tok)
+        tf = tf | strcmpi(names, tok{1});
+    end
+end
+end
+
+function text = formulaSentence(names, lines)
+% What to write when NAMES are formulas and not variables, from the LINES of
+% the Equations box. The text goes on from "In " or "in ".
+index = mapIndex(lines);
+left = names + "'";
+if index ~= ""
+    left = names + "(" + index + "+1)";
+end
+what = " is a formula and not a variable";
+if numel(names) > 1
+    what = " are formulas and not variables";
+end
+text = "the Equations box " + strjoin(names, ", ") + what + ". For an equation write " ...
+    + strjoin(left + " = ...", ", ") + " there";
+% No line says whether the model is a map: name that form too.
+if index == "" && all(cellfun(@isempty, regexp(cellstr(phasecont.internal.plainEquations(lines)), ...
+        "^\s*([A-Za-z_]\w*'|d[A-Za-z_]\w*\s*/\s*dt)\s*=", "once", "ignorecase")))
+    text = text + ", or " + strjoin(names + "(t+1) = ...", ", ") + " for a map";
+end
+text = text + ".";
+end
+
 function d = emptyDiagnostics()
 d = repmat(struct("Line", NaN, "Column", NaN, "Message", "", "Id", ""), 0, 1);
 end
@@ -1418,6 +1490,103 @@ if isempty(text)
 end
 lines = splitlines(join(text, newline));
 c = cellstr(lines);
+end
+
+function text = unbracket(text)
+% An answer of the dialog without the [ ] around it, as a matrix is typed.
+text = strtrim(string(text));
+% A column written as [1 0]' is taken as well.
+in = regexp(text, '^\[(.*)\]\.?''?$', "tokens", "once");
+if ~isempty(in)
+    text = strtrim(replace(string(in{1}), ";", ","));
+end
+end
+
+function said = shortFields(message, file, given)
+% The fields of the dialog of Open file that hold fewer values than the
+% function of FILE reads, from the MESSAGE of the import; "" when MESSAGE
+% says something else. GIVEN counts the initial values, the state names and
+% the parameters that were given.
+said = "";
+tok = regexp(message, '`([A-Za-z]\w*)\((\d+)\)` is (?:past the|read, but only)', "tokens", "once");
+if isempty(tok)
+    return
+end
+code = withoutComments(splitlines(phasecont.internal.readText(file)));
+% The entry function is the first one. Its own functions further down have
+% names of their own, so only its lines are read.
+heads = find(~cellfun(@isempty, regexp(cellstr(code), '^\s*function\>', "once")));
+if isempty(heads)
+    return
+end
+last = numel(code);
+if numel(heads) > 1
+    last = heads(2) - 1;
+end
+line = regexp(message, '\(line (\d+)', "tokens", "once");
+if ~isempty(line) && (str2double(line{1}) < heads(1) || str2double(line{1}) > last)
+    return
+end
+code = strjoin(code(heads(1):last), newline);
+args = regexp(code, '(?<![\w])function\s[^\n(]*\(([^)]*)\)', "tokens", "once");
+if isempty(args)
+    return
+end
+args = strtrim(split(string(args{1}), ","));
+% The second argument is the state, the third the parameters.
+read = [0 0];
+atLeast = ["" ""];
+for k = 1:min(2, numel(args) - 1)
+    name = char(args(k + 1));
+    n = str2double(string(regexp(code, ['(?<![\w.])' name '\((\d+)\)'], "tokens")));
+    read(k) = max([n(:); 0]);
+    if string(tok{1}) == args(k + 1)
+        read(k) = max(read(k), str2double(tok{2}));
+    end
+    % An index that is no number can read further than the numbers say.
+    used = regexp(code, ['(?<![\w.])' name '\((?!\d+\))'], "once");
+    if ~isempty(used)
+        atLeast(k) = "at least ";
+    end
+end
+if ~any(string(tok{1}) == args(2:min(3, numel(args))))
+    return
+end
+field = ["Initial values" "State names" "Parameters"];
+one = ["value" "name" "value"];
+need = [read(1) read(1) read(2)];
+least = [atLeast(1) atLeast(1) atLeast(2)];
+how = ["Give one value per state." ...
+    "Give one name per state, or leave the field empty." ...
+    "Give them as name = value, name = value, in the order the function reads them."];
+for k = 1:3
+    % No state names at all is fine.
+    if given(k) >= need(k) || (k == 2 && given(k) == 0)
+        continue
+    end
+    what = one(k);
+    if given(k) ~= 1
+        what = what + "s";
+    end
+    said = strtrim(said + " " + field(k) + " holds " + given(k) + " " + what ...
+        + " and the function reads " + least(k) + need(k) + ". " + how(k));
+end
+end
+
+function code = withoutComments(code)
+% The lines CODE of a .m file without their comments, the lines and the
+% blocks between %{ and %}; a line keeps its number.
+depth = 0;
+for k = 1:numel(code)
+    mark = strtrim(code(k));
+    depth = depth + (mark == "%{");
+    if depth > 0
+        depth = depth - (mark == "%}");
+        code(k) = "";
+    end
+end
+% Text after ... is a comment too.
+code = regexprep(code, '(%|\.\.\.).*$', '');
 end
 
 function w = splitWords(text)

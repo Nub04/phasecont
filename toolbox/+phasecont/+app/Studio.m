@@ -1688,8 +1688,17 @@ classdef Studio < handle
             end
         end
 
-        function onClose(app)
-            % The close button of the window. delete(app) never asks.
+        function onClose(app, fig)
+            % The close button of the window FIG. delete(app) never asks.
+            if ~phasecont.internal.sessionMark(app.Mark)
+                % A window read from a file, as savefig writes it: only a
+                % picture, which closes. Only a figure is deleted: delete of
+                % a text would remove a file.
+                if nargin > 1 && isa(fig, "matlab.ui.Figure")
+                    delete(fig);
+                end
+                return
+            end
             try
                 if ~app.mayDiscard("The diagram has branches that are not in a saved session. " ...
                         + "Close the window and discard them?")
@@ -1812,7 +1821,7 @@ classdef Studio < handle
             end
             fig = uifigure(Visible = visible, Name = "PhaseCont Studio", ...
                 Position = position, Tag = "pc-studio");
-            fig.CloseRequestFcn = @(~, ~) app.onClose();
+            fig.CloseRequestFcn = @(src, ~) app.onClose(src);
             fig.AutoResizeChildren = "off";
             fig.SizeChangedFcn = @(~, ~) app.applyLayout();
             app.Figure = fig;
