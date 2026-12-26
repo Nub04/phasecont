@@ -405,6 +405,17 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "is off"), st.Status);
         end
 
+        function turningFindEquilibriaOnTakesTheOffSentenceAway(testCase)
+            % z has no value, so the search of the box turned on fails.
+            st = testCase.typedInOrder(testCase.boxes(["x' = y"; "y' = -x"; "z' = -z"], "", ...
+                ["x = 1"; "y = 0"]), "ei", false);
+            testCase.enter(st, "pc-auto-box", false);
+            testCase.assertSubstring(st.Status, "Find equilibria is off");
+            testCase.enter(st, "pc-auto-box", true);
+            testCase.verifyFalse(contains(st.Status, "is off"), st.Status);
+            testCase.verifySubstring(st.Status, "Equilibrium search failed");
+        end
+
         function findFixedPointsOffIsSaidForAMap(testCase)
             m = phasecont.Model.fromSource("x(t+1) = 1 - a*x^2 + y" + newline ...
                 + "y(t+1) = 0.3*x" + newline + "par a=0.3" + newline + "init x=0,y=0" + newline ...

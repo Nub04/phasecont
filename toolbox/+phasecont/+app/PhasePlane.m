@@ -1182,6 +1182,11 @@ classdef PhasePlane < handle
                     "The cobweb view finds no equilibria by itself. The fixed points lie where the graph crosses the diagonal.");
             end
             app.requireAutonomous(on, "equilibrium search");
+            if on && ~app.EquilibriaOn && ~app.Model.IsDelay
+                % The sentence that the search is off goes first: the search
+                % can fail and then only adds to the status.
+                app.setStatus(strtrim(erase(app.Status, app.searchText())));
+            end
             app.EquilibriaOn = on;
             app.refreshControls();
             app.updateEquilibria(on);
