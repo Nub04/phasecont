@@ -355,11 +355,13 @@ classdef PhasePlane < handle
         % The z variable and the range of the first 3D view (firstThreeD),
         % which Reset gives again; no variable before that view.
         First3D struct = struct("Index", 0, "Range", [0 0])
-        % Every point that has had a name since the opening, one per row as
-        % listedStates gives it, with the number in its name (P1, P2 ...),
-        % and the rows and numbers of the list shown now.
+        % Every point that has had a name since the parameters and slice
+        % values NamedAt hold, one per row as listedStates gives it, with the
+        % number in its name (P1, P2 ...), and the rows and numbers of the
+        % list shown now.
         NamedStates (:,:) double = zeros(0, 0)
         NameNumbers (1,:) double = zeros(1, 0)
+        NamedAt (:,1) double = zeros(0, 1)
         ListedPoints (:,:) double = zeros(0, 0)
         ListedNumbers (1,:) double = zeros(1, 0)
         % A button press in the 3D view under way (startTurn): a click is a
@@ -3404,9 +3406,19 @@ classdef PhasePlane < handle
             % a parameter), also after a window that left it out.
             U = app.listedStates();
             if ~isempty(U) && ~isequaln(U, app.ListedPoints)
-                [app.ListedNumbers, app.NamedStates, app.NameNumbers] = ...
-                    sameNumbers(app.NamedStates, app.NameNumbers, U);
+                at = [app.Params; app.Slice];
+                if ~isequaln(at, app.NamedAt)
+                    % The points have moved: one that left the list is gone.
+                    app.NamedStates = app.ListedPoints;
+                    app.NameNumbers = app.ListedNumbers;
+                end
+                [num, mem, memNum] = sameNumbers(app.NamedStates, app.NameNumbers, ...
+                    U, isequaln(at, app.NamedAt));
+                app.NamedStates = mem;
+                app.NameNumbers = memNum;
+                app.NamedAt = at;
                 app.ListedPoints = U;
+                app.ListedNumbers = num;
             end
             names = "P" + app.ListedNumbers(1:n);
         end
@@ -6027,6 +6039,7 @@ classdef PhasePlane < handle
             changed = ~isequal(app.ListedNumbers, 1:numel(app.ListedNumbers));
             app.NamedStates = zeros(0, 0);
             app.NameNumbers = zeros(1, 0);
+            app.NamedAt = zeros(0, 1);
             app.ListedPoints = zeros(0, 0);
             app.ListedNumbers = zeros(1, 0);
             % The list shown now is named at once: a zoom can come before
@@ -8514,14 +8527,15 @@ component.Layout.Row = row;
 component.Layout.Column = col;
 end
 
-function [num, mem, memNum] = sameNumbers(old, oldNum, new)
+function [num, mem, memNum] = sameNumbers(old, oldNum, new, reserve)
 % NUM is the number in the name of each row of NEW: a row that lies near a
-% row of OLD takes its number, each other the smallest number that no row
-% has. The first column is the kind of the point, which must be equal. Near
-% is within a quarter of the spread of the points in every variable. MEM and
-% MEMNUM are the rows of NEW and, after them, those of OLD that none took,
-% so a point that returns finds its number: at most 64 of them, the ones
-% that were listed last.
+% row of OLD takes its number, each other the smallest number that no row of
+% NEW has. The first column is the kind of the point, which must be equal.
+% Near is within a quarter of the spread of the points in every variable.
+% With RESERVE the rows of OLD that none took keep their numbers, so that a
+% point of a window that left them out does not take one: MEM and MEMNUM are
+% the rows of NEW and, after them, those rows, at most 64, the ones that were
+% listed last. Without it MEM and MEMNUM are NEW and NUM.
 n = size(new, 1);
 num = zeros(1, n);
 if size(old, 2) ~= size(new, 2)
@@ -8554,10 +8568,13 @@ if ~isempty(old)
 end
 for j = find(num == 0)
     k = 1;
-    while any(num == k) || any(oldNum == k)
+    while any(num == k) || (reserve && any(oldNum == k))
         k = k + 1;
     end
     num(j) = k;
+end
+if ~reserve
+    gone(:) = false;
 end
 mem = [new; old(gone, :)];
 memNum = [num, oldNum(gone)];

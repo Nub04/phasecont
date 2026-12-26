@@ -230,6 +230,15 @@ classdef StudioHandTest < matlab.unittest.TestCase
             testCase.verifyEqual(extractBefore(testCase.pointNames(st), " "), ["P1" "P2" "P3"]);
         end
 
+        function aPointThatIsAloneStaysP1(testCase)
+            [st, p] = testCase.open("par a=2" + newline + "x'=y" + newline ...
+                + "y'=a-x-y" + newline + "done" + newline);
+            testCase.assertEqual(extractBefore(testCase.pointNames(st), " "), "P1");
+            % A jump as a click on the diagram makes it.
+            p.setParameter("a", 0.4);
+            testCase.verifyEqual(extractBefore(testCase.pointNames(st), " "), "P1");
+        end
+
         % ---- polar names ----
 
         function polarAxesDoNotRepeatAVariableName(testCase)
