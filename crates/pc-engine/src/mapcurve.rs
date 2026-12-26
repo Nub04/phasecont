@@ -48,7 +48,7 @@
 //! no label.
 
 use crate::branch::{Branch, Options, Point, StopReason};
-use crate::curve2::{CurveSetup, Model2, Watch, dot, norm, start_tangent_in_any_units};
+use crate::curve2::{CurveSetup, Model2, Watch, balanced, dot, norm, start_tangent_in_any_units};
 use crate::cycle::{
     kappa_roots, nearest_pair, nearest_pair_is_complex, pair_factors, pair_product,
     pair_product_scaled, remove_nearest, rest_product, rest_product_scaled, split_factors,
@@ -387,14 +387,16 @@ impl Problem for MapLpPdProblem<'_> {
     fn codim2_tests(
         &mut self,
         x: &[f64],
-        _tangent: &[f64],
+        tangent: &[f64],
         eigs: &[(f64, f64)],
     ) -> Result<Vec<f64>, EngineError> {
         let n = self.m.n;
         self.m.set(x);
         let u = &x[..n];
         let a = self.m.jac_u(u)?;
-        self.watch.point(x, n, || (1.0, lp_pd_terms(&a)));
+        self.watch.point(x, tangent, n, None, |unit| {
+            (1.0, lp_pd_terms(&balanced(&a, unit, n)))
+        });
         let (v, w) = self.solves(&a)?;
         let vh = unit(&v, self.name)?;
         let wh = unit(&w, self.name)?;
@@ -682,7 +684,7 @@ impl Problem for MapNsProblem<'_> {
     fn codim2_tests(
         &mut self,
         x: &[f64],
-        _tangent: &[f64],
+        tangent: &[f64],
         eigs: &[(f64, f64)],
     ) -> Result<Vec<f64>, EngineError> {
         let n = self.m.n;
@@ -690,7 +692,9 @@ impl Problem for MapNsProblem<'_> {
         let u = &x[..n];
         let kappa = x[n + 1];
         let a = self.m.jac_u(u)?;
-        self.watch.point(x, n, || (1.0, ns_terms(x, &a, n)));
+        self.watch.point(x, tangent, n, None, |unit| {
+            (1.0, ns_terms(x, &balanced(&a, unit, n), n))
+        });
         let (xs, ys) = self.solves(&ns_matrix(&a, n, kappa))?;
         self.v_b = orthonormalize(&xs, n, "NS")?;
         self.w_b = orthonormalize(&ys, n, "NS")?;

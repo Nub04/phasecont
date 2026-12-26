@@ -417,6 +417,14 @@ const COARSE: f64 = 1e-8;
 /// pass the default `tol_f` all the same: the absolute tolerance is too coarse for it.
 const SMALL_TERMS: f64 = 1e-10 / COARSE;
 
+/// A point whose Newton step is more than this part of the size of an unknown is not on its
+/// curve.
+const FINE: f64 = 1e-7;
+
+/// A state smaller than this can be off by more than `FINE` of itself in a point that passes
+/// the default `tol_x`.
+const SMALL_STATE: f64 = 1e-10 / FINE;
+
 /// Looks at the points of a curve run for one that misses an equation by more than `COARSE`
 /// of the size of its terms: `tol_x` and `tol_f` are absolute, and can be far too coarse for
 /// equations of small terms (SPEC section 6, "Start tangent in any units"). It keeps the
@@ -434,6 +442,13 @@ pub(crate) struct Watch {
     worst: f64,
     /// For each equation the largest residual and the largest size of its terms so far.
     most: Vec<(f64, f64)>,
+    /// For each unknown the largest size over the points and the largest Newton step from one
+    /// of them.
+    reach: Vec<(f64, f64)>,
+    /// The number of states.
+    states: usize,
+    /// The place of kappa in the unknowns, on the H curve.
+    kappa: Option<usize>,
 }
 
 impl Watch {
@@ -446,10 +461,21 @@ impl Watch {
         jac.clone_into(&mut self.jac);
     }
 
-    /// Measures the point `x` of the curve, when the last residual is the one there. The
-    /// first `n` equations are those of the state. `sizes` gives the rate of the curve and
-    /// the size of the bordered matrix, as in [`start_tangent_in_any_units`].
-    pub(crate) fn point(&mut self, x: &[f64], n: usize, sizes: impl FnOnce() -> (f64, f64)) {
+    /// Measures the point `x` of the curve with the tangent `tangent`, when the last residual
+    /// is the one there. The first `n` equations are those of the state. `kappa` is the place
+    /// of kappa in `x` on the H curve. `sizes` gets the sizes of the unknowns and gives the
+    /// rate of the curve and the size of the bordered matrix, as in
+    /// [`start_tangent_in_any_units`], both from the state Jacobian in the units of the states
+    /// (`balanced`), so that a large coupling of two states in very different units does not
+    /// count as a rate.
+    pub(crate) fn point(
+        &mut self,
+        x: &[f64],
+        tangent: &[f64],
+        n: usize,
+        kappa: Option<usize>,
+        sizes: impl FnOnce(&[f64]) -> (f64, f64),
+    ) {
         let m = self.f.len();
         let same = self.x.len() == x.len()
             && self
@@ -471,6 +497,28 @@ impl Watch {
                 power_of_two(v.abs())
             }
         }));
+        let first = self.reach.is_empty();
+        self.states = n;
+        self.kappa = kappa;
+        self.reach.resize(m + 1, (0.0, 0.0));
+        // Where no state is small, `tol_x` is fine enough for all of them, and no step is
+        // computed, except at the first point: a start is taken on its residual alone, so
+        // its kappa can be off by far more than `tol_x`.
+        for (reach, v) in self.reach.iter_mut().zip(x) {
+            reach.0 = reach.0.max(v.abs());
+        }
+        let small = (0..n)
+            .chain(kappa)
+            .any(|j| x[j] != 0.0 && x[j].abs() < SMALL_STATE);
+        // In the step a parameter that is zero up to rounding has no size of its own either:
+        // in its tiny one the rounding of an equation that only it enters would be a miss.
+        if (small || first)
+            && let Some(step) = newton_step(&self.jac, &self.f, &sized(&self.unit, x, big), tangent)
+        {
+            for (reach, step) in self.reach.iter_mut().zip(&step) {
+                reach.1 = reach.1.max(step.abs());
+            }
+        }
         let mut sizes = Some(sizes);
         let mut known = (0.0, 0.0);
         self.most.resize(m, (0.0, 0.0));
@@ -485,7 +533,7 @@ impl Watch {
                 continue;
             }
             if let Some(sizes) = sizes.take() {
-                known = sizes();
+                known = sizes(&self.unit);
             }
             let (rate, bordered) = known;
             let size = power_of_two(if i < n {
@@ -515,6 +563,20 @@ impl Watch {
                 .filter(|most| most.1 < SMALL_TERMS)
                 .fold(0.0_f64, |worst, most| worst.max(most.0 / most.1))
         };
+        // A state that is rounding beside the others has no size of its own. Kappa is judged
+        // whatever its size, and a parameter against at least 1.
+        let largest = self.reach.iter().take(self.states);
+        let floor = f64::EPSILON * largest.fold(1.0_f64, |big, reach| big.max(reach.0));
+        let step = self
+            .reach
+            .iter()
+            .enumerate()
+            .filter_map(|(j, &(size, step))| match j < self.states {
+                true => (size > floor && size < SMALL_STATE).then(|| step / size),
+                false if Some(j) == self.kappa => (size > 0.0).then(|| step / size),
+                false => Some(step / size.max(1.0)),
+            })
+            .fold(0.0_f64, f64::max);
         let lost = any_units
             && matches!(
                 branch.stop,
@@ -524,6 +586,10 @@ impl Watch {
             format!(
                 "a point of this curve misses an equation by {worst:.0e} times the size of its \
                  terms"
+            )
+        } else if step > FINE {
+            format!(
+                "a point of this curve is off it by {step:.0e} times the size of a state or parameter"
             )
         } else if lost && branch.points.len() == 1 {
             "the curve could not be followed beyond its first point".to_string()
@@ -542,6 +608,58 @@ impl Watch {
             opts.tol_x, opts.tol_f
         ));
     }
+}
+
+/// The `n` by `n` state Jacobian `a` (column-major) with every state measured in its own size
+/// `unit`: `a_ij unit_j / unit_i`. It does not change with the units of the states.
+pub(crate) fn balanced(a: &[f64], unit: &[f64], n: usize) -> Vec<f64> {
+    let mut b = a.to_vec();
+    for (column, size) in b.chunks_mut(n).zip(unit) {
+        for (v, row) in column.iter_mut().zip(unit) {
+            *v *= size / row;
+        }
+    }
+    b
+}
+
+/// The units `unit` with 1 for every unknown of `x` that is zero up to the rounding of the
+/// largest one, `big`.
+fn sized(unit: &[f64], x: &[f64], big: f64) -> Vec<f64> {
+    let units = unit.iter().zip(x);
+    units
+        .map(|(&unit, v)| {
+            if v.abs() <= f64::EPSILON * big {
+                1.0
+            } else {
+                unit
+            }
+        })
+        .collect()
+}
+
+/// The Newton step from a point towards its curve, at right angles to it, with every unknown
+/// and equation in its own size. `None` where the matrix is singular, as where curves cross.
+fn newton_step(jac: &[f64], f: &[f64], unit: &[f64], tangent: &[f64]) -> Option<Vec<f64>> {
+    let m = f.len();
+    let k = m + 1;
+    if tangent.len() != k {
+        return None;
+    }
+    let mut a = vec![0.0; k * k];
+    let mut step = vec![0.0; k];
+    for (i, (f, step)) in f.iter().zip(&mut step).enumerate() {
+        let top = power_of_two(largest_term(jac, unit, i));
+        for (j, unit) in unit.iter().enumerate() {
+            a[i + k * j] = jac[i + m * j] * unit / top;
+        }
+        *step = -f / top;
+    }
+    for (j, (t, unit)) in tangent.iter().zip(unit).enumerate() {
+        a[m + k * j] = t / unit;
+    }
+    Lu::new(&a, k).ok()?.solve(&mut step).ok()?;
+    step.iter_mut().zip(unit).for_each(|(s, unit)| *s *= unit);
+    Some(step)
 }
 
 /// The largest term of equation `i`: the entries of its row in the curve Jacobian `jac`

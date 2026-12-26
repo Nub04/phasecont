@@ -47,7 +47,7 @@
 use crate::branch::{Branch, Extras, Options, Point, SpecialPoint, StopReason};
 use crate::codim2::{BT_NORMALIZATION, bt_coefficients, real_zero_sums};
 use crate::curve2::{
-    BorderedCache, CurveSetup, Model2, Watch, dot, norm, start_tangent_in_any_units,
+    BorderedCache, CurveSetup, Model2, Watch, balanced, dot, norm, start_tangent_in_any_units,
 };
 use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit, note_missing};
@@ -995,7 +995,7 @@ impl Problem for HopfCurveProblem<'_> {
     fn codim2_tests(
         &mut self,
         x: &[f64],
-        _tangent: &[f64],
+        tangent: &[f64],
         eigs: &[(f64, f64)],
     ) -> Result<Vec<f64>, EngineError> {
         let n = self.m.n;
@@ -1013,10 +1013,10 @@ impl Problem for HopfCurveProblem<'_> {
         // New borders from the solution of the bordered systems at this point.
         let a = self.m.jac_u(u)?;
         let scale = self.scale;
-        self.watch.point(x, n, || {
+        self.watch.point(x, tangent, n, Some(n + 1), |unit| {
             (
                 (scale * x[n + 1]).abs().sqrt(),
-                curve_terms(x, &a, n, scale),
+                curve_terms(x, &balanced(&a, unit, n), n, scale),
             )
         });
         let (xs, ys) = self.solves(&scaled_m(&a, n, x[n + 1], self.scale))?;

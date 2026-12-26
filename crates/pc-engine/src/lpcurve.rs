@@ -24,7 +24,7 @@ use crate::codim2::{
     BT_NORMALIZATION, CUSP_NORMALIZATION, bt_coefficients, cusp_coefficient, real_zero_sums,
     without_real_zero_sums, without_zero,
 };
-use crate::curve2::{BorderedCache, CurveSetup, Model2, Watch, dot, norm, start_tangent};
+use crate::curve2::{BorderedCache, CurveSetup, Model2, Watch, balanced, dot, norm, start_tangent};
 use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit, note_missing};
 use crate::model::ModelEval;
@@ -227,7 +227,7 @@ impl Problem for LpCurveProblem<'_> {
     fn codim2_tests(
         &mut self,
         x: &[f64],
-        _tangent: &[f64],
+        tangent: &[f64],
         eigs: &[(f64, f64)],
     ) -> Result<Vec<f64>, EngineError> {
         let n = self.m.n;
@@ -235,7 +235,8 @@ impl Problem for LpCurveProblem<'_> {
         let u = &x[..n];
         let a = self.m.jac_u(u)?;
         // The rate and the size of the bordered matrix are both that of A.
-        self.watch.point(x, n, || {
+        self.watch.point(x, tangent, n, None, |unit| {
+            let a = balanced(&a, unit, n);
             let top = a.iter().fold(0.0_f64, |t, v| t.max(v.abs()));
             (top, top)
         });

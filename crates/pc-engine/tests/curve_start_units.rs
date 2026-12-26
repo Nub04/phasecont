@@ -641,3 +641,184 @@ fn an_equation_that_only_its_parameter_holds_at_the_start_is_not_taken_for_noise
     let br = hopf(src, &setup, &opts).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(br.points.len(), 11, "{:?}", br.stop);
 }
+
+/// The states of `fold_curve` in units of their own: `x` in units `sx`, `y` in units `sy`.
+fn fold_apart(sx: f64, sy: f64, t: f64) -> Result<(Branch, f64), EngineError> {
+    let mut m = model(&format!(
+        "par a=0.25, b=1\nx'={t:e}*(a+b*(x/{sx:e})+(x/{sx:e})^2)*{sx:e}\n\
+         y'=-{t:e}*((y/{sy:e})-(x/{sx:e}))*{sy:e}\ndone\n"
+    ));
+    let setup = CurveSetup::new([0, 1], vec![0.25, 1.0], vec![-0.5 * sx, -0.5 * sy]);
+    let big = sx.max(sy).max(1.0);
+    let opts = Options {
+        bounds: (-50.0, 50.0),
+        hmax: 0.1 * big,
+        h0: 0.01 * big,
+        max_steps: 20,
+        ..Options::default()
+    };
+    let cancel = AtomicBool::new(false);
+    let br = continue_lp_curve(&mut *m, &setup, &opts, &cancel, &mut |_| {})?;
+    let mut err = 0.0_f64;
+    for p in &br.points {
+        let (x, a, b) = (p.u[0] / sx, p.u[2], p.alpha);
+        err = err
+            .max((a - b * b / 4.0).abs() / (b * b / 4.0).max(1.0))
+            .max((x + b / 2.0).abs() / (b / 2.0).abs().max(1.0));
+    }
+    Ok((br, err))
+}
+
+/// The Brusselator with two linear states behind it, `z = x` and `w = z y`, each state in a
+/// unit of its own and the time divided by `t`. The curve is `b = 1 + a^2`, `kappa = t^2 a^2`.
+fn brusselator_chain(s: [f64; 4], t: f64) -> Result<(Branch, f64), EngineError> {
+    let [sx, sy, sz, sw] = s;
+    let src = format!(
+        "par a=1.3, b=2.69\n\
+         x'={t:e}*(a-(b+1)*(x/{sx:e})+(x/{sx:e})^2*(y/{sy:e}))*{sx:e}\n\
+         y'={t:e}*(b*(x/{sx:e})-(x/{sx:e})^2*(y/{sy:e}))*{sy:e}\n\
+         z'={t:e}*((x/{sx:e})-(z/{sz:e}))*{sz:e}\n\
+         w'={t:e}*(2*((z/{sz:e})*(y/{sy:e})-(w/{sw:e})))*{sw:e}\ndone\n"
+    );
+    let u0 = vec![1.3 * sx, 2.69 / 1.3 * sy, 1.3 * sz, 2.69 * sw];
+    let setup = CurveSetup::new([1, 0], vec![1.3, 2.69], u0);
+    let big = s.iter().fold(1.0_f64, |big, s| big.max(*s));
+    let opts = Options {
+        bounds: (-50.0, 50.0),
+        hmax: 0.1 * big,
+        h0: 0.01 * big,
+        max_steps: 20,
+        ..Options::default()
+    };
+    let br = hopf(&src, &setup, &opts)?;
+    let mut err = 0.0_f64;
+    for p in &br.points {
+        let (b, kappa, a) = (p.u[4], p.u[5], p.alpha);
+        err = err
+            .max((b - 1.0 - a * a).abs() / (1.0 + a * a))
+            .max((p.u[0] / sx - a).abs() / a.abs().max(1.0))
+            .max((kappa / (t * a).powi(2) - 1.0).abs());
+    }
+    Ok((br, err))
+}
+
+/// With states in units of their own a coupling of two states is far larger than any rate, so
+/// it must not count as one in the sizes by which the points are judged.
+#[test]
+fn a_wrong_curve_with_states_in_units_of_their_own_names_the_units() {
+    for (name, run) in [
+        ("fold x 1e-12, y 1e3, t=1e-6", fold_apart(1e-12, 1e3, 1e-6)),
+        (
+            "fold x 1e-12, y 1e-3, t=1e-3",
+            fold_apart(1e-12, 1e-3, 1e-3),
+        ),
+        ("fold x 1e-6, y 1e3, t=1e-12", fold_apart(1e-6, 1e3, 1e-12)),
+        (
+            "chain 1e3 1e-3 1e-3 1e3, t=1e-6",
+            brusselator_chain([1e3, 1e-3, 1e-3, 1e3], 1e-6),
+        ),
+        (
+            "chain 1e-6 1e6 1e-3 1e-3, t=1e-3",
+            brusselator_chain([1e-6, 1e6, 1e-3, 1e-3], 1e-3),
+        ),
+        (
+            "chain 1e4 1e-3 1e5 1e-3, t=1e-1",
+            brusselator_chain([1e4, 1e-3, 1e5, 1e-3], 1e-1),
+        ),
+    ] {
+        // Rounding drives these runs, so one may end in an error or come out right elsewhere.
+        if let Ok((br, err)) = run {
+            let right = br.points.len() == 21 && err < 1e-6;
+            assert!(
+                right || units_warnings(&br) == 1,
+                "{name}: error {err:e}, {:?}",
+                br.warnings
+            );
+        }
+    }
+    // The same runs in units near 1 are right and say nothing.
+    for (br, err) in [
+        fold_apart(1.0, 1.0, 1.0),
+        fold_apart(1e-2, 1e2, 1.0),
+        brusselator_chain([1.0, 1.0, 1.0, 1.0], 1.0),
+        brusselator_chain([1e-2, 1e2, 1.0, 1.0], 1e-2),
+    ]
+    .map(|run| run.unwrap_or_else(|e| panic!("{e}")))
+    {
+        assert!(err < 1e-8, "error {err:e}");
+        assert_eq!(br.warnings, Vec::<String>::new());
+    }
+}
+
+/// A fold curve with `x` in units `sx`, `y` in units `sy` and the time divided by `t`. With
+/// `rest` not 0 the state rests at `rest` and the curve is `a = b^2 / 2`, else it is
+/// `a = b^2 / 4` through the origin.
+fn fold_below_tol_x(sx: f64, sy: f64, t: f64, rest: f64) -> Result<(Branch, f64), EngineError> {
+    let z = format!("((x/{sx:e})-{rest:e})");
+    let shift = if rest == 0.0 { "" } else { "-b^2/4" };
+    let mut m = model(&format!(
+        "par a=0, b=0\nx'={t:e}*(a{shift}+b*{z}+{z}^2)*{sx:e}\n\
+         y'=-{t:e}*((y/{sy:e})-{z})*{sy:e}\ndone\n"
+    ));
+    let (a, b, div) = if rest == 0.0 {
+        (0.0, 0.0, 4.0)
+    } else {
+        (0.5, 1.0, 2.0)
+    };
+    let u0 = vec![(rest - b / 2.0) * sx, -b / 2.0 * sy];
+    let setup = CurveSetup::new([0, 1], vec![a, b], u0);
+    let big = sx.max(sy).max(1.0);
+    let opts = Options {
+        bounds: (-50.0, 50.0),
+        hmax: 0.1 * big,
+        h0: 0.01 * big,
+        max_steps: 20,
+        ..Options::default()
+    };
+    let cancel = AtomicBool::new(false);
+    let br = continue_lp_curve(&mut *m, &setup, &opts, &cancel, &mut |_| {})?;
+    let mut err = 0.0_f64;
+    for p in &br.points {
+        let (a, b) = (p.u[2], p.alpha);
+        err = err
+            .max((a - b * b / div).abs() / (b * b / div).max(1.0))
+            .max((p.u[0] / sx - rest + b / 2.0).abs() / (b / 2.0).abs().max(1.0));
+    }
+    Ok((br, err))
+}
+
+/// A state smaller than `tol_x` leaves the curve free to run off in a parameter, without a
+/// miss that stands out against the terms of an equation.
+#[test]
+fn a_curve_off_in_a_parameter_names_the_units() {
+    for (name, run) in [
+        (
+            "cusp in the origin",
+            fold_below_tol_x(1e-12, 1e6, 1e-3, 0.0),
+        ),
+        ("x rests at 1e6", fold_below_tol_x(1e-12, 1.0, 1e-3, 1e6)),
+        (
+            "x rests at 1e6, both small",
+            fold_below_tol_x(1e-12, 1e-12, 1e-3, 1e6),
+        ),
+    ] {
+        if let Ok((br, err)) = run {
+            let right = br.points.len() == 21 && err < 1e-6;
+            assert!(
+                right || units_warnings(&br) == 1,
+                "{name}: error {err:e}, {:?}",
+                br.warnings
+            );
+        }
+    }
+    // The same runs in units near 1 are right and say nothing.
+    for (br, err) in [
+        fold_below_tol_x(1.0, 1.0, 1.0, 0.0),
+        fold_below_tol_x(1e-2, 1e2, 1.0, 0.0),
+    ]
+    .map(|run| run.unwrap_or_else(|e| panic!("{e}")))
+    {
+        assert!(err < 1e-8, "error {err:e}");
+        assert_eq!(br.warnings, Vec::<String>::new());
+    }
+}
