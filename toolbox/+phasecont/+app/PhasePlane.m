@@ -1442,7 +1442,7 @@ classdef PhasePlane < handle
             if isprop(fig, "ThemeChangedFcn")
                 setappdata(ax, "pcColors", [inkOf(src); src.XColor]);
                 % From the figure: a saved and opened copy has other axes.
-                follow = @(f, ~) recolorCopy(findobj(f, "Type", "axes"));
+                follow = @(f, ~) arrayfun(@recolorCopy, findobj(f, "Type", "axes"));
                 fig.ThemeChangedFcn = follow;
                 % savefig does not keep ThemeChangedFcn: a figure opened
                 % from its file sets it again.
@@ -8265,7 +8265,7 @@ end
 function recolorCopy(ax)
 % Give the marks and labels of the popped out plot AX that had the ink or the
 % text color of the theme those of the theme it has now.
-if ~isgraphics(ax)
+if ~isgraphics(ax) || ~isappdata(ax, "pcColors")
     return
 end
 old = getappdata(ax, "pcColors");

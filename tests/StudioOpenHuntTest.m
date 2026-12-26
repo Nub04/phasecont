@@ -362,6 +362,22 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
             end
         end
 
+        function aPoppedOutPlotWithOtherAxesKeepsItsTheme(testCase)
+            m = phasecont.Model.fromEquations(["x' = y"; "y' = -x - y"], Init = struct(x = 1, y = 0));
+            testCase.addTeardown(@() delete(m));
+            app = phasecont.app.PhasePlane(m, Visible = "off");
+            testCase.addTeardown(@() delete(app));
+            testCase.assumeTrue(isprop(app.Figure, "Theme"), "no themes in this release");
+            fig = app.popOut();
+            testCase.addTeardown(@() delete(fig(isvalid(fig))));
+            follow = fig.ThemeChangedFcn;
+            % Axes of the user beside the plane, then none at all.
+            axes(fig, "Position", [0.7 0.7 0.2 0.2]);
+            follow(fig, []);
+            delete(findobj(fig, "Type", "axes"));
+            follow(fig, []);
+        end
+
         % ---- 8: the title of the Time tab ----
 
         function theTitleNamesTheMarkOnlyWhenOneShows(testCase)
