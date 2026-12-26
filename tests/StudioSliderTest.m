@@ -292,6 +292,8 @@ classdef StudioSliderTest < matlab.unittest.TestCase
             testCase.verifyEqual(p.Params, -0.2);
             testCase.verifyEqual(cellfun(@(r) r.P, testCase.runs(p)), [-0.2 -0.2 -0.2]);
             testCase.verifyEqual(testCase.boxValue(st, 1), -0.2);
+            % The thumb is the mouse's until it is let go.
+            testCase.letGo(st, 1, -0.2);
             testCase.verifyEqual(testCase.one(st, "pc-slider-1").Value, -0.2);
         end
 
@@ -458,6 +460,29 @@ classdef StudioSliderTest < matlab.unittest.TestCase
             st.releaseBusy("replay");
             testCase.verifyEqual(p.Params, -1);
             testCase.verifySubstring(p.Status, "going");
+        end
+
+        function theThumbBelongsToTheMouseUntilItIsLetGo(testCase)
+            % A value written to the slider during a drag reaches the window
+            % after the newer places of the mouse, and the thumb went back
+            % there: the box said 3.004 and the thumb stood at 2.04.
+            [st, p] = testCase.open(testCase.Linear);
+            s = testCase.one(st, "pc-slider-1");
+            before = s.Value;
+            testCase.drag(st, 1, -0.5);
+            testCase.verifyEqual(p.Params, -0.5);
+            testCase.verifyEqual(testCase.boxValue(st, 1), -0.5);
+            testCase.verifyEqual(s.Value, before, "nothing is written while the mouse holds the thumb");
+            testCase.letGo(st, 1, -0.25);
+            testCase.verifyEqual(s.Value, -0.25, "the thumb stands at the value when it is let go");
+        end
+
+        function aTypedValueMovesTheThumbAfterALostRelease(testCase)
+            st = testCase.open(testCase.Linear);
+            s = testCase.one(st, "pc-slider-1");
+            testCase.drag(st, 1, -0.5);
+            testCase.type(st, "pc-slider-value-1", -0.75);
+            testCase.verifyEqual(s.Value, -0.75);
         end
 
         function deletingTheWindowDuringADragEndsQuietly(testCase)

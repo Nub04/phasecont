@@ -45,6 +45,8 @@ classdef SliderStrip < handle
         WaitBits (1,:) uint8 = zeros(1, 0, "uint8")
         % The bit Moving while a step is being computed.
         State (1,1) uint8 = 0
+        % The row whose thumb the mouse holds, 0 when none.
+        Grip (1,1) double = 0
     end
 
     properties (SetAccess = private, Hidden)
@@ -172,6 +174,7 @@ classdef SliderStrip < handle
             if isempty(obj.Grid) || ~isvalid(obj.Grid)
                 return
             end
+            obj.Grip = 0;
             for k = 1:numel(obj.Codes)
                 v = obj.valueOf(obj.Codes(k));
                 obj.Ranges(k, :) = obj.rangeFor(obj.Codes(k), v);
@@ -289,6 +292,7 @@ classdef SliderStrip < handle
         function build(obj)
             % Make the rows again from Codes. Each row is a grid of its
             % own with the target list in column 1.
+            obj.Grip = 0;
             delete(obj.Grid.Children);
             n = numel(obj.Codes);
             obj.Grid.RowHeight = repmat({obj.RowHeight}, 1, n);
@@ -349,8 +353,10 @@ classdef SliderStrip < handle
             if ranged
                 ui.From.Value = r(1);
                 ui.To.Value = r(2);
-                % While a move goes the thumb belongs to the mouse.
-                held = bitand(obj.State, obj.Moving) ~= 0;
+                % The thumb belongs to the mouse until it is let go. A value
+                % written before that reaches the window after newer places
+                % of the mouse, and the thumb would go back there and stay.
+                held = bitand(obj.State, obj.Moving) ~= 0 || obj.Grip == k;
                 if ~held
                     ui.Slider.Limits = r;
                     at = v;
@@ -424,6 +430,7 @@ classdef SliderStrip < handle
         end
 
         function pickTarget(obj, k, code)
+            obj.Grip = 0;
             v = obj.valueOf(code);
             obj.Codes(k) = code;
             obj.Ranges(k, :) = obj.rangeFor(code, v);
@@ -432,6 +439,7 @@ classdef SliderStrip < handle
         end
 
         function rangeEdited(obj, k)
+            obj.Grip = 0;
             lo = obj.Ui(k).From.Value;
             hi = obj.Ui(k).To.Value;
             ok = ~isempty(lo) && ~isempty(hi) && isfinite(lo) && isfinite(hi) && lo < hi ...
@@ -462,6 +470,7 @@ classdef SliderStrip < handle
 
         function typed(obj, k, v)
             % A value typed in the value box. It widens the range.
+            obj.Grip = 0;
             code = obj.Codes(k);
             if isempty(v)
                 if startsWith(code, "s:")
@@ -493,6 +502,7 @@ classdef SliderStrip < handle
 
         function move(obj, k, v, released)
             % The thumb of row K moved to V, or was let go there.
+            obj.Grip = k * ~released;
             r = obj.Ranges(k, :);
             if obj.Codes(k) == "t" && obj.Model.IsMap
                 v = max(1, round(v));
