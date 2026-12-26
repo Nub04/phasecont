@@ -433,6 +433,28 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             end
         end
 
+        % ---- the plane: labels, Reset, the phase line and Fit ----
+
+        function theLabelsOfALineOfEquilibriaDoNotCoverEachOther(testCase)
+            sir = "par beta=2, gamma=1" + newline + "s'=-beta*s*i" + newline ...
+                + "i'=beta*s*i-gamma*i" + newline + "init s=0.9, i=0" + newline ...
+                + "@ xlo=0, xhi=1, ylo=0, yhi=1";
+            for text = ["x'=0" + newline + "y'=0", sir]
+                st = testCase.open(text);
+                testCase.resize(st, 1400, 850);
+                % A hidden window may lay out the plot later.
+                pause(1);
+                drawnow;
+                p = st.Plane;
+                marks = findobj(p.Axes, "Tag", "pc-auto-equilibrium");
+                testCase.assertGreaterThan(numel(p.AutoEquilibria), 5);
+                testCase.verifyNotEmpty(marks);
+                testCase.verifyNumElements(findobj(p.Axes, "Tag", "pc-auto-equilibrium", "Visible", "on"), numel(p.AutoEquilibria));
+                testCase.verifyClearLabels(p.Axes, ["pc-auto-label" "pc-point-name"]);
+                testCase.verifyClearLabels(testCase.one(st, "pc-td-axes"), "pc-td-name");
+            end
+        end
+
     end
 
     methods

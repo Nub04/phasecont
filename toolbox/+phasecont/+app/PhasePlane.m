@@ -7241,7 +7241,8 @@ classdef PhasePlane < handle
         function hideCrowded(app)
             % Of the type labels with one word, and of the point names, show
             % only those clear of the ones before: the points of a line of
-            % equilibria would stack them. The boxes are estimates in
+            % equilibria would stack them, and there a label hides any that
+            % would lie on it. The marks all stay. The boxes are estimates in
             % pixels, since reading Extent draws the figure.
             ax = app.Axes;
             ip = ax.InnerPosition;
@@ -7253,9 +7254,16 @@ classdef PhasePlane < handle
                 ip(3:4) = [400 400];
             end
             scale = ip(3:4) ./ [diff(ax.XLim) diff(ax.YLim)];
+            % On a line of equilibria the labels of all kinds stand in one
+            % crowd: each is checked against every one before it.
+            line = app.notIsolated();
+            boxes = zeros(0, 4);
+            words = strings(0, 1);
             for tag = ["pc-auto-label" "pc-point-name"]
-                boxes = zeros(0, 4);
-                words = strings(0, 1);
+                if ~line
+                    boxes = zeros(0, 4);
+                    words = strings(0, 1);
+                end
                 for t = reshape(flip(findobj(ax, "Tag", tag)), 1, [])
                     at = (t.Position(1:2) - [ax.XLim(1) ax.YLim(1)]) .* scale;
                     wide = app.CharPixels * strlength(t.String) + 4;
@@ -7266,7 +7274,14 @@ classdef PhasePlane < handle
                     if tag == "pc-auto-label"
                         word = string(t.String);
                     end
-                    crowded = any(words == word & box(1) < boxes(:, 2) & box(2) > boxes(:, 1) ...
+                    if line && tag == "pc-auto-label"
+                        % The margin of the text moves its letters away from
+                        % the point.
+                        box = box + [0, 6, -5 * (t.VerticalAlignment == "top"), ...
+                            5 * (t.VerticalAlignment == "bottom")];
+                    end
+                    same = words == word | line;
+                    crowded = any(same & box(1) < boxes(:, 2) & box(2) > boxes(:, 1) ...
                         & box(3) < boxes(:, 4) & box(4) > boxes(:, 3));
                     t.Visible = ~crowded;
                     if ~crowded
