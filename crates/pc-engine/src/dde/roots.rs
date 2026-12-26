@@ -1056,7 +1056,9 @@ impl Echelon {
                     *x -= f * r;
                     *t += f.abs() * m;
                 }
+                // Exactly 0 by construction, so no rounding of a term stands behind it.
                 v[p] = 0.0;
+                s[p] = 0.0;
             }
         }
         let mut pivot: Option<usize> = None;
@@ -1081,7 +1083,7 @@ impl Echelon {
         for (row, size) in &mut self.rows {
             let f = row[p];
             if f != 0.0 {
-                let entries = row.iter_mut().zip(size);
+                let entries = row.iter_mut().zip(size.iter_mut());
                 for ((x, t), (&r, &m)) in entries.zip(v.iter().zip(&s)) {
                     *x -= f * r;
                     *t += f.abs() * m;
@@ -1090,6 +1092,7 @@ impl Echelon {
                     }
                 }
                 row[p] = 0.0;
+                size[p] = 0.0;
             }
         }
         self.rows.push((v, s));
