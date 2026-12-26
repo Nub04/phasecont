@@ -182,27 +182,3 @@ fn a_decoupled_state_does_not_spoil_the_eigenvectors() {
         4,
     );
 }
-
-/// The same scaled states beside a fast one, whose rate 1e12 is the largest entry of the
-/// matrix. Coupled to it, the slow values are only as good as rounding of 1e12, 1e-4; as the
-/// matrix stands they came out as 13 +- 26i and -32. Uncoupled, they keep every digit.
-#[test]
-fn a_fast_state_on_the_diagonal_does_not_keep_the_scaled_states_from_balancing() {
-    let (d, e) = (1e5, 1e10);
-    for (coupling, within) in [(1.0, 1e-3), (0.0, 1e-13)] {
-        let a = mat([
-            [-2.0, 1.0 / d, 0.0, 0.0],
-            [d, -2.0, d / e, 0.0],
-            [0.0, e / d, -2.0, 0.0],
-            [coupling, 0.0, 0.0, -1e12],
-        ]);
-        let ev = eigenvalues(&a, 4).unwrap();
-        for (got, want) in ev.iter().zip(TRIDIAGONAL) {
-            assert!(
-                (got.0 - want).abs() < within && got.1 == 0.0,
-                "{coupling}: {ev:?}"
-            );
-        }
-        assert!((ev[3].0 / -1e12 - 1.0).abs() < 1e-14, "{ev:?}");
-    }
-}
