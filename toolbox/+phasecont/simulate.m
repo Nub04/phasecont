@@ -175,7 +175,7 @@ stopped = "the run stopped: ";
 why = warnings(startsWith(warnings, stopped));
 text = "";
 if ~isempty(why)
-    text = " The reason: " + extractAfter(why(1), stopped) + ".";
+    text = " The reason: " + erase(extractAfter(why(1), stopped), "bad problem: ") + ".";
 end
 end
 
