@@ -194,11 +194,12 @@ A 2 by 2 matrix or block whose largest entry is on the diagonal is left as it is
 
 An eigenvector is taken from the whole matrix in the new order and units, blocks and couplings together, moved back to $A$, and scaled and turned as before. The scales have no bound where $A$ is reducible, as with a state that no other equation reads, and the vector moved back carries the rounding of the scaled matrix times them. So its largest residual on $A$ is measured, and where it is above $8n\varepsilon$ times the largest entry of $A$ the eigenvector of $A$ as it stands is computed too, and the one with the smaller residual is returned. It is also returned where the scaled couplings leave the range of a double.
 
-**What stays inaccurate.** A study of 3300 matrices of 12 kinds, sizes 2 to 40, compared the eigenvalues with values computed in quadruple precision.
+**What stays inaccurate.** A study of 3300 matrices of 12 kinds, sizes 2 to 40, compared the eigenvalues with values computed in quadruple precision. The figures below are the worst cases that were met, not bounds.
 - A matrix that is not uneven is solved as it stands, so a fast state beside states in like units still costs the small eigenvalues accuracy: the errors are at the rounding level of the largest entry, at worst $1.7 \cdot 10^{-3}$ relative beside an uncoupled rate of $2.7 \cdot 10^{13}$ and $0.079$ beside a coupled rate of $1.5 \cdot 10^{15}$.
 - Of the uneven matrices with a fast state coupled weakly both ways, the worst relative error of an eigenvalue was $7.3 \cdot 10^{-5}$.
-- A nearly triangular matrix can be balanced into a worse one (James, Langou and Lowery, section 3): at worst $1.2 \cdot 10^{-4}$ of the largest eigenvalue, against 42 times that eigenvalue without balancing. Including the diagonal in the norms, as Algorithm 3 does, keeps their example as it is.
+- A nearly triangular matrix can be balanced into a worse one (James, Langou and Lowery, section 3): the study met $1.2 \cdot 10^{-4}$ of the largest eigenvalue, against 42 times that eigenvalue without balancing, and a later study with sizes up to 60 met $3.8 \cdot 10^{-2}$ at size 48, against $5.6$ times without. Including the diagonal in the norms, as Algorithm 3 does, keeps their example as it is.
 - An eigenvalue at the rounding level of the largest entry, such as a zero eigenvalue of a singular matrix or of rounding noise in the Jacobian, has no accurate digit in either form.
+- A matrix whose entries are all below about $10^{-284}$ in size gets inaccurate eigenvalues, with these steps and without them.
 
 **Test functions on equilibrium branches.** $\lambda_i$ are the eigenvalues of $A$.
 - **LP:** $\psi_{LP} = v_{k,\alpha}$, the parameter component of the tangent.

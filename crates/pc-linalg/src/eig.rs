@@ -204,10 +204,12 @@ fn scales(a: &[f64], n: usize) -> Option<(Vec<f64>, Vec<i32>)> {
 /// eigenvalues of a block triangular matrix are those of its diagonal blocks, so each block
 /// is solved by itself. An uneven block is balanced ([`scales`]). In a block whose largest
 /// entry is on the diagonal (balancing keeps the diagonal) the states are first put in the
-/// order of the size of their diagonal entry, the largest first: the QR algorithm computes
-/// the small eigenvalues of a matrix graded downward accurately (G. W. Stewart, "On the
-/// eigensystems of graded matrices", University of Maryland TR-2000-01). A 2 by 2 block
-/// of this kind is left as it is; neither step gains anything there.
+/// order of the size of their diagonal entry, the largest first, which grades the matrix
+/// downward. That this order helps is from the study behind section 5 of `docs/SPEC.md`,
+/// not from a proof for the QR algorithm (G. W. Stewart, "On the eigensystems of graded
+/// matrices", University of Maryland TR-2000-01, quotes a statement of this kind about
+/// Householder tridiagonalization). A 2 by 2 block of this kind is left as it is; neither
+/// step gains anything there.
 fn balanced(a: &[f64], n: usize) -> Option<Balanced> {
     if !uneven(a, n) || (n == 2 && under_its_diagonal(a, n)) {
         return None;
