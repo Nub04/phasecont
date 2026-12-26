@@ -3593,22 +3593,18 @@ classdef RunPanel < handle
         end
 
         function r = sliderRange(obj, name)
-            % [From To] of the slider of parameter NAME, or [] when no slider
-            % moves it or its range is not set.
+            % [From To] of the first slider of parameter NAME, or [] when no
+            % slider moves it. The rows are asked, not found in the window:
+            % every redraw of the diagram comes here.
             r = [];
-            fig = obj.Studio.Figure;
-            for t = reshape(findobj(fig, "-regexp", "Tag", "^pc-slider-target-"), 1, [])
-                if string(t.Value) ~= "p:" + name
-                    continue
-                end
-                k = extractAfter(string(t.Tag), "pc-slider-target-");
-                from = findobj(fig, "Tag", "pc-slider-from-" + k);
-                to = findobj(fig, "Tag", "pc-slider-to-" + k);
-                if isscalar(from) && isscalar(to) && ~isempty(from.Value) ...
-                        && ~isempty(to.Value) && from.Value < to.Value
-                    r = [from.Value to.Value];
-                    return
-                end
+            plane = obj.Studio.Plane;
+            if isempty(plane) || ~isvalid(plane)
+                return
+            end
+            s = plane.sliderRows();
+            k = find(s.Codes == "p:" + name & s.Ranges(:, 1).' < s.Ranges(:, 2).', 1);
+            if ~isempty(k)
+                r = s.Ranges(k, :);
             end
         end
 

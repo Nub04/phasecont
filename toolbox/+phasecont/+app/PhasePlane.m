@@ -7254,6 +7254,15 @@ classdef PhasePlane < handle
             app.redrawItems();
         end
 
+        function s = sliderRows(app)
+            % What each slider row moves and over which range, as
+            % SliderStrip.rows; no row without sliders.
+            s = struct("Codes", strings(1, 0), "Ranges", zeros(0, 2));
+            if ~isempty(app.Sliders) && isvalid(app.Sliders)
+                s = app.Sliders.rows();
+            end
+        end
+
         function text = computeAgain(app)
             % The runs and points of the plane, computed with the values of
             % now; TEXT says it, and is "" when something else changed the
