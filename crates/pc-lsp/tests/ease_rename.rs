@@ -369,6 +369,61 @@ fn a_file_that_changed_on_disk_without_word_is_not_written() {
     assert!(why.contains("changed on disk"), "{why}");
 }
 
+#[test]
+fn an_includer_written_another_way_stops_the_rename() {
+    let others: [&[u8]; 4] = [
+        // A byte order mark before the line.
+        b"\xef\xbb\xbf#include p.inc\ny'=-rate*y\ndone\n",
+        // Lines that end in CR alone.
+        b"# other\r#include p.inc\ry'=-rate*y\rdone\r",
+        // A comment after the name, behind a tab.
+        b"#include p.inc\t# shared\ny'=-rate*y\ndone\n",
+        // A comment that is not UTF-8.
+        b"# \xfc\n#include p.inc\ny'=-rate*y\ndone\n",
+    ];
+    for (i, other) in others.iter().enumerate() {
+        let (tmp, mut c, u) = model("ren-written", &[("top.ode", TOP), ("p.inc", PART)]);
+        std::fs::write(tmp.path().join("other.ode"), other).unwrap();
+        c.open(&u[0], TOP);
+        let at = TOP.find("rate").unwrap();
+        let why = c.refusal("textDocument/rename", params(&u[0], TOP, at, "k"));
+        assert!(why.contains("also includes `p.inc`"), "{i}: {why}");
+    }
+}
+
+#[test]
+fn a_folder_with_more_models_than_are_searched_stops_the_rename() {
+    let (tmp, mut c, u) = model("ren-many", &[("top.ode", TOP), ("p.inc", PART)]);
+    for i in 0..1001 {
+        tmp.write(&format!("m{i}.ode"), "x'=-x\ndone\n");
+    }
+    c.open(&u[0], TOP);
+    let at = TOP.find("rate").unwrap();
+    let why = c.refusal("textDocument/rename", params(&u[0], TOP, at, "k"));
+    assert!(why.contains("more than 1000"), "{why}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_model_that_cannot_be_read_stops_the_rename() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let (tmp, mut c, u) = model("ren-closed", &[("top.ode", TOP), ("p.inc", PART)]);
+    let path = tmp.write("other.ode", "#include p.inc\ny'=-rate*y\ndone\n");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // An administrator reads it all the same, and then it is searched.
+    let closed = std::fs::read(&path).is_err();
+    c.open(&u[0], TOP);
+    let at = TOP.find("rate").unwrap();
+    let why = c.refusal("textDocument/rename", params(&u[0], TOP, at, "k"));
+    let part = if closed {
+        "cannot read `other.ode`"
+    } else {
+        "also includes `p.inc`"
+    };
+    assert!(why.contains(part), "{why}");
+}
+
 /// What `session.rs` checks with `textDocument/rename` as its unknown method,
 /// with a method that the server does not have.
 #[test]

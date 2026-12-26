@@ -7,6 +7,8 @@
 //! may read a file that the rename changes.
 
 use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::{ErrorKind, Read as _};
 use std::path::Path;
 
 use lsp_types::{Position, Range, TextEdit};
@@ -56,10 +58,12 @@ fn short(name: &str) -> &str {
 /// The files that the `#include` lines of `text`, a file called `name`, name.
 fn includes_of(name: &str, text: &str) -> Vec<String> {
     let folder = name.rsplit_once('/').map_or("", |(dir, _)| dir);
-    text.lines()
+    text.trim_start_matches('\u{feff}')
+        .split(['\n', '\r'])
         .filter_map(|line| {
             let rest = line.trim_start().strip_prefix("#include")?;
-            let rest = rest.split(" #").next().unwrap_or(rest);
+            // As the reader takes it: a blank and then `#` starts a comment.
+            let rest = rest.split(" #").next()?.split("\t#").next()?;
             let path = rest.trim().trim_matches(['"', '\'']).replace('\\', "/");
             if path.is_empty() {
                 return None;
@@ -156,13 +160,26 @@ impl Request<'_> {
         let folders: HashSet<&str> = reach
             .iter()
             .chain([&self.model.top.0])
-            .filter_map(|&r| Some(map.name(FileId(r)).rsplit_once('/')?.0))
+            .filter_map(|&r| {
+                let name = map.name(FileId(r));
+                // With its slash, so that `/` and `C:/` stay whole.
+                Some(&name[..=name.rfind('/')?])
+            })
             .collect();
         for folder in folders {
-            let Ok(entries) = std::fs::read_dir(folder) else {
-                continue;
+            let entries = match std::fs::read_dir(folder) {
+                Ok(entries) => entries,
+                // A document that is not saved in a folder yet.
+                Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                Err(_) => {
+                    return Err(
+                        "cannot look through the folder of the model for others that \
+                                include its files, so nothing is changed"
+                            .to_string(),
+                    );
+                }
             };
-            let files = entries
+            let files: Vec<_> = entries
                 .flatten()
                 .map(|e| e.path())
                 .filter(|p| {
@@ -170,7 +187,15 @@ impl Request<'_> {
                         x.eq_ignore_ascii_case("ode") || x.eq_ignore_ascii_case("inc")
                     })
                 })
-                .take(MAX_SEARCHED);
+                .take(MAX_SEARCHED + 1)
+                .collect();
+            if files.len() > MAX_SEARCHED {
+                return Err(format!(
+                    "this folder holds more than {MAX_SEARCHED} .ode and .inc files, too many to \
+                     check that no other model includes a file that would change; move the model \
+                     to a folder of its own to rename"
+                ));
+            }
             for path in files {
                 let Some(name) = path.to_str().map(normalize_path) else {
                     continue;
@@ -179,12 +204,21 @@ impl Request<'_> {
                 if ours(&name) || self.overlay.buffer(&name).is_some() {
                     continue;
                 }
-                let small = std::fs::metadata(&path)
-                    .is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE_BYTES);
-                let Some(text) = small.then(|| std::fs::read_to_string(&path).ok()).flatten()
-                else {
+                // A folder, or a link that leads nowhere, is no model.
+                if !path.is_file() {
                     continue;
-                };
+                }
+                let mut bytes = Vec::new();
+                let read =
+                    File::open(&path).and_then(|f| f.take(MAX_FILE_BYTES).read_to_end(&mut bytes));
+                if read.is_err() {
+                    return Err(format!(
+                        "cannot read `{}`, which may include a file that would change, so \
+                         nothing is changed",
+                        short(&name)
+                    ));
+                }
+                let text = String::from_utf8_lossy(&bytes);
                 if let Some(file) = includes_of(&name, &text).iter().find(|c| reached(c)) {
                     return refused(&name, file);
                 }
