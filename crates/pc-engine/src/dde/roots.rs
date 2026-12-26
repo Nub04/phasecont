@@ -27,6 +27,8 @@ const START_SLACK: f64 = 1e-6;
 /// bound its multiplicity, and the zeros of `det Delta` are counted within a distance of this
 /// kind of it.
 const MULTIPLE_TOL: f64 = 1e-4;
+/// The largest `|Re lambda tau|` whose exponential is formed where `Delta` overflows.
+const EXP_REACH: f64 = 1e5;
 /// The longest step of the angle on the circle that counts the zeros at a root.
 const CIRCLE_STEP: f64 = 0.4;
 /// That circle is given up after this many evaluations of `det Delta`, and as many more per
@@ -363,11 +365,94 @@ fn frobenius(a: &[f64]) -> f64 {
     a.iter().map(|v| v * v).sum::<f64>().sqrt()
 }
 
+/// `x 2^e`, also where `2^e` alone is out of range.
+fn times_pow2(x: f64, e: i64) -> f64 {
+    let e = e.clamp(-3000, 3000);
+    let power = |k: i64| f64::from_bits(((k + 1023) as u64) << 52);
+    let third = e / 3;
+    x * power(third) * power(third) * power(e - 2 * third)
+}
+
+/// The binary exponent of a finite `x` that is not 0 (-1023 for a subnormal one).
+fn exponent_of(x: f64) -> i64 {
+    ((x.to_bits() >> 52) & 0x7ff) as i64 - 1023
+}
+
+/// `exp(x)` as `m 2^k` with `m` from 0.7 to 1.5. Beyond `|x| = EXP_REACH` the value at that
+/// bound is given, which dwarfs or vanishes beside every number of a double.
+fn exp_parts(x: f64) -> (f64, i64) {
+    // ln 2 in two parts (Cody and Waite), so that `k ln 2` is taken away without its rounding.
+    const LN2_HI: f64 = f64::from_bits(0x3fe6_2e42_fee0_0000);
+    const LN2_LO: f64 = f64::from_bits(0x3dea_39ef_3579_3c76);
+    let x = x.clamp(-EXP_REACH, EXP_REACH);
+    let k = (x * std::f64::consts::LOG2_E).round();
+    (
+        pc_ir::hostmath::exp((x - k * LN2_HI) - k * LN2_LO),
+        k as i64,
+    )
+}
+
+/// [`delta`], and where an entry of it or of its derivative overflows, both with row `i` times
+/// `2^-shift[i]`, which brings its largest term near 1; `shift` is empty else. A scaling of the
+/// rows leaves the null vectors, the Newton step, `arg det Delta` and `Delta^-1 Delta'` as
+/// they are.
+fn delta_rows(p: &LinearDde, lam: C) -> (Vec<C>, Vec<C>, Vec<i64>) {
+    let (dl, dp) = delta(p, lam);
+    if dl.iter().chain(&dp).all(|z| z.is_finite()) {
+        return (dl, dp, Vec::new());
+    }
+    let d = p.dim;
+    // exp(-lambda tau) of each delay as a number of size 1 and its power of two.
+    let factors: Vec<(C, i64)> = p
+        .delays
+        .iter()
+        .map(|(tau, _)| {
+            let (m, k) = exp_parts(-lam.re * tau);
+            let (s, c) = (lam.im * tau).sin_cos();
+            (C::new(m * c, -m * s), k)
+        })
+        .collect();
+    let mut shift = vec![0_i64; d];
+    for ((tau, a), &(_, k)) in p.delays.iter().zip(&factors) {
+        for (row, line) in shift.iter_mut().zip(a.chunks(d)) {
+            for &v in line.iter().filter(|v| **v != 0.0) {
+                *row = (*row).max(k + exponent_of(v) + exponent_of(tau.max(1.0)));
+            }
+        }
+    }
+    let mut dl = vec![C::ZERO; d * d];
+    let mut dp = vec![C::ZERO; d * d];
+    for r in 0..d {
+        for c in 0..d {
+            dl[r * d + c] = C::new(times_pow2(-p.a0[r * d + c], -shift[r]), 0.0);
+        }
+        let one = times_pow2(1.0, -shift[r]);
+        dl[r * d + r] = dl[r * d + r] + C::new(times_pow2(lam.re, -shift[r]), lam.im * one);
+        dp[r * d + r] = C::new(one, 0.0);
+    }
+    for ((tau, a), &(e, k)) in p.delays.iter().zip(&factors) {
+        for (i, &v) in a.iter().enumerate().filter(|(_, v)| **v != 0.0) {
+            // The entry and the delay as numbers of size 1 too, so that no product overflows.
+            let (ev, et) = (exponent_of(v), exponent_of(*tau));
+            let (v, tau) = (times_pow2(v, -ev), times_pow2(*tau, -et));
+            let at = k + ev - shift[i / d];
+            let t = e.scale(v);
+            dl[i] = dl[i] - C::new(times_pow2(t.re, at), times_pow2(t.im, at));
+            let t = e.scale(tau * v);
+            dp[i] = dp[i] + C::new(times_pow2(t.re, at + et), times_pow2(t.im, at + et));
+        }
+    }
+    (dl, dp, shift)
+}
+
 /// The scale `s(lambda)` of the residual.
 fn scale(p: &LinearDde, norms: &(f64, Vec<f64>), lam: C) -> f64 {
     let mut s = lam.abs() + norms.0;
     for ((tau, _), nj) in p.delays.iter().zip(&norms.1) {
-        s += nj * pc_ir::hostmath::exp(-lam.re * tau);
+        // A zero matrix adds nothing, also where its exponential overflows.
+        if *nj != 0.0 {
+            s += nj * pc_ir::hostmath::exp(-lam.re * tau);
+        }
     }
     s
 }
@@ -455,7 +540,7 @@ fn newton(
     let floor = tolerance_floor(norms);
     // Start vector: two steps of inverse iteration at a shifted eigenvalue.
     let shifted = C::new(start.re + SHIFT * (floor + start.abs()), start.im);
-    let factor = Factor::new(&embed(&delta(p, shifted).0, d), 2 * d)?;
+    let factor = Factor::new(&embed(&delta_rows(p, shifted).0, d), 2 * d)?;
     let mut v: Vec<C> = (0..d)
         .map(|i| C::new(1.0 + i as f64 / (d as f64 + 1.0), 0.0))
         .collect();
@@ -479,10 +564,10 @@ fn newton(
     let k = d + 1;
     let mut settled = false;
     for _ in 0..NEWTON_STEPS {
-        let (dl, dp) = delta(p, lam);
+        let (dl, dp, shift) = delta_rows(p, lam);
         let dv = mat_vec(&dl, &v, d);
         let dpv = mat_vec(&dp, &v, d);
-        let rho = scaled_residual(p, norms, lam, &dv, &v);
+        let rho = scaled_residual(p, norms, lam, &dv, &v, &shift);
         if rho <= RESIDUAL_BOUND && best.is_none_or(|(_, least)| rho < least) {
             *best = Some((lam, rho));
         }
@@ -527,19 +612,63 @@ fn newton(
             break;
         }
     }
-    let (dl, _) = delta(p, lam);
-    let rho = scaled_residual(p, norms, lam, &mat_vec(&dl, &v, d), &v);
+    let (dl, _, shift) = delta_rows(p, lam);
+    let rho = scaled_residual(p, norms, lam, &mat_vec(&dl, &v, d), &v, &shift);
     Some((lam, rho, settled))
 }
 
-/// `|Delta(lambda) v| / (|v| s(lambda))`, where `dv` is `Delta(lambda) v`.
-fn scaled_residual(p: &LinearDde, norms: &(f64, Vec<f64>), lam: C, dv: &[C], v: &[C]) -> f64 {
-    let top = norm2(dv);
-    // An exact null vector has the residual 0 also where the scale s(lambda) is 0.
+/// `|Delta(lambda) v| / (|v| s(lambda))`, where `dv` is `Delta(lambda) v` with row `i` times
+/// `2^-shift[i]`, `shift` being that of [`delta_rows`].
+fn scaled_residual(
+    p: &LinearDde,
+    norms: &(f64, Vec<f64>),
+    lam: C,
+    dv: &[C],
+    v: &[C],
+    shift: &[i64],
+) -> f64 {
+    if shift.is_empty() {
+        let s = scale(p, norms, lam);
+        if s.is_finite() {
+            let top = norm2(dv);
+            // An exact null vector has the residual 0 also where the scale s(lambda) is 0.
+            return if top == 0.0 {
+                0.0
+            } else {
+                top / (norm2(v) * s)
+            };
+        }
+    }
+    // s(lambda) overflows: it and Delta v are taken as multiples of one large power of two.
+    let factors: Vec<(f64, i64)> = p
+        .delays
+        .iter()
+        .map(|(tau, _)| exp_parts(-lam.re * tau))
+        .collect();
+    let terms = factors.iter().zip(&norms.1).filter(|(_, nj)| **nj != 0.0);
+    let large = terms
+        .clone()
+        .fold(0, |big: i64, ((_, k), &nj)| big.max(k + exponent_of(nj)));
+    let s = terms.fold(
+        times_pow2(lam.abs() + norms.0, -large),
+        |s, (&(m, k), &nj)| {
+            let e = exponent_of(nj);
+            s + m * times_pow2(nj, -e) * times_pow2(1.0, k + e - large)
+        },
+    );
+    let rows: Vec<C> = dv
+        .iter()
+        .enumerate()
+        .map(|(i, z)| {
+            let at = shift.get(i).copied().unwrap_or(0) - large;
+            C::new(times_pow2(z.re, at), times_pow2(z.im, at))
+        })
+        .collect();
+    let top = norm2(&rows);
     if top == 0.0 {
         0.0
     } else {
-        top / (norm2(v) * scale(p, norms, lam))
+        top / (norm2(v) * s)
     }
 }
 
@@ -1501,6 +1630,132 @@ fn reciprocal(z: C) -> Option<C> {
     })
 }
 
+/// A complex number `z 2^e`, the larger part of `z` from 1 to 2, or 0: a double has too few
+/// powers of two to eliminate `Delta` far left of the axis.
+#[derive(Clone, Copy)]
+struct Wide {
+    z: C,
+    e: i64,
+}
+
+impl Wide {
+    const ZERO: Wide = Wide { z: C::ZERO, e: 0 };
+
+    fn new(z: C, e: i64) -> Wide {
+        let top = z.re.abs().max(z.im.abs());
+        if top == 0.0 {
+            return Wide::ZERO;
+        }
+        let k = exponent_of(top);
+        Wide {
+            z: C::new(times_pow2(z.re, -k), times_pow2(z.im, -k)),
+            e: e + k,
+        }
+    }
+
+    fn times(self, o: Wide) -> Wide {
+        Wide::new(self.z * o.z, self.e + o.e)
+    }
+
+    fn minus(self, o: Wide) -> Wide {
+        if o.z.re == 0.0 && o.z.im == 0.0 {
+            return self;
+        }
+        if self.z.re == 0.0 && self.z.im == 0.0 {
+            return Wide { z: -o.z, e: o.e };
+        }
+        let e = self.e.max(o.e);
+        let at = |x: Wide| C::new(times_pow2(x.z.re, x.e - e), times_pow2(x.z.im, x.e - e));
+        Wide::new(at(self) - at(o), e)
+    }
+
+    /// Whether `self` is the larger one, by its larger part.
+    fn above(self, o: Wide) -> bool {
+        let top = |x: Wide| x.z.re.abs().max(x.z.im.abs());
+        top(o) == 0.0 || (top(self) != 0.0 && (self.e, top(self)) > (o.e, top(o)))
+    }
+}
+
+/// [`phase`] where an entry of `Delta` or `Delta'` overflows a double: the same elimination in
+/// numbers with their own powers of two. A row scaling alone would drop the entries of a row
+/// without their delayed terms, which decide where the delayed terms cancel between rows.
+fn phase_wide(p: &LinearDde, lam: C) -> Option<(f64, f64, f64)> {
+    let d = p.dim;
+    let mut a = vec![Wide::ZERO; d * d];
+    let mut b = vec![Wide::ZERO; d * d];
+    for r in 0..d {
+        for c in 0..d {
+            a[r * d + c] = Wide::new(C::new(-p.a0[r * d + c], 0.0), 0);
+        }
+        a[r * d + r] = a[r * d + r].minus(Wide::new(-lam, 0));
+        b[r * d + r] = Wide::new(C::new(1.0, 0.0), 0);
+    }
+    for (tau, m) in &p.delays {
+        let (size, k) = exp_parts(-lam.re * tau);
+        let (s, c) = (lam.im * tau).sin_cos();
+        let e = Wide::new(C::new(size * c, -size * s), k);
+        let tau = Wide::new(C::new(*tau, 0.0), 0);
+        for (i, &v) in m.iter().enumerate().filter(|(_, v)| **v != 0.0) {
+            let term = Wide::new(C::new(v, 0.0), 0).times(e);
+            a[i] = a[i].minus(term);
+            let t = term.times(tau);
+            b[i] = b[i].minus(Wide { z: -t.z, e: t.e });
+        }
+    }
+    let reciprocal_of = |x: Wide| reciprocal(x.z).map(|z| Wide::new(z, -x.e));
+    let plain = |x: Wide| C::new(times_pow2(x.z.re, x.e), times_pow2(x.z.im, x.e));
+    let mut arg = 0.0;
+    for k in 0..d {
+        let at = (k + 1..d).fold(k, |best, i| {
+            if a[i * d + k].above(a[best * d + k]) {
+                i
+            } else {
+                best
+            }
+        });
+        if at != k {
+            arg += std::f64::consts::PI;
+            for c in 0..d {
+                a.swap(k * d + c, at * d + c);
+                b.swap(k * d + c, at * d + c);
+            }
+        }
+        let pivot = a[k * d + k];
+        let inv = reciprocal_of(pivot)?;
+        arg += pivot.z.im.atan2(pivot.z.re);
+        for i in k + 1..d {
+            let f = a[i * d + k].times(inv);
+            for c in k + 1..d {
+                a[i * d + c] = a[i * d + c].minus(f.times(a[k * d + c]));
+            }
+            for c in 0..d {
+                b[i * d + c] = b[i * d + c].minus(f.times(b[k * d + c]));
+            }
+        }
+    }
+    let mut norm = 0.0;
+    let mut trace = C::new(0.0, 0.0);
+    for k in (0..d).rev() {
+        let inv = reciprocal_of(a[k * d + k])?;
+        for c in 0..d {
+            let mut v = b[k * d + c];
+            for j in k + 1..d {
+                v = v.minus(a[k * d + j].times(b[j * d + c]));
+            }
+            b[k * d + c] = v.times(inv);
+            let x = plain(b[k * d + c]);
+            norm += x.re * x.re + x.im * x.im;
+            if c == k {
+                trace = trace + x;
+            }
+        }
+    }
+    trace
+        .abs()
+        .is_finite()
+        .then_some((wrap(arg), norm.sqrt().max(trace.re.abs()), trace.abs()))
+}
+
 /// `arg det Delta(lambda)` and the larger of the Frobenius norm of `Delta^-1 Delta'`, which
 /// is near the inverse of the distance to the nearest root, and of the absolute value of the
 /// real part of its trace, which is the rate of the angle along the line; then the absolute
@@ -1509,6 +1764,9 @@ fn reciprocal(z: C) -> Option<C> {
 fn phase(p: &LinearDde, lam: C) -> Option<(f64, f64, f64)> {
     let d = p.dim;
     let (mut a, mut b) = delta(p, lam);
+    if a.iter().chain(&b).any(|z| !z.is_finite()) {
+        return phase_wide(p, lam);
+    }
     let mut arg = 0.0;
     // Gaussian elimination with partial pivoting of [Delta | Delta'].
     for k in 0..d {
