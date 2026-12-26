@@ -355,10 +355,9 @@ classdef PhasePlane < handle
         % The z variable and the range of the first 3D view (firstThreeD),
         % which Reset gives again; no variable before that view.
         First3D struct = struct("Index", 0, "Range", [0 0])
-        % Every point that has had a name since the parameters and slice
-        % values NamedAt hold, one per row as listedStates gives it, with the
-        % number in its name (P1, P2 ...), and the rows and numbers of the
-        % list shown now.
+        % Every point that has had a name since the parameter values NamedAt,
+        % one per row as listedStates gives it, with the number in its name
+        % (P1, P2 ...), and the rows and numbers of the list shown now.
         NamedStates (:,:) double = zeros(0, 0)
         NameNumbers (1,:) double = zeros(1, 0)
         NamedAt (:,1) double = zeros(0, 1)
@@ -3516,7 +3515,9 @@ classdef PhasePlane < handle
             % a parameter), also after a window that left it out.
             U = app.listedStates();
             if ~isempty(U) && ~isequaln(U, app.ListedPoints)
-                at = [app.Params; app.Slice];
+                % The points move with the parameters only: a start value or
+                % a slice value leaves each where it is.
+                at = app.Params;
                 if ~isequaln(at, app.NamedAt)
                     % The points have moved: one that left the list is gone.
                     app.NamedStates = app.ListedPoints;

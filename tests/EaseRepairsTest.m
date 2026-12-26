@@ -29,6 +29,20 @@ classdef EaseRepairsTest < matlab.unittest.TestCase
             testCase.push(st, "pc-btn-clear");
             testCase.verifySubstring(st.Status, "was deleted");
         end
+
+        function aPointKeepsItsNameAfterAStartValueChanged(testCase)
+            [~, p] = testCase.studio("x'=x-x^3" + newline + "y'=-y" + newline ...
+                + "init x=-0.5,y=0" + newline + "done" + newline);
+            p.setWindow([-2 2 -1 1]);
+            testCase.assertNumElements(p.AutoEquilibria, 3);
+            p.setWindow([0.5 1.5 -1 1]);
+            testCase.assertNumElements(p.AutoEquilibria, 1);
+            p.setSlice("x", 0.3);
+            p.setWindow([-0.5 1.5 -1 1]);
+            testCase.assertNumElements(p.AutoEquilibria, 2);
+            names = sort(string(get(findobj(p.Axes, "Tag", "pc-point-name"), "String")));
+            testCase.verifyEqual(names, ["P2"; "P3"]);
+        end
     end
 
     methods
