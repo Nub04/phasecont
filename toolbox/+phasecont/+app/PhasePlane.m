@@ -40,8 +40,10 @@ classdef PhasePlane < handle
     %                 iterates N; XPPAUT reads a longer name that starts
     %                 with total, such as totaltime, in the same way. Without
     %                 it an ODE runs with T = 20, which the box shows and
-    %                 marks "(default)"; the field N of a map is empty and a
-    %                 click asks for a value instead of running.
+    %                 marks "(default)". The field N of a map is empty in a
+    %                 window that a script opens, and a click asks for a
+    %                 value instead of running; a map opened in the window
+    %                 (editor, file or example) gets N = 100 in that field.
     %   @ meth, dt, bound
     %                 not used. The app integrates with the Dormand-Prince
     %                 5(4) pair, or iterates a map one step at a time, and a

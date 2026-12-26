@@ -81,6 +81,13 @@ classdef Studio < handle
     % then the Model column are tabs as well. applyLayout sets the columns
     % from the window size and runs when the window is resized.
     %
+    % Opening. The list Examples and recent of the toolbar opens the models
+    % under toolbox/examples and the last eight files that were opened; "Clear
+    % the list" empties the recent ones. A window on screen keeps them in the
+    % MATLAB preferences (group PhaseCont, name recent). The Open button
+    % takes session files and model files. An empty window shows the first
+    % steps under the plot.
+    %
     % Sessions. openSession(file) and saveSession(file) load and save the
     % session of the phase plane, with the branches of the diagram; the
     % toolbar buttons Open and Save session call them. delete(app) also
