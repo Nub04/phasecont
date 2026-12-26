@@ -700,6 +700,20 @@ const _: fn() = || {
     assert_send_sync::<IrModel>();
 };
 
+/// `e` from an evaluation of `F` into `out`. A NaN or infinity gets the first component
+/// that is not finite added to its text, by name and number (from 1). A request of many
+/// columns gives the error of a single call; the gateway adds the column.
+fn name_component(e: EngineError, out: &[f64], states: &[String]) -> Error {
+    match (e, out.iter().position(|v| !v.is_finite())) {
+        (EngineError::NotFinite(k), Some(i)) => {
+            let name = states.get(i).map_or("", String::as_str);
+            let text = format!("{k}: component {name} ({})", i + 1);
+            EngineError::NotFinite(text).into()
+        }
+        (e, _) => e.into(),
+    }
+}
+
 fn compiled(ev: &mut Option<Box<dyn ModelEval>>) -> Result<&mut dyn ModelEval> {
     match ev {
         Some(b) => Ok(&mut **b),
@@ -969,7 +983,8 @@ fn handle(
             let ev = compiled(ev)?;
             p.push(t);
             let mut out = vec![0.0; ev.n()];
-            ev.eval(&EntryKind::F, &x, &p, &[], &mut out)?;
+            ev.eval(&EntryKind::F, &x, &p, &[], &mut out)
+                .map_err(|e| name_component(e, &out, &ctx.ir.state_names))?;
             Ok(Reply::Rhs(out))
         }
         Request::Equilibrium {
@@ -1023,10 +1038,11 @@ fn handle(
             let mut out = vec![0.0; x.len()];
             for (j, (xc, oc)) in x.chunks_exact(n).zip(out.chunks_exact_mut(n)).enumerate() {
                 if let Err(e) = ev.eval(&EntryKind::F, xc, &p, &[], oc) {
+                    let failed = name_component(e, oc, &ctx.ir.state_names);
                     out.truncate(j * n);
                     return Ok(Reply::Many(Many {
                         out,
-                        failed: Some((j, e.into())),
+                        failed: Some((j, failed)),
                     }));
                 }
             }
