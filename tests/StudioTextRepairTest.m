@@ -522,6 +522,21 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(p.Window, first);
         end
 
+        % ---- a step that was never taken ----
+
+        function aFirstStepBelowHminIsNotGuessedAt(testCase)
+            st = testCase.open("par a=1" + newline + "x'=a-x");
+            r = st.Runner;
+            r.setState(1);
+            r.setBounds([0 2]);
+            r.setMore("H0 = 1e-3, Hmin = 1e-2");
+            testCase.startButton(st);
+            testCase.assertEqual(r.Branches{1}.Stop, "StepTooSmall");
+            testCase.verifyEqual(count(st.Status, "no step was taken"), 1, st.Status);
+            testCase.verifySubstring(st.Status, "The run stopped near a = 1: no step was taken");
+            testCase.verifyFalse(contains(st.Status, "may stop being defined"), st.Status);
+        end
+
         % ---- the help of the equilibrium search ----
 
         function theHelpSaysWhatHoldsForRootsFarBelowOne(testCase)
