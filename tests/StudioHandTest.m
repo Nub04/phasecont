@@ -180,6 +180,32 @@ classdef StudioHandTest < matlab.unittest.TestCase
             varargout = {0, 0};
         end
 
+        function r = panels(testCase, st)
+            % What the plane and the panels of the window show for the model:
+            % the drawing, the tables, a diagram, an ensemble, the closed
+            % orbit check and the Time tab.
+            p = st.Plane;
+            r.Params = p.Params;
+            r.Drawn = testCase.drawn(p);
+            r.Tables = testCase.tables(st);
+            p.selectPoint(1);
+            st.Runner.setBounds([0 4]);
+            st.Runner.start();
+            testCase.assertTrue(st.Runner.waitRun(60));
+            b = st.Runner.Branches{end};
+            r.Branch = [b.Alpha b.U];
+            st.Ensembler.setGrid(3);
+            st.Ensembler.start();
+            testCase.assertTrue(st.Ensembler.waitRun(60));
+            r.Ensemble = st.Ensembler.Result.Final;
+            testCase.push(st, "pc-orbit-check");
+            r.Orbit = st.Status;
+            testCase.choose(st, "Time");
+            h = findobj(st.Figure, "Tag", "pc-time-series");
+            r.Time = sort([h.YData]);
+            testCase.choose(st, "2D");
+        end
+
         function st = freshStudio(testCase)
             st = phasecont.app.Studio("Visible", "off");
             testCase.addTeardown(@() delete(st));
@@ -546,6 +572,64 @@ classdef StudioHandTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "not taken"), st.Status);
         end
 
+        function theKeptPlaneServesEveryPanelLikeARebuiltOne(testCase)
+            st = testCase.typedStudio();
+            other = testCase.typedStudio();
+            p = st.Plane;
+            for a = [3 2.5]
+                testCase.typeBox(st, "pc-editor-par", "a = " + a + newline + "b = 1");
+                other.Editor.setParameters("a = " + a + newline + "b = 1");
+                testCase.verifyTrue(other.Editor.check());
+                testCase.assertSameHandle(st.Plane, p);
+                testCase.verifyEqual(testCase.panels(st), testCase.panels(other), AbsTol = 1e-9);
+                testCase.verifySubstring(st.scriptText(), "par a=" + a + ",");
+            end
+        end
+
+        function aMapAndAThreeStateModelTakeNewValuesToo(testCase)
+            cases = {["x(t+1) = a*x*(1-y)"; "y(t+1) = x"], "x = 0.2" + newline + "y = 0.3";
+                "x(t+1) = a*x*(1-x)", "x = 0.2";
+                "x' = a*x - x^3", "x = 0.5";
+                ["x' = y"; "y' = z"; "z' = -a*z - y - x"], "x = 0.5" + newline + "y = 0" + newline + "z = 0"};
+            for k = 1:size(cases, 1)
+                about = strjoin(cases{k, 1}, "; ");
+                st = testCase.freshStudio();
+                other = testCase.freshStudio();
+                for s = [st other]
+                    s.Editor.setEquations(cases{k, 1});
+                    s.Editor.setParameters("a = 2");
+                    s.Editor.setInitial(cases{k, 2});
+                    testCase.pressCheck(s);
+                end
+                p = st.Plane;
+                testCase.typeBox(st, "pc-editor-par", "a = 1.5");
+                other.Editor.setParameters("a = 1.5");
+                testCase.verifyTrue(other.Editor.check(), about);
+                testCase.assertTrue(isvalid(p), about);
+                testCase.verifySameHandle(st.Plane, p, about);
+                testCase.verifyEqual(p.Params, 1.5, about);
+                testCase.verifyEqual(testCase.drawn(p), testCase.drawn(other.Plane), ...
+                    about, AbsTol = 1e-9);
+                testCase.verifyEqual(testCase.tables(st), testCase.tables(other), about);
+                testCase.verifyEqual(st.scriptText(), other.scriptText(), about);
+            end
+        end
+
+        function anEditOfAQuantityIsNotAnEditOfAValue(testCase)
+            % p = ... and i = ... are quantities, not parameter lines.
+            for name = ["p" "i"]
+                st = testCase.freshStudio();
+                st.Editor.setEquations(["x' = y"; name + " = a*x"; "y' = -" + name + " - y"]);
+                st.Editor.setParameters("a = 2" + newline + "b = 1");
+                st.Editor.setInitial("x = 0.5" + newline + "y = 0.5");
+                testCase.pressCheck(st);
+                testCase.assertNotEmpty(st.Plane, st.Editor.Status);
+                p = st.Plane;
+                testCase.typeBox(st, "pc-editor-eq", ["x' = y"; name + " = b*x"; "y' = -" + name + " - y"]);
+                testCase.verifyFalse(isvalid(p), name + ": the equations changed");
+            end
+        end
+
         % ---- what the editor says ----
 
         function aForgottenPrimeSaysHowToWriteIt(testCase)
@@ -628,6 +712,10 @@ classdef StudioHandTest < matlab.unittest.TestCase
         function aWindowTooSmallSaysSo(testCase)
             st = testCase.open(testCase.Duffing);
             testCase.resize(st, 400, 320);
+            testCase.verifySubstring(st.Status, "too small");
+            testCase.resize(st, 540, 440);
+            testCase.verifyFalse(contains(st.Status, "too small"), st.Status);
+            testCase.resize(st, 539, 440);
             testCase.verifySubstring(st.Status, "too small");
             testCase.resize(st, 1100, 700);
             testCase.verifyFalse(contains(st.Status, "too small"), st.Status);

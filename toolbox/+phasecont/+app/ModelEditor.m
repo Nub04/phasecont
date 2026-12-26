@@ -1553,10 +1553,11 @@ end
 
 function key = textShape(source)
 % The .ode text without the values of its par, init and x(0) lines. Two
-% texts with one key have the same equations and differ only in values.
+% texts with one key have the same equations and differ only in values. A
+% keyword has a name after it: p = a*x and i = a*x are quantities.
 lines = strtrim(splitlines(string(source)));
 at = ~cellfun(@isempty, regexpi(cellstr(lines), ...
-    '^((p|par|param|params|parameter|i|in|init)\s|[A-Za-z_]\w*\(0\)\s*=)', "once"));
+    '^((p|par|param|params|parameter|i|in|init)\s+[A-Za-z_]|[A-Za-z_]\w*\(0\)\s*=)', "once"));
 lines(at) = regexprep(lines(at), '=\s*[^\s,;]+', '=');
 key = strjoin(lines, newline);
 end
