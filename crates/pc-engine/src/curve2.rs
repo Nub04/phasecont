@@ -7,7 +7,7 @@
 //! `a2`.
 
 use crate::branch::{Branch, Options, StopReason};
-use crate::error::EngineError;
+use crate::error::{EngineError, keep_call_limit};
 use crate::model::ModelEval;
 use crate::normal::At;
 use crate::problem::Problem;
@@ -255,66 +255,107 @@ fn power_of_two(v: f64) -> f64 {
     }
 }
 
-/// The part of every unknown by which `state_row_of_noise` moves it: `2^-40`.
+/// The part of every unknown that one step of `moves_of_entries` moves it by: `2^-40`.
 const NUDGE: f64 = 1.0 / (1u64 << 40) as f64;
+
+/// The steps of the ten moves to one side. They grow, so that the rounding of the terms that
+/// cancel in an equation does not come out the same in all of them.
+const STEPS: [f64; 10] = [1.0, 3.0, 7.0, 13.0, 29.0, 61.0, 127.0, 251.0, 509.0, 1021.0];
+
+/// An entry of a matrix that keeps its value over the moves to one side, and one that does
+/// not. An entry that is 0 in every move is neither.
+const KEPT: u8 = 1;
+const LOST: u8 = 2;
+
+/// What each entry of the matrix `eval` does over ten moves of the unknowns `x`, every one
+/// by `STEPS` parts in `2^40` to the side of `nudge`: `LOST` where its values differ by
+/// more than a quarter of the largest of them, else `KEPT`. `None` where `eval` has no value;
+/// a recursion cap error stays an error (SPEC 8af-5).
+fn moves_of_entries(
+    x: &[f64],
+    nudge: f64,
+    mut eval: impl FnMut(&[f64]) -> Result<Option<Vec<f64>>, EngineError>,
+) -> Result<Option<Vec<u8>>, EngineError> {
+    let mut at = x.to_vec();
+    let mut moved = |step: f64| {
+        at.iter_mut()
+            .zip(x)
+            .for_each(|(at, x)| *at = x * (1.0 + step * nudge));
+        keep_call_limit(eval(&at), |_| None)
+    };
+    let Some(first) = moved(STEPS[0])? else {
+        return Ok(None);
+    };
+    // The largest difference from the first move and the largest value of each entry.
+    let mut seen: Vec<(f64, f64)> = first.iter().map(|v| (0.0, v.abs())).collect();
+    for &step in &STEPS[1..] {
+        let Some(next) = moved(step)? else {
+            return Ok(None);
+        };
+        for ((seen, v), first) in seen.iter_mut().zip(&next).zip(&first) {
+            *seen = (seen.0.max((v - first).abs()), seen.1.max(v.abs()));
+        }
+    }
+    Ok(Some(
+        seen.iter()
+            .map(|&(spread, size)| {
+                if size == 0.0 {
+                    0
+                } else if spread > 0.25 * size {
+                    LOST
+                } else {
+                    KEPT
+                }
+            })
+            .collect(),
+    ))
+}
 
 /// Whether one of the `n` state equations of the curve at `x` is nothing but rounding. An
 /// equation that is zero in exact arithmetic leaves derivatives that are the rounding of the
 /// terms that cancel in it, and those can stand above `RANK_TOL` however small they are
 /// beside the terms. The terms are not seen in the derivatives, so the unknowns are moved a
-/// few times by some parts in `2^40`: derivatives that are more than rounding come out about
-/// the same every time, rounding comes out differently by as much as it is. A row counts as
-/// noise where, among the moves up and also among the moves down, an entry of the state
-/// Jacobian, times the size of its unknown, differs by more than a quarter of the largest
-/// such entry of the whole row of the curve Jacobian. The moves of one side are compared
-/// with each other, not with the start, so that a kink of the model at the start, which
-/// gives one value on each side of it, is not taken for noise.
+/// little: derivatives that are more than rounding keep their value, rounding does not. A
+/// row is noise where, among the moves up and also among the moves down, an entry of it in
+/// the curve Jacobian loses its value and none keeps one. A single derivative that keeps its
+/// value makes the row an equation, so one that is small because it nearly vanishes at the
+/// start takes nothing from it, and neither does a kink of the model at the start, which
+/// gives one value on each side.
 fn state_row_of_noise(p: &mut dyn Problem, x: &[f64], n: usize) -> Result<bool, EngineError> {
-    let Some(a) = p.state_jacobian(x)? else {
-        return Ok(false);
-    };
-    let unit: Vec<f64> = x.iter().map(|v| power_of_two(v.abs())).collect();
-    let tops: Vec<f64> = (0..n)
-        .map(|i| (0..n).fold(0.0_f64, |t, j| t.max((a[i + n * j] * unit[j]).abs())))
-        .collect();
-    // For each row the largest difference among the moves up and among the moves down.
-    let mut spread = vec![[0.0_f64; 2]; n];
-    let mut at = x.to_vec();
-    for (side, nudge) in [NUDGE, -NUDGE].into_iter().enumerate() {
-        let mut first = Vec::new();
-        for step in [1.0, 3.0, 7.0, 13.0, 29.0, 61.0, 127.0, 251.0, 509.0, 1021.0] {
-            at.iter_mut()
-                .zip(x)
-                .for_each(|(at, x)| *at = x * (1.0 + step * nudge));
-            // Where the model has no value beside the start, nothing is said.
-            let Ok(Some(moved)) = p.state_jacobian(&at) else {
-                return Ok(false);
-            };
-            if first.is_empty() {
-                first = moved;
-                continue;
-            }
-            for (j, (moved, first)) in moved.chunks(n).zip(first.chunks(n)).enumerate() {
-                for ((moved, first), spread) in moved.iter().zip(first).zip(&mut spread) {
-                    spread[side] = spread[side].max(((moved - first) * unit[j]).abs());
-                }
-            }
-        }
-        // A normal model is done after the moves up: no row has a spread.
-        let doubt = |(spread, top): (&[f64; 2], &f64)| spread[side] > 0.25 * top;
-        if !spread.iter().zip(&tops).any(doubt) {
+    // First the state Jacobian, which is cheap. Its diagonal is left out of what keeps its
+    // value, since the curve Jacobian of a map has that of `A - I`.
+    let mut rows: Vec<usize> = (0..n).collect();
+    for nudge in [NUDGE, -NUDGE] {
+        let Some(flags) = moves_of_entries(x, nudge, |x| p.state_jacobian(x))? else {
+            return Ok(false);
+        };
+        rows.retain(|&i| {
+            let row = (0..n).fold(0, |row, j| {
+                let flag = flags[i + n * j];
+                row | if i == j { flag & LOST } else { flag }
+            });
+            row == LOST
+        });
+        if rows.is_empty() {
             return Ok(false);
         }
     }
-    // The curve Jacobian, whose rows may be larger than those of the state Jacobian, is
-    // asked for only now.
+    // Then the rows that are left, in the curve Jacobian with its parameter columns.
     let m = p.dim() - 1;
-    let mut jac = vec![0.0; m * (m + 1)];
-    p.jacobian(x, &mut jac)?;
-    Ok(spread
-        .iter()
-        .enumerate()
-        .any(|(i, spread)| spread[0].min(spread[1]) > 0.25 * largest_term(&jac, &unit, i)))
+    for nudge in [NUDGE, -NUDGE] {
+        let curve = |x: &[f64]| {
+            let mut jac = vec![0.0; m * (m + 1)];
+            p.jacobian(x, &mut jac).map(|()| Some(jac))
+        };
+        let Some(flags) = moves_of_entries(x, nudge, curve)? else {
+            return Ok(false);
+        };
+        rows.retain(|&i| (0..=m).fold(0, |row, j| row | flags[i + m * j]) == LOST);
+        if rows.is_empty() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// `start_tangent`, and for a start that it refuses, once more with every equation divided

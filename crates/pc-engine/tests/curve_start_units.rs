@@ -599,3 +599,45 @@ fn a_kink_at_the_start_is_not_taken_for_noise() {
         assert_eq!(br.points.len(), 11, "z' = {z}: {:?}", br.stop);
     }
 }
+
+/// A derivative that nearly vanishes at the start, beside one that does not, is no noise:
+/// also where the state of the equation is tiny, so that its own derivative counts for
+/// little in the size of the row.
+#[test]
+fn an_equation_with_a_derivative_that_nearly_vanishes_is_not_taken_for_noise() {
+    let opts = Options {
+        max_steps: 10,
+        ..Options::default()
+    };
+    for z in [
+        "-z+(x-1.3)^2",
+        "-z+(x-1.3)*(y-2.69/1.3)",
+        "-2*z+(x-1.3)^3",
+        "(x-1.3)^2+b-2.69-z",
+    ] {
+        for z0 in [0.0, 1e-30, 1e-17, 1e-12] {
+            let src =
+                format!("par a=1.3, b=2.69\nx'=a-(b+1)*x+x^2*y\ny'=b*x-x^2*y\nz'={z}\ndone\n");
+            let setup = CurveSetup::new([1, 0], vec![1.3, 2.69], vec![1.3, 2.69 / 1.3, z0]);
+            let br =
+                hopf(&src, &setup, &opts).unwrap_or_else(|e| panic!("z' = {z}, z0 = {z0:e}: {e}"));
+            assert_eq!(br.points.len(), 11, "z' = {z}, z0 = {z0:e}: {:?}", br.stop);
+        }
+    }
+}
+
+/// An equation whose state derivatives all nearly vanish at the start is still one where
+/// its parameter enters it: a zero-Hopf point, at which `z'` depends on `x` only to second
+/// order. The curve stays at `x = 1.3`, `b = 2.69`, and the second free parameter runs.
+#[test]
+fn an_equation_that_only_its_parameter_holds_at_the_start_is_not_taken_for_noise() {
+    let opts = Options {
+        max_steps: 10,
+        ..Options::default()
+    };
+    let src = "par a=1.3, b=2.69\nx'=a-(b+1)*x+x^2*y+(z-1)\ny'=b*x-x^2*y\n\
+               z'=(b-2.69)+(x-1.3)^2\ndone\n";
+    let setup = CurveSetup::new([1, 0], vec![1.3, 2.69], vec![1.3, 2.69 / 1.3, 1.0]);
+    let br = hopf(src, &setup, &opts).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(br.points.len(), 11, "{:?}", br.stop);
+}
