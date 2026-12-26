@@ -3,7 +3,7 @@
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::OnceLock;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use objc2::rc::{Retained, autoreleasepool};
@@ -24,6 +24,7 @@ use crate::gpu::{check_alloc, drive, global_size, guard, kernel_err, layout_by_s
 use crate::job::{
     Checked, EnsembleError, EnsembleResult, Job, Label, Precision, StackLayout, StackRan, validate,
 };
+use crate::kept::compiling;
 use crate::kernel::{Layout, Stack, kernel_source_with, stack_of};
 use crate::tape::Tape;
 
@@ -247,7 +248,11 @@ fn session(
         let queue = dev.newCommandQueue().ok_or_else(|| {
             EnsembleError::GpuLaunch("create command queue: Metal gave nil".into())
         })?;
-        let pipeline = compile(&dev, src)?;
+        // Nothing keeps a Metal pipeline, so only the wait for this compile is given up.
+        let pipeline = compiling(cancel, || compile(&dev, src))?;
+        if cancel.load(Ordering::SeqCst) {
+            return Err(EnsembleError::Cancelled);
+        }
         let group = group_for(
             pipeline.maxTotalThreadsPerThreadgroup(),
             pipeline.threadExecutionWidth(),

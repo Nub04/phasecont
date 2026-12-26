@@ -1,0 +1,85 @@
+classdef StopReasonTest < matlab.unittest.TestCase
+    % A run that stops with "Error" says why, in the warning the caller reads.
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture( ...
+                fullfile(root, "toolbox")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture( ...
+                fullfile(root, "tests")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue( ...
+                isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+        end
+    end
+
+    methods (Test)
+        function aTimeRunSaysWhyItStopped(testCase)
+            % x reaches 0 at t = 2 - 2 log(2) and sqrt(x) is NaN after it.
+            m = testCase.model("x'=-1-sqrt(x)", 1);
+            [tr, msg] = testCase.stopped(m, 1, [0 5]);
+            testCase.verifyEqual(tr.Stop, "Error");
+            testCase.verifySubstring(msg, "before t = 5. The reason: NaN or infinity in ");
+            testCase.verifySubstring(tr.Warnings, "the run stopped: NaN or infinity in ");
+        end
+
+        function aMapRunSaysWhyItStopped(testCase)
+            m = testCase.model("x'=sqrt(x)-2" + newline + "@ meth=discrete", 10);
+            [tr, msg] = testCase.stopped(m, 10, [0 20]);
+            testCase.verifyEqual(tr.Stop, "Error");
+            testCase.verifySubstring(msg, "before n = 20. The reason: NaN or infinity in ");
+        end
+
+        function aContinuationSaysWhyItStopped(testCase)
+            % The bound a = 1.5 is a pole, so no step can compute the point on it.
+            m = testCase.model("par a=0" + newline + "x'=a-x+1e-300/(a-1.5)", 0);
+            lastwarn("");
+            br = [];
+            [~] = evalc("br = phasecont.continuation(m, 0, Free = ""a"", " ...
+                + "Bounds = [-1 1.5], Hmax = 0.1, Direction = 1);");
+            [msg, id] = lastwarn;
+            testCase.verifyEqual(br.Stop, "Error");
+            testCase.verifyEqual(string(id), "phasecont:continuation:checkBranch");
+            testCase.verifySubstring(string(msg), "Newton failed after 6 iterations");
+            testCase.verifyEqual(nnz(startsWith(br.Warnings, "the run stopped: ")), 1);
+        end
+
+        function aSingularStopSaysAMatrixBecameSingular(testCase)
+            % The branch x = |a| has a corner at a = 0.
+            m = testCase.model("par a=1" + newline + "x'=a-abs(x)", 1);
+            lastwarn("");
+            br = [];
+            [~] = evalc("br = phasecont.continuation(m, 1, Free = ""a"", " ...
+                + "Bounds = [-1 3], Hmax = 0.1, Direction = -1);");
+            msg = lastwarn;
+            testCase.verifyEqual(br.Stop, "Singular");
+            testCase.verifySubstring(string(msg), "a matrix became singular");
+        end
+
+        function anotherStopGivesNoReason(testCase)
+            m = testCase.model("x'=-x", 1);
+            lastwarn("");
+            [~] = evalc("phasecont.simulate(m, 1, [0 100], MaxSteps = 3);");
+            testCase.verifyFalse(contains(string(lastwarn), "The reason:"));
+        end
+    end
+
+    methods
+        function m = model(testCase, f, x0)
+            m = phasecont.Model.fromSource(f + newline + "init x=" + x0 + newline ...
+                + "done" + newline);
+            testCase.addTeardown(@() delete(m));
+        end
+
+        function [tr, msg] = stopped(testCase, m, x0, tspan)
+            lastwarn("");
+            tr = [];
+            [~] = evalc("tr = phasecont.simulate(m, x0, tspan);");
+            [msg, id] = lastwarn;
+            testCase.verifyEqual(string(id), "phasecont:simulate:stoppedEarly");
+            msg = string(msg);
+        end
+    end
+end

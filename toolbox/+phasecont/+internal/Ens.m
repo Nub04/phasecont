@@ -8,8 +8,9 @@ classdef Ens < handle
     %
     % The run owns an engine handle that delete frees. Freeing a running
     % ensemble cancels it and waits for the worker, so Ctrl+C in a polling
-    % loop stops the run. The run keeps its own copy of the model, so it does
-    % not depend on the Model object after it starts.
+    % loop stops the run. A worker inside a GPU kernel compile is not waited
+    % for: it ends on its own after the compile. The run keeps its own copy
+    % of the model, so it does not depend on the Model object after it starts.
 
     properties (Access = private, Transient)
         % Set by the constructor; a loaded object lacks it (sessionMark).
