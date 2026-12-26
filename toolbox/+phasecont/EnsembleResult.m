@@ -50,7 +50,9 @@ classdef EnsembleResult < handle
     %   Members     number of trajectories
     %
     % Methods
-    %   refine
+    %   plot      one line per member, or the end states as points (help
+    %             phasecont.EnsembleResult.plot)
+    %   refine    run members again in double precision
 
     properties (SetAccess = private)
         Model {mustBeA(Model, "phasecont.Model"), mustBeScalarOrEmpty} = phasecont.Model.empty
@@ -67,6 +69,12 @@ classdef EnsembleResult < handle
         Job (1,1) struct = struct()
     end
 
+    properties (SetAccess = private, Hidden)
+        % The names of the variables, so that plot has them when the model
+        % was deleted.
+        VariableNames (1,:) string = strings(1,0)
+    end
+
     properties (Dependent)
         Final
         Members
@@ -80,6 +88,9 @@ classdef EnsembleResult < handle
             end
             for name = string(fieldnames(values))'
                 obj.(name) = values.(name);
+            end
+            if isscalar(obj.Model) && isvalid(obj.Model)
+                obj.VariableNames = obj.Model.Variables;
             end
         end
 
@@ -132,17 +143,256 @@ classdef EnsembleResult < handle
             r = phasecont.ensemble(obj.Model, obj.X0(:, idx), ...
                 p, j.TSpan, args{:});
         end
-    end
 
-    methods (Hidden)
-        function plot(varargin)
-            % There is no plot of an ensemble. MATLAB's own text about the
-            % class of the argument says nothing of what to plot.
-            error("phasecont:ensemble:noPlot", ...
-                "plot does not take an EnsembleResult. For the paths, give sample " ...
-                + "times in TSPAN, such as linspace(0, 10, 200), and use " ...
-                + "plot(r.Times, reshape(r.States(1, :, :), numel(r.Times), [])), " ...
-                + "one line per member. The end states are r.Final.");
+        function h = plot(obj, extra, options)
+            % H = PLOT(R) draws one line per member for the first variable
+            % against the output times. PLOT(R, Var = "y") or PLOT(R, "y")
+            % picks the variable by name or index, and Var = ["x" "y"] draws
+            % the paths of y against x. Each line starts at the start state.
+            % With one output time (TSPAN = [t0 t1]) there are no paths: the
+            % end states are drawn as points in the first two variables, or
+            % Var = ["x" "y"] picks them, and with one variable (or one
+            % name in Var) each value is drawn against its member number.
+            %
+            % PLOT(R, Members = K) draws the members K, all of them. Without
+            % Members a large ensemble is thinned: at most 200 lines, or
+            % 10000 points, of the members that ended ok, and as many of the
+            % stopped ones, evenly spaced. The title says how many are drawn.
+            % A member that stopped early is drawn in orange with an x at its
+            % last output time. A stopped member with no end state is marked
+            % at its start. The title says when a result is in single
+            % precision or from FastMath. A map is drawn as dots against n.
+            %
+            % PLOT(R, Parent = AX) draws into AX without resetting it.
+            % Without Parent the plot uses newplot, so hold on is respected.
+            % H holds the lines and points as a column vector. The tags are
+            % "pc-member", "pc-member-stopped", "pc-member-stopped-end" and
+            % "pc-member-end".
+            %
+            % Example:
+            %   m = phasecont.Model.fromEquations(["x' = y" "y' = -x - 0.2*y"], ...
+            %       Init = struct(x = 1, y = 0));
+            %   x0 = [linspace(-2, 2, 9); zeros(1, 9)];
+            %   r = phasecont.ensemble(m, x0, [], linspace(0, 20, 401), ...
+            %       Precision = "double", Rtol = 1e-8, Atol = 1e-10);
+            %   plot(r)                      % x against t
+            %   plot(r, Var = ["x" "y"])     % the paths in the plane
+            arguments
+                obj phasecont.EnsembleResult
+            end
+            arguments (Repeating)
+                extra
+            end
+            arguments
+                options.Var = []
+                options.Members = []
+                options.Parent = []
+            end
+            if ~isscalar(obj)
+                error("phasecont:model:badOption", ...
+                    "plot draws one EnsembleResult at a time: plot(r(1)), then hold on and plot(r(2)).");
+            end
+            var = phasecont.internal.varByPlace(extra, options.Var, "r", true);
+            h = gobjects(0, 1);
+            members = obj.Members;
+            n = size(obj.States, 1);
+            if members == 0 || n == 0
+                if nargout == 0
+                    clear h
+                end
+                return
+            end
+            names = stateNames(obj);
+            % Every argument is checked before newplot clears the axes.
+            vars = zeros(1, 0);
+            if ~isempty(var)
+                if ischar(var) || iscellstr(var)
+                    var = string(var);
+                end
+                if numel(var) > 2
+                    error("phasecont:model:badOption", ...
+                        "Var takes one variable, or two for a plane: Var = [""x"" ""y""].");
+                end
+                for k = 1:numel(var)
+                    vars(k) = phasecont.internal.variableIndex(var(k), n, names);
+                end
+            end
+            listed = options.Members;
+            all_ = isempty(listed);
+            if all_
+                listed = 1:members;
+            elseif islogical(listed)
+                error("phasecont:ensemble:badIndex", ...
+                    "Members takes member numbers, not a logical mask: use Members = find(MASK).");
+            elseif ~isnumeric(listed) || ~isreal(listed) || any(listed(:) ~= fix(listed(:))) ...
+                    || ~all(listed(:) >= 1 & listed(:) <= members)
+                error("phasecont:ensemble:badIndex", ...
+                    "Members must list members from 1 to %d.", members);
+            end
+            listed = reshape(double(listed), 1, []);
+            stopped = reshape(obj.Status(listed) ~= "ok", 1, []);
+            good = listed(~stopped);
+            bad = listed(stopped);
+            S = numel(obj.Times);
+            paths = S > 1;
+            if all_
+                most = 200;
+                if ~paths
+                    most = 10000;
+                end
+                good = picked(good, most);
+                bad = picked(bad, most);
+            end
+
+            if isempty(options.Parent)
+                ax = newplot;
+            else
+                ax = options.Parent;
+            end
+            isMap = isfield(obj.Job, "Method") && obj.Job.Method == "iter";
+            time = "t";
+            if isMap
+                time = "n";
+            end
+            orange = [0.85 0.33 0.10];
+            color = phasecont.internal.nextColor(ax);
+            fade = 1;
+            if numel(good) + numel(bad) > 20
+                fade = 0.35;
+            end
+            count = numel(listed);
+            drawn = numel(good) + numel(bad);
+            if drawn < members
+                parts = sprintf("%d of %d members drawn", drawn, members);
+            elseif count == 1
+                parts = "1 member";
+            else
+                parts = sprintf("%d members", members);
+            end
+            if any(stopped)
+                parts(end+1) = sprintf("%d stopped early (x)", nnz(stopped));
+            end
+
+            if paths
+                t = [obj.Job.TSpan(1); obj.Times];
+                if numel(vars) == 2
+                    xAt = @(K) rows(obj, vars(1), K);
+                    yAt = @(K) rows(obj, vars(2), K);
+                    xName = names(vars(1));
+                    yName = names(vars(2));
+                else
+                    i = 1;
+                    if ~isempty(vars)
+                        i = vars;
+                    end
+                    xAt = @(K) repmat(t, 1, numel(K));
+                    yAt = @(K) rows(obj, i, K);
+                    xName = time;
+                    yName = names(i);
+                end
+                look = {"LineStyle", "-", "Marker", "none"};
+                if isMap
+                    look = {"LineStyle", "none", "Marker", "."};
+                end
+                if ~isempty(good)
+                    h(end+1, 1) = joined(ax, xAt(good), yAt(good), "pc-member", ...
+                        [color fade], look);
+                end
+                if ~isempty(bad)
+                    X = xAt(bad);
+                    Y = yAt(bad);
+                    h(end+1, 1) = joined(ax, X, Y, "pc-member-stopped", [orange fade], look);
+                    % The last output time at which each still has a state.
+                    there = isfinite(X) & isfinite(Y);
+                    [~, back] = max(flipud(there), [], 1);
+                    at = sub2ind(size(X), size(X, 1) + 1 - back, 1:numel(bad));
+                    h(end+1, 1) = dots(ax, X(at), Y(at), "pc-member-stopped-end", "x", orange);
+                end
+            else
+                F = obj.Final;
+                if numel(vars) == 2 || (isempty(vars) && n >= 2)
+                    if isempty(vars)
+                        vars = [1 2];
+                    end
+                    xAt = @(Z, K) Z(vars(1), K);
+                    yAt = @(Z, K) Z(vars(2), K);
+                    xName = names(vars(1));
+                    yName = names(vars(2));
+                else
+                    if isempty(vars)
+                        vars = 1;
+                    end
+                    xAt = @(~, K) K;
+                    yAt = @(Z, K) Z(vars, K);
+                    xName = "member";
+                    yName = names(vars);
+                end
+                parts(end+1) = sprintf("end states at %s = %g", time, obj.Times(end));
+                if ~isempty(good)
+                    h(end+1, 1) = dots(ax, xAt(F, good), yAt(F, good), "pc-member-end", ...
+                        "o", color);
+                end
+                if ~isempty(bad)
+                    none = ~all(isfinite(F(:, bad)), 1);
+                    F(:, bad(none)) = obj.X0(:, bad(none));
+                    h(end+1, 1) = dots(ax, xAt(F, bad), yAt(F, bad), ...
+                        "pc-member-stopped-end", "x", orange);
+                    if all(none)
+                        parts(end+1) = "x: the start of a stopped member";
+                    elseif any(none)
+                        parts(end+1) = "x without an end state: at its start";
+                    end
+                end
+            end
+            if isfield(obj.Label, "SinglePrecision") && obj.Label.SinglePrecision
+                parts(end+1) = "single precision";
+            end
+            if isfield(obj.Label, "Math") && obj.Label.Math == "fma"
+                parts(end+1) = "FastMath";
+            end
+            title(ax, strjoin(parts, ", "), Interpreter = "none");
+            xlabel(ax, xName, Interpreter = "none");
+            ylabel(ax, yName, Interpreter = "none");
+            if nargout == 0
+                clear h
+            end
         end
     end
+
+end
+
+function out = picked(k, most)
+% At most MOST of the entries of K, evenly spaced, the first and the last
+% among them.
+out = k;
+if numel(k) > most
+    out = k(round(linspace(1, numel(k), most)));
+end
+end
+
+function name = stateNames(obj)
+% The names of the variables, also after the model was deleted.
+n = size(obj.States, 1);
+name = obj.VariableNames;
+if numel(name) ~= n
+    name = "x" + (1:n);
+end
+end
+
+function Y = rows(obj, i, K)
+% The start state and the states at the output times of variable I, one
+% column per member of K.
+Y = [obj.X0(i, K); reshape(obj.States(i, :, K), numel(obj.Times), numel(K))];
+end
+
+function h = joined(ax, X, Y, tag, color, look)
+% One line object for the columns of X and Y, with a break after each.
+X(end+1, :) = NaN;
+Y(end+1, :) = NaN;
+h = line(ax, X(:), Y(:), "Color", color, "Tag", tag, look{:});
+end
+
+function h = dots(ax, x, y, tag, marker, color)
+h = line(ax, x(:), y(:), "LineStyle", "none", "Marker", marker, ...
+    "MarkerSize", 4, "Color", color, "Tag", tag);
 end

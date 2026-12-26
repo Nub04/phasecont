@@ -232,6 +232,12 @@
     {"name": "Hmax", "kind": "namevalue"},
     {"name": "Thin", "kind": "namevalue"}
   ]},
+  "phasecont.EnsembleResult.plot": {"inputs": [
+    {"name": "r", "kind": "required", "type": "phasecont.EnsembleResult"},
+    {"name": "Var", "kind": "namevalue"},
+    {"name": "Members", "kind": "namevalue"},
+    {"name": "Parent", "kind": "namevalue"}
+  ]},
   "phasecont.Trajectory.plot": {"inputs": [
     {"name": "tr", "kind": "required", "type": "phasecont.Trajectory"},
     {"name": "Var", "kind": "namevalue"},

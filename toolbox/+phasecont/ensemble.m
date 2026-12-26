@@ -2,9 +2,10 @@ function r = ensemble(m, x0, p, tspan, options)
 %ENSEMBLE Integrate many trajectories of one model at once.
 %   R = phasecont.ensemble(M, X0, P, TSPAN, Precision = "double", ...
 %       Rtol = 1e-8, Atol = 1e-10) integrates the model M from every column
-%   of X0 and returns a phasecont.EnsembleResult. It runs on the CPU or on a
-%   GPU, one thread per trajectory. It does not speed up one trajectory or a
-%   continuation; those stay in double precision on the CPU.
+%   of X0 and returns a phasecont.EnsembleResult, which plot(R) draws. It runs
+%   on the CPU or on a GPU, one thread per trajectory. It does not speed up
+%   one trajectory or a continuation; those stay in double precision on the
+%   CPU.
 %
 %   X0 is n-by-M, one start state per column (a single state vector is one
 %   member). P holds the parameters: np-by-1 for one set shared by all
