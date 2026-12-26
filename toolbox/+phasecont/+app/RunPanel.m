@@ -1220,7 +1220,7 @@ classdef RunPanel < handle
                 if st.State ~= "running"
                     obj.finishRun();
                 else
-                    obj.Ui.Progress.Text = char(countPoints(st.Points));
+                    obj.Ui.Progress.Text = char(counted(st.Points, "point", "points"));
                     obj.setStatus(obj.runText(st.Points));
                 end
             catch err
@@ -2576,7 +2576,7 @@ classdef RunPanel < handle
                 from = "the " + obj.Seed.Label + " point";
             end
             text = sprintf("%s run in %s from %s: %s. Cancel stops it.", ...
-                obj.Type, strjoin(obj.freeNames(), ", "), from, countPoints(points));
+                obj.Type, strjoin(obj.freeNames(), ", "), from, counted(points, "point", "points"));
             if ~isempty(obj.Pressing) && obj.Pressing.Default
                 text = text + sprintf(" Diagram takes up to %d steps each way.", obj.DiagramSteps);
             end
@@ -2622,11 +2622,12 @@ classdef RunPanel < handle
                         hint = sprintf("its steps are small beside the states of this " ...
                             + "model: type Hmax = %.2g under More and click Start", h);
                     end
-                    parts(end+1) = sprintf("%s: %s, %s, stopped after %d steps; %s", what, ...
-                        countPoints(size(br(k).Alpha, 1)), spec, size(br(k).Alpha, 1) - 1, hint); %#ok<AGROW>
+                    parts(end+1) = sprintf("%s: %s, %s, stopped after %s; %s", what, ...
+                        counted(size(br(k).Alpha, 1), "point", "points"), spec, ...
+                        counted(size(br(k).Alpha, 1) - 1, "step", "steps"), hint); %#ok<AGROW>
                 else
                     parts(end+1) = sprintf("%s: %s, stop %s, %s", what, ...
-                        countPoints(size(br(k).Alpha, 1)), br(k).Stop, spec); %#ok<AGROW>
+                        counted(size(br(k).Alpha, 1), "point", "points"), br(k).Stop, spec); %#ok<AGROW>
                 end
                 [advice(end+1), held] = stopAdvice(br(k)); %#ok<AGROW>
                 warnings = [warnings; br(k).Warnings(~ismember(br(k).Warnings(:), held))]; %#ok<AGROW>
@@ -4000,11 +4001,11 @@ if ~isempty(br)
 end
 end
 
-function text = countPoints(n)
-% "1 point" or "N points".
-text = sprintf("%d points", n);
+function text = counted(n, one, many)
+% "1 point" or "N points": N with the word for that count.
+text = sprintf("%d %s", n, many);
 if n == 1
-    text = "1 point";
+    text = "1 " + one;
 end
 end
 

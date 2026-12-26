@@ -140,6 +140,19 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "(Error): the model could not be evaluated");
         end
 
+        % ---- counts of one ----
+
+        function oneStepIsOneStep(testCase)
+            st = testCase.open("par a=1" + newline + "x'=a-x");
+            r = st.Runner;
+            r.setState(1);
+            r.setSteps(1);
+            testCase.startButton(st);
+            testCase.verifySubstring(st.Status, "stopped after 1 step;");
+            testCase.verifySubstring(st.Status, "2 points");
+            testCase.verifyFalse(contains(st.Status, "1 steps"), st.Status);
+        end
+
     end
 
     methods
