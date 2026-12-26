@@ -131,6 +131,25 @@ classdef EaseModelCopyTest < matlab.unittest.TestCase
             app1.saveSession(plain);
             testCase.verifyFalse(contains(fileread(plain), """parameters"""));
         end
+        function anEditInTheWindowKeepsTheValuesOfACopy(testCase)
+            % An edit that does not touch a parameter keeps the value that
+            % the window had for it, for a copy as for a slider.
+            m = testCase.model("par a=1,b=0" + newline + "x'=a-x+b" + newline + ...
+                "y'=-y" + newline + "init x=1,y=1");
+            m2 = m.withParams(struct(a = 3));
+            testCase.addTeardown(@() delete(m2));
+            app = phasecont.app.Studio(m2, Visible = "off");
+            testCase.addTeardown(@() delete(app));
+            editor = app.Editor;
+            editor.selectTab("Source");
+            editor.setSource(replace(m2.Source, "y'=-y", "y'=-2*y"));
+            testCase.assertTrue(editor.check());
+            testCase.verifyEqual(app.Plane.Params, [3; 0]);
+            % A value that the edit itself changed wins.
+            editor.setSource(replace(app.Plane.Model.Source, "a=1", "a=5"));
+            testCase.assertTrue(editor.check());
+            testCase.verifyEqual(app.Plane.Params, [5; 0]);
+        end
     end
 
     methods

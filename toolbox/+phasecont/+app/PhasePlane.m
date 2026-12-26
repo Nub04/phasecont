@@ -6153,7 +6153,9 @@ classdef PhasePlane < handle
             s = struct();
             s.Variables = m.Variables;
             s.Parameters = m.Parameters;
-            s.Values = m.ParameterValues;
+            % Of the file: a copy made by withParams holds others, which an
+            % edit of the equations keeps.
+            s.Values = m.FileValues;
             s.Init = app.modelStart();
             s.Options = m.Options;
             for name = ["Params" "Slice" "T" "Direction" "ClickMode" "XIndex" "YIndex" ...
@@ -6223,7 +6225,7 @@ classdef PhasePlane < handle
             to(from) = 1:numel(from);
             for j = 1:numel(m.Parameters)
                 i = find(s.Parameters == m.Parameters(j), 1);
-                if ~isempty(i) && isequal(m.ParameterValues(j), s.Values(i))
+                if ~isempty(i) && isequal(m.FileValues(j), s.Values(i))
                     app.Params(j) = s.Params(i);
                 end
             end
