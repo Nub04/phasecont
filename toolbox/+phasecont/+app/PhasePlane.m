@@ -6415,9 +6415,14 @@ classdef PhasePlane < handle
             % The window of a first opening of the model as it is now: that
             % of the start values, the search in it, then the fit.
             app.Marks = bitand(app.Marks, bitcmp(app.WidenedBit));
-            app.setWindow(app.defaultWindow(app.XIndex, app.YIndex));
-            if ~isvalid(app)
-                return
+            w = app.defaultWindow(app.XIndex, app.YIndex);
+            % The same window needs no second drawing and search: that of a
+            % delay model never changes.
+            if ~isequal(w, app.Window)
+                app.setWindow(w);
+                if ~isvalid(app)
+                    return
+                end
             end
             app.Marks = bitand(app.Marks, bitcmp(app.YGivenBit));
             app.Opened.Window = app.Window;
