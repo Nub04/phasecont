@@ -1442,7 +1442,8 @@ end
 function text = unbracket(text)
 % An answer of the dialog without the [ ] around it, as a matrix is typed.
 text = strtrim(string(text));
-in = regexp(text, '^\[(.*)\]$', "tokens", "once");
+% A column written as [1 0]' is taken as well.
+in = regexp(text, '^\[(.*)\]\.?''?$', "tokens", "once");
 if ~isempty(in)
     text = strtrim(replace(string(in{1}), ";", ","));
 end

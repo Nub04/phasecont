@@ -284,6 +284,12 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Editor.Status, "OK: 2 variable(s) (u, v), 2 parameter(s).");
         end
 
+        function theDialogTakesATransposedVector(testCase)
+            st = testCase.window();
+            st.Editor.openMatlabFile(testCase.lv(), {'[2 0.5]''', '', 'a=1, b=2'});
+            testCase.verifySubstring(st.Editor.Status, "OK: 2 variable(s)");
+        end
+
         function theDialogDoesNotCountComments(testCase)
             st = testCase.window();
             file = testCase.Temp + "/old.m";
