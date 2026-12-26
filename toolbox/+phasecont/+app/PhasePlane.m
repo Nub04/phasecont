@@ -7020,8 +7020,9 @@ classdef PhasePlane < handle
             % diagramFrom(APP, NAME, [FROM TO]) follows an equilibrium in
             % parameter NAME, first one way and then the other, through the
             % Run panel and shows the diagram (the button Diagram of a
-            % slider row). The equilibrium is the one picked in the Points
-            % list, or the only one there.
+            % slider row). It starts from the equilibrium picked in the Points
+            % list; with none picked it follows all of them and the branches
+            % from the branch points it finds (RunPanel.follow).
             app.requireStudioIdle();
             why = app.noDiagram();
             if why ~= ""
@@ -7059,8 +7060,6 @@ classdef PhasePlane < handle
             elseif isempty(pt) && isempty(app.AutoEquilibria)
                 text = "There is no " + one + " in the window to start the diagram from. " ...
                     + "Press Fit or widen the window, then press Diagram.";
-            elseif isempty(pt)
-                text = "Pick the " + one + " to start from in the Points list, then press Diagram.";
             elseif value < bounds(1) || value > bounds(2)
                 text = sprintf("%s = %.6g is outside the range from %.6g to %.6g. Widen the range, then press Diagram.", ...
                     name, value, bounds);
@@ -7071,7 +7070,11 @@ classdef PhasePlane < handle
                 return
             end
             app.Studio.show("Diagram");
-            app.Studio.Runner.follow(pt, name, bounds);
+            all = isempty(app.SelectedPoint);
+            if isempty(pt)
+                pt = app.AutoEquilibria;
+            end
+            app.Studio.Runner.follow(pt, name, bounds, all);
         end
 
         function editT(app, value)

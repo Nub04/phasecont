@@ -65,9 +65,102 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             ax = findobj(st.Panels.Diagram, "Type", "axes");
             testCase.assertNumElements(ax, 1);
         end
+
+        function scriptGivesTheSameBranches(testCase, st)
+            drawn = st.Runner.Branches;
+            shown = get(groot, "DefaultFigureVisible");
+            set(groot, "DefaultFigureVisible", "off");
+            testCase.addTeardown(@() set(groot, "DefaultFigureVisible", shown));
+            out = StudioScriptTest.evalText(st.scriptText());
+            testCase.addTeardown(@() delete(out.m));
+            testCase.assertNumElements(out.branches, numel(drawn));
+            for k = 1:numel(drawn)
+                testCase.verifyEqual(out.branches{k}.U, drawn{k}.U, "branch " + k);
+                testCase.verifyEqual(out.branches{k}.Alpha, drawn{k}.Alpha, "branch " + k);
+            end
+        end
     end
 
     methods (Test)
+        function onePressFollowsEveryEquilibriumAndBranchPointOnce(testCase)
+            st = testCase.open(EaseDiagramTest.Pitchfork);
+            testCase.assertNumElements(st.Plane.AutoEquilibria, 3);
+            testCase.range(st, -1, 2);
+            testCase.press(st);
+            r = st.Runner;
+            % The line x = 0 and the parabola x = +-sqrt(r), each both ways.
+            testCase.assertNumElements(r.Branches, 4);
+            ends = cellfun(@(b) b.U(end, 1), r.Branches);
+            testCase.verifyEqual(nnz(abs(ends) < 1e-6), 2);
+            testCase.verifyGreaterThan(max(ends), 1);
+            testCase.verifyLessThan(min(ends), -1);
+            testCase.verifySubstring(st.Status, "followed 2 equilibria in r and 1 branch point");
+            testCase.verifySubstring(st.Status, "1 equilibrium found on a branch already drawn");
+            testCase.verifySubstring(st.Status, "1e-6");
+            testCase.scriptGivesTheSameBranches(st);
+            % A second press replaces all of the first.
+            testCase.press(st);
+            testCase.verifyNumElements(r.Branches, 4);
+            testCase.verifySubstring(st.Status, "Replaced the 4 branches");
+        end
+
+        function theBranchFromABranchPointIsFollowedBothWays(testCase)
+            st = testCase.open(EaseDiagramTest.Pitchfork);
+            st.Plane.setParameter("r", -1);
+            testCase.assertNumElements(st.Plane.AutoEquilibria, 1);
+            testCase.range(st, -2, 2);
+            testCase.press(st);
+            r = st.Runner;
+            testCase.assertNumElements(r.Branches, 4);
+            testCase.verifySubstring(st.Status, "followed 1 equilibrium in r and 1 branch point");
+            side = cellfun(@(b) b.U(end, 1), r.Branches);
+            testCase.verifyGreaterThan(max(side), 1.2);
+            testCase.verifyLessThan(min(side), -1.2);
+            testCase.scriptGivesTheSameBranches(st);
+            file = fullfile(testCase.applyFixture( ...
+                matlab.unittest.fixtures.TemporaryFolderFixture).Folder, "ease.mat");
+            st.saveSession(file);
+            s = phasecont.Session.load(file);
+            saved = s.Items(cellfun(@(c) isa(c, "phasecont.Branch"), s.Items));
+            testCase.assertNumElements(saved, 4);
+            for k = 1:4
+                testCase.verifyEqual(saved{k}.U, r.Branches{k}.U);
+            end
+        end
+
+        function aPickedEquilibriumIsFollowedAlone(testCase)
+            st = testCase.open(EaseDiagramTest.Pitchfork);
+            testCase.range(st, -1, 2);
+            x = arrayfun(@(p) p.U(1), st.Plane.AutoEquilibria);
+            st.Plane.selectPoint(find(x > 0.5));
+            testCase.press(st);
+            testCase.verifyNumElements(st.Runner.Branches, 2);
+            testCase.verifyTrue(~contains(st.Status, "followed"), st.Status);
+        end
+
+        function cancelStopsTheWholePress(testCase)
+            st = testCase.open(EaseDiagramTest.Pitchfork);
+            testCase.range(st, -1, 2);
+            b = testCase.one(st, "pc-slider-diagram-1");
+            b.ButtonPushedFcn(b, struct());
+            st.Runner.cancel();
+            testCase.assertTrue(st.Runner.waitRun(90));
+            testCase.verifyLessThanOrEqual(numel(st.Runner.Branches), 1);
+            testCase.verifySubstring(st.Status, "Cancelled");
+        end
+
+        function atMostTwentyEquilibriaAreFollowedAndTheStatusSaysSo(testCase)
+            st = testCase.open("par r=1" + newline + "x'=sin(pi*x)" + newline + "y'=r-y" ...
+                + newline + "init x=1, y=1" + newline + "done" + newline);
+            st.Plane.setWindow([0.5 23.5 0 2]);
+            testCase.assertNumElements(st.Plane.AutoEquilibria, 23);
+            testCase.range(st, 0.5, 1.5);
+            testCase.press(st);
+            testCase.verifyNumElements(st.Runner.Branches, 40);
+            testCase.verifySubstring(st.Status, "At most 20 equilibria are followed");
+            testCase.verifySubstring(st.Status, "3 were left out");
+        end
+
         function aDragThatARunEndsUnderGoesOnFromTheNewView(testCase)
             st = testCase.open(EaseDiagramTest.Brusselator);
             r = st.Runner;

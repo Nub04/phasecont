@@ -142,12 +142,20 @@ classdef StudioScript
                     text = text + ", " + string(args{a}) + " = " + val(args{a+1});
                 end
                 text = text + ")";
-                if numel(mine) == 1
+                % Which branch of its run each one is: the button Diagram keeps
+                % the second one alone, the branch that a run switched to.
+                nth = 1:numel(mine);
+                for i = 1:numel(mine)
+                    if ~isnan(branches{mine(i)}.RunBranch)
+                        nth(i) = branches{mine(i)}.RunBranch;
+                    end
+                end
+                if isequal(nth, 1)
                     code = string(sprintf("branches{%d} = %s;", mine, text));
                 else
                     code = string(sprintf("run%d = %s;", id, text));
                     for i = 1:numel(mine)
-                        code(end+1) = string(sprintf("branches{%d} = run%d(%d);", mine(i), id, i)); %#ok<AGROW>
+                        code(end+1) = string(sprintf("branches{%d} = run%d(%d);", mine(i), id, nth(i))); %#ok<AGROW>
                     end
                 end
                 if cancelled

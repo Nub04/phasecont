@@ -102,7 +102,12 @@ classdef RunPanel < handle
     %   A dotted line marks the present value of the parameter on the x axis,
     %   a marker the present values of both parameters in a parameter plane
     %   (Tag pc-diagram-now). The button Diagram of a slider row under the
-    %   plane runs both directions of an equilibrium branch here, with at
+    %   plane runs both directions of an equilibrium branch here, from the
+    %   equilibrium picked in the Points list. With none picked it follows
+    %   all of the window's equilibria and then the branches from the branch
+    %   points that it finds, at most 20 of each; two states count as the
+    %   same within 1e-6 relative, and the status says what was followed and
+    %   what was left out. Cancel stops the whole press. Each run takes at
     %   most 5000 steps when Steps is empty; a second press for the same
     %   parameter replaces the branches of the last one when nothing was
     %   started from them and none is in a saved session. The button takes
@@ -278,6 +283,9 @@ classdef RunPanel < handle
         RowMore (1,:) cell = cell(1, 0)
         % The run number of the diagram branch the seed was picked from, or 0.
         SeedRun (1,1) double = 0
+        % The call {m, start, Name, Value, ...} that the next start takes in
+        % place of the controls: a run of a press of Diagram, or [].
+        Prepared = []
         % A left button press on the diagram, the data point and the pointer
         % position in pixels, or [].
         Click = []
@@ -316,6 +324,13 @@ classdef RunPanel < handle
         % MaxSteps of a run of the button Diagram while Steps is empty
         % (owner, 2026-12-23).
         DiagramSteps = 5000
+        % Most equilibria, and most branch points, that one press of Diagram
+        % follows (owner, 2026-12-26).
+        DiagramStarts = 20
+        DiagramBranchPoints = 20
+        % Two points of branches are the same when they differ by no more
+        % than this, relative to their size or their axis (owner, 2026-12-26).
+        SameBranch = 1e-6
         % The largest step of continuation when More names no Hmax.
         DefaultHmax = 0.1
         % A run whose last steps move the parameter at less than this part
@@ -726,6 +741,10 @@ classdef RunPanel < handle
                 % A cancelled press replaces nothing and runs nothing again.
                 obj.Pressing.Old = zeros(1, 0);
                 obj.Pressing.Stopped = true;
+                obj.Pressing.Starts = phasecont.Point.empty;
+                obj.Pressing.Back = [];
+                obj.Pressing.Points = cell(1, 0);
+                obj.Pressing.Listed = true;
             end
             run = obj.Current;
             obj.setStatus("Cancelling the run.");
@@ -1242,10 +1261,20 @@ classdef RunPanel < handle
             % A second press for the same parameter replaces the branches of
             % the last one when both its runs end and nothing was started
             % from them and none of them is saved in a session.
+            % follow(OBJ, PTS, NAME, [LO HI], true) is the press with nothing
+            % picked: it follows from each Point of PTS that does not lie on
+            % a branch of this press yet, at most DiagramStarts of them, and
+            % then the branches from the branch points it found, at most
+            % DiagramBranchPoints of them.
+            if nargin < 5
+                all = false;
+            end
             obj.requireIdle();
             % Read before anything changes: an unreadable More stops here.
             [more, said] = diagramMore(string(obj.Ui.More.Value), ...
                 strtrim(string(obj.Ui.Steps.Value)) ~= "");
+            starts = pt(2:end);
+            pt = pt(1);
             obj.setSeed(pt);
             obj.setType("EP");
             obj.setFree(name);
@@ -1262,6 +1291,27 @@ classdef RunPanel < handle
                 "Default", strtrim(string(obj.Ui.Steps.Value)) == "" ...
                     && ~any(strcmp(more(1:2:end), 'MaxSteps')), "Halves", uint8(0), ...
                 "Held", [], "Stopped", false, "More", {more}, "Said", said);
+            obj.Pressing.All = all;
+            obj.Pressing.Given = 1 + numel(starts);
+            obj.Pressing.Starts = starts;
+            obj.Pressing.Bounds = bounds(:).';
+            obj.Pressing.Value = obj.Studio.Plane.Params(obj.Model.Parameters == name);
+            obj.Pressing.Kind = "eq";
+            obj.Pressing.Note = "";
+            obj.Pressing.Reach = [];
+            obj.Pressing.Back = [];
+            obj.Pressing.Points = cell(1, 0);
+            obj.Pressing.Listed = false;
+            % Followed, Same and Over count equilibria; Switched, Alone and
+            % OverPoints count branch points.
+            obj.Pressing.Count = struct("Followed", 1, "Same", 0, "Over", 0, ...
+                "Switched", 0, "Alone", 0, "OverPoints", 0, "Again", 0, "Drawn", 0);
+            obj.Pressing.First = pt;
+            obj.Pressing.Prior = cell(1, 0);
+            if obj.Pressing.Given > 1
+                obj.Pressing.Note = "equilibrium 1 of " + obj.Pressing.Given;
+            end
+            obj.Pressing.Failed = strings(1, 0);
             try
                 obj.startWith(1, bounds);
             catch err
@@ -1815,6 +1865,12 @@ classdef RunPanel < handle
         function [m, startArg, args] = startCall(obj)
             % The model, the start and the name-value arguments of the run
             % that Start makes.
+            if ~isempty(obj.Prepared)
+                m = obj.Prepared{1};
+                startArg = obj.Prepared{2};
+                args = obj.Prepared(3:end);
+                return
+            end
             m = obj.Model;
             if bitand(obj.Flags, obj.StaleBit) ~= 0
                 obj.seedChanged();
@@ -1986,6 +2042,416 @@ classdef RunPanel < handle
                 end
             end
             obj.LastPress = struct("Free", press.Free, "Runs", press.Runs, "Used", false);
+        end
+
+        % ---- one press of the button Diagram that follows several runs ----
+
+        function tf = pressIsLong(obj)
+            % More than the two halves from one start, so the status says
+            % what the whole press did.
+            p = obj.Pressing;
+            tf = p.Given > 1 || p.Count.Switched + p.Count.Alone + p.Count.OverPoints > 0 ...
+                || ~isempty(p.Failed);
+        end
+
+        function job = pressNext(obj)
+            % The next run of the press, or [] when it has nothing left: the
+            % second half of a switched branch, then an equilibrium that is
+            % not on a branch of this press, then a branch point.
+            job = [];
+            if obj.Pressing.Stopped
+                return
+            end
+            if ~isempty(obj.Pressing.Back)
+                job = obj.Pressing.Back;
+                obj.Pressing.Back = [];
+                return
+            end
+            while ~isempty(obj.Pressing.Starts)
+                pt = obj.Pressing.Starts(1);
+                obj.Pressing.Starts(1) = [];
+                if obj.onDrawn(pt.U, obj.Pressing.Value)
+                    obj.Pressing.Count.Same = obj.Pressing.Count.Same + 1;
+                elseif obj.Pressing.Count.Followed >= obj.DiagramStarts
+                    obj.Pressing.Count.Over = obj.Pressing.Count.Over + 1;
+                else
+                    obj.Pressing.Count.Followed = obj.Pressing.Count.Followed + 1;
+                    note = sprintf("equilibrium %d of %d", ...
+                        obj.Pressing.Given - numel(obj.Pressing.Starts), obj.Pressing.Given);
+                    job = struct("Kind", "eq", "Note", note, "Point", pt, "Call", {{}}, "Reach", []);
+                    return
+                end
+            end
+            if obj.Pressing.All && ~obj.Pressing.Listed
+                obj.Pressing.Points = obj.branchPoints();
+                obj.Pressing.Listed = true;
+            end
+            while ~isempty(obj.Pressing.Points)
+                bp = obj.Pressing.Points{1};
+                obj.Pressing.Points(1) = [];
+                if obj.Pressing.Count.Switched >= obj.DiagramBranchPoints
+                    obj.Pressing.Count.OverPoints = obj.Pressing.Count.OverPoints + 1;
+                    continue
+                end
+                job = obj.switchJob(bp);
+                if isempty(job)
+                    obj.Pressing.Count.Alone = obj.Pressing.Count.Alone + 1;
+                else
+                    obj.Pressing.Count.Switched = obj.Pressing.Count.Switched + 1;
+                    return
+                end
+            end
+        end
+
+        function goOn(obj, job)
+            % Start the run JOB of the press. One that cannot start is noted
+            % and the one after it is tried; with none left the press ends.
+            while ~isempty(job)
+                try
+                    obj.launch(job);
+                    return
+                catch err
+                    obj.Queue = [];
+                    obj.noteFailed(err);
+                    job = obj.pressNext();
+                end
+            end
+            press = obj.Pressing;
+            replaced = obj.endPress(false);
+            obj.refreshViews();
+            obj.refreshControls();
+            obj.drawAll();
+            obj.sayPress(press, "done", replaced);
+        end
+
+        function launch(obj, job)
+            free = obj.Pressing.Free;
+            bounds = obj.Pressing.Bounds;
+            obj.Pressing.Note = job.Note;
+            obj.Pressing.Kind = job.Kind;
+            obj.Pressing.Reach = job.Reach;
+            obj.Pressing.Halves = uint8(0);
+            if job.Kind == "eq"
+                obj.setSeed(job.Point);
+                obj.setType("EP");
+                obj.setFree(free);
+                obj.setSwitch("");
+                obj.Queue = [-1; bounds(:)];
+                obj.startWith(1, bounds);
+            else
+                obj.clearStart();
+                obj.setType("EP");
+                obj.setFree(free);
+                obj.showSeed();
+                obj.Prepared = job.Call;
+                done = onCleanup(@() obj.dropPrepared());
+                obj.start();
+            end
+        end
+
+        function dropPrepared(obj)
+            obj.Prepared = [];
+        end
+
+        function noteFailed(obj, err)
+            what = obj.Pressing.Note;
+            if what == ""
+                what = "the first run";
+            end
+            obj.Pressing.Held = [];
+            obj.Pressing.Failed(end+1) = what + ": " ...
+                + phasecont.app.RunPanel.plainError(err, true, "EP");
+        end
+
+        function br = keepSwitched(obj, br, state)
+            % Of the run from near a branch point that switched at it, only
+            % the switched branch stays, since the followed one is drawn. It
+            % goes one way, so a run back through the branch point is queued.
+            % A branch that the press has drawn already is dropped.
+            reach = obj.Pressing.Reach;
+            if numel(br) ~= 2 || ~startsAt(br(2), reach)
+                if state ~= "cancelled"
+                    obj.Pressing.Count.Alone = obj.Pressing.Count.Alone + 1;
+                    obj.Pressing.Count.Switched = obj.Pressing.Count.Switched - 1;
+                end
+                br = br([]);
+                return
+            end
+            br = br(2);
+            if state == "cancelled"
+                return
+            end
+            n = size(br.Alpha, 1);
+            drawn = true;
+            for i = max(1, round(n * [1 2] / 3))
+                drawn = drawn && obj.onDrawn(br.U(i, :).', br.Alpha(i));
+            end
+            if drawn
+                obj.Pressing.Count.Drawn = obj.Pressing.Count.Drawn + 1;
+                br = br([]);
+                return
+            end
+            i = min(n, 5);
+            way = reach.Alpha - br.Alpha(i);
+            if abs(way) <= 1e-8 * max(1, abs(reach.Alpha))
+                du = reach.U - br.U(i, :).';
+                way = du(find(abs(du) > 1e-8 * max(1, max(abs(reach.U))), 1));
+            end
+            if i < 2 || isempty(way)
+                return
+            end
+            call = obj.pointCall(br, obj.Pressing.Prior, i, {"Direction", sign(way)});
+            obj.Pressing.Back = struct("Kind", "back", "Note", obj.Pressing.Note, ...
+                "Point", [], "Call", {call}, "Reach", []);
+        end
+
+        function call = pointCall(obj, br, call, i, extra)
+            % The call CALL of the branch BR, started at its row I with the
+            % options EXTRA and without a switch.
+            p = br.P;
+            p(br.FreeIndex) = br.Alpha(i);
+            start = phasecont.Point("U", br.U(i, :).', "P", p, "Label", "EP", ...
+                "Iterate", br.Iterate, "Model", obj.Model);
+            args = call(3:end);
+            for name = ["Params" "Iterate" "Switch"]
+                args = dropPair(args, name);
+            end
+            args = phasecont.app.RunPanel.mergePairs(args, extra);
+            call = [{call{1}, start}, args];
+        end
+
+        function [call, reach] = switchAt(obj, br, sp, call, i)
+            % The call that starts at row I of the branch BR, goes towards
+            % its special point SP and switches at the first BP it meets, and
+            % in REACH the point that it has to switch at. CALL is empty when
+            % the run has no way to go from there.
+            reach = [];
+            value = sp.P(br.FreeIndex);
+            way = value - br.Alpha(i);
+            % The width of From and To bounds the measure, so that a small
+            % unit of the parameter does not read as standing still.
+            width = Inf;
+            bounds = lastValue(call(3:end), "Bounds");
+            if numel(bounds) == 2 && bounds(2) > bounds(1)
+                width = bounds(2) - bounds(1);
+            end
+            if abs(way) <= 1e-8 * min(max(1, abs(value)), width)
+                % The parameter stands still: Direction goes by the first
+                % state that moves.
+                du = sp.U(:) - br.U(i, :).';
+                way = du(find(abs(du) > 1e-8 * max(1, max(abs(sp.U))), 1));
+                if isempty(way)
+                    call = cell(1, 0);
+                    return
+                end
+            end
+            call = obj.pointCall(br, call, i, {"Direction", sign(way), "Switch", 'BP1'});
+            reach = struct("Alpha", value, "U", sp.U(:));
+        end
+
+        function points = branchPoints(obj)
+            % The branch points on the equilibrium branches that this press
+            % followed, each place once.
+            points = cell(1, 0);
+            seen = cell(1, 0);
+            for k = find(ismember(obj.BranchRuns, obj.Pressing.Runs))
+                br = obj.Branches{k};
+                if br.Type ~= "EP" || br.RunBranch == 2
+                    continue
+                end
+                for j = 1:numel(br.Specials)
+                    sp = br.Specials(j);
+                    if sp.Label ~= "BP"
+                        continue
+                    end
+                    value = sp.P(br.FreeIndex);
+                    new = true;
+                    for s = 1:numel(seen)
+                        new = new && ~(abs(seen{s}(1) - value) <= obj.SameBranch * max(1, abs(value)) ...
+                            && obj.sameState(sp.U(:), seen{s}(2:end)));
+                    end
+                    if new
+                        seen{end+1} = [value; sp.U(:)]; %#ok<AGROW>
+                        points{end+1} = struct("Branch", k, "Special", j); %#ok<AGROW>
+                    end
+                end
+            end
+        end
+
+        function job = switchJob(obj, bp)
+            % The run that leaves the branch point BP, from a point of its
+            % branch half way to the special point before it or after it;
+            % [] when the branch has no such point.
+            job = [];
+            br = obj.Branches{bp.Branch};
+            sp = br.Specials(bp.Special);
+            at = [br.Specials.Index];
+            from = max([1, at(at < sp.Index)]);
+            to = min([size(br.U, 1), at(at > sp.Index)]);
+            for i = [round((from + sp.Index) / 2), round((sp.Index + to) / 2)]
+                if abs(i - sp.Index) < 2
+                    continue
+                end
+                [call, reach] = obj.switchAt(br, sp, obj.BranchCalls{bp.Branch}, i);
+                if ~isempty(call)
+                    obj.Pressing.Prior = call;
+                    note = sprintf("the branch from the branch point at %s = %.6g", ...
+                        obj.Pressing.Free, reach.Alpha);
+                    job = struct("Kind", "switch", "Note", note, "Point", [], ...
+                        "Call", {call}, "Reach", reach);
+                    return
+                end
+            end
+        end
+
+        function tf = onDrawn(obj, u, value)
+            % Whether an equilibrium branch of this press passes through the
+            % state U at VALUE of its parameter.
+            tf = false;
+            u = u(:);
+            for k = find(ismember(obj.BranchRuns, obj.Pressing.Runs))
+                br = obj.Branches{k};
+                if br.Type ~= "EP"
+                    continue
+                end
+                d = br.Alpha(:, 1) - value;
+                p = br.P;
+                p(br.FreeIndex) = value;
+                more = cell(1, 0);
+                if obj.Model.IsMap && br.Iterate > 1
+                    more = {"Iterate", br.Iterate};
+                end
+                for i = find(d(1:end-1) .* d(2:end) <= 0).'
+                    t = 0;
+                    if d(i + 1) ~= d(i)
+                        t = d(i) / (d(i) - d(i + 1));
+                    end
+                    step = br.U(i + 1, :).' - br.U(i, :).';
+                    x = br.U(i, :).' + t * step;
+                    % A state farther from the line than its two rows are
+                    % from each other is not the one between them.
+                    if norm(x - u) > norm(step) && ~obj.sameState(x, u)
+                        continue
+                    end
+                    try
+                        found = phasecont.equilibrium(obj.Model, x, "Params", p, more{:});
+                        x = found.U(:);
+                    catch
+                    end
+                    if obj.sameState(x, u)
+                        tf = true;
+                        return
+                    end
+                end
+            end
+        end
+
+        function tf = sameState(obj, x, u)
+            % Equal within SameBranch of the larger of the two values and of
+            % the length of the axis of the variable.
+            tf = true;
+            names = obj.Model.Variables;
+            for k = 1:numel(names)
+                long = 1e12 * obj.Studio.Plane.roundingOf(names(k));
+                tf = tf && abs(x(k) - u(k)) <= obj.SameBranch * max([abs(x(k)), abs(u(k)), long]);
+            end
+        end
+
+        function sayPress(obj, press, state, replaced)
+            % The status of a press that ran more than the two halves from
+            % one start. The seed is its first equilibrium again, as after a
+            % press from that one alone.
+            obj.Earlier = "";
+            obj.Took = "";
+            obj.setSeed(press.First);
+            c = press.Count;
+            mine = find(ismember(obj.BranchRuns, press.Runs));
+            one = "equilibrium";
+            many = "equilibria";
+            if obj.Model.IsMap
+                one = "fixed point";
+                many = "fixed points";
+            end
+            labels = strings(1, 0);
+            advice = strings(1, 0);
+            warnings = strings(0, 1);
+            limit = 0;
+            points = 0;
+            for k = mine
+                br = obj.Branches{k};
+                if ~isempty(br.Specials)
+                    labels = [labels, string({br.Specials.Label})]; %#ok<AGROW>
+                end
+                [advice(end+1), held] = stopAdvice(br); %#ok<AGROW>
+                warnings = [warnings; br.Warnings(~ismember(br.Warnings(:), held))]; %#ok<AGROW>
+                limit = limit + (br.Stop == "MaxSteps");
+                points = points + size(br.Alpha, 1);
+            end
+            text = "Diagram: followed " + counted(c.Followed, one, many) + " in " + press.Free;
+            if c.Switched > 0
+                text = text + " and " + counted(c.Switched, "branch point", "branch points");
+            end
+            if isempty(mine)
+                text = text + ", no branch";
+            else
+                spec = "no special points on them";
+                if ~isempty(labels)
+                    spec = strjoin(unique(labels, "stable"), " ");
+                end
+                text = text + ", " + counted(numel(mine), "branch", "branches") + " with " + spec;
+            end
+            text = text + ".";
+            if state == "cancelled"
+                text = "Cancelled. " + text;
+            end
+            text = strip(text + " " + replaced);
+            if ~isempty(mine) && bitand(obj.Flags, obj.FramedBit) ~= 0
+                text = text + " Branches go on past the slider range of " + press.Free ...
+                    + "; double click the diagram to see all.";
+            end
+            if c.Same > 0
+                text = text + " " + counted(c.Same, one, many) ...
+                    + " found on a branch already drawn (the same within 1e-6), not run again.";
+            end
+            if c.Drawn > 0
+                text = text + " The other branch of " + counted(c.Drawn, "branch point", "branch points") ...
+                    + " is drawn already.";
+            end
+            if c.Over > 0
+                text = text + sprintf(" At most %d %s are followed in one press, and %d more " ...
+                    + "were left out: pick one in the Points list, press Use pick in the Run " ...
+                    + "tab, then Start.", obj.DiagramStarts, many, c.Over);
+            end
+            if c.OverPoints > 0
+                text = text + sprintf(" At most %d branch points are followed in one press, and " ...
+                    + "%d more were left out: click one in the diagram, then press Start.", ...
+                    obj.DiagramBranchPoints, c.OverPoints);
+            end
+            if c.Alone > 0
+                text = text + " The other branch of " + counted(c.Alone, "branch point", "branch points") ...
+                    + " could not be followed from there: click that BP in the diagram, then press Start.";
+            end
+            if ~isempty(press.Failed)
+                text = text + " A run failed, " + strjoin(press.Failed, "; ");
+            end
+            if limit > 0
+                text = text + " " + counted(limit, "branch", "branches") ...
+                    + " stopped at the step limit: raise Steps and press Diagram again.";
+            end
+            if c.Again > 0
+                text = text + " A run that stayed near its start ran again with a larger Hmax.";
+            end
+            advice = unique(advice(advice ~= ""), "stable");
+            text = strjoin([text, reshape(advice, 1, [])], " ");
+            for w = phasecont.app.RunPanel.groupWarnings(warnings).'
+                said = "Warning: " + w;
+                if ~endsWith(w, ".")
+                    said = said + ".";
+                end
+                text = text + " " + said;
+            end
+            obj.Progress = points;
+            obj.setStatus(strip(press.Said + " " + text));
         end
 
         function fillState(obj)
@@ -2541,6 +3007,13 @@ classdef RunPanel < handle
             % A run that was cancelled before its first point (a delay run
             % can be) has nothing to draw, save or export.
             br = br(arrayfun(@(b) ~isempty(b.Alpha), br));
+            kind = "eq";
+            if ~isempty(obj.Pressing)
+                kind = obj.Pressing.Kind;
+            end
+            if kind == "switch"
+                br = obj.keepSwitched(br, state);
+            end
             missed = "";
             reach = obj.Reach;
             obj.Reach = [];
@@ -2569,9 +3042,13 @@ classdef RunPanel < handle
                         again = sprintf("Ran again with Hmax = %.2g, as the first try " ...
                             + "stayed near its start.", held.Hmax);
                     end
-                elseif state ~= "cancelled" && ~obj.Pressing.Stopped && obj.runAgain(br, call)
+                elseif kind == "eq" && state ~= "cancelled" && ~obj.Pressing.Stopped ...
+                        && obj.runAgain(br, call)
                     return
                 end
+            end
+            if again ~= ""
+                obj.Pressing.Count.Again = obj.Pressing.Count.Again + 1;
             end
             obj.keepRun(br, call);
             obj.PickedBranch = 0;
@@ -2580,8 +3057,20 @@ classdef RunPanel < handle
             press = obj.Pressing;
             first = ~isempty(press) && ~isempty(obj.Queue) && state ~= "cancelled";
             replaced = "";
+            % The next run of the press, and the press when it is over and was
+            % more than the two halves from one start.
+            after = [];
+            long = [];
             if ~isempty(obj.Pressing) && (isempty(obj.Queue) || state == "cancelled")
-                replaced = obj.endPress(state == "cancelled");
+                if state ~= "cancelled"
+                    after = obj.pressNext();
+                end
+                if isempty(after)
+                    if obj.pressIsLong()
+                        long = obj.Pressing;
+                    end
+                    replaced = obj.endPress(state == "cancelled");
+                end
             end
             if ~isempty(br) && phasecont.app.RunPanel.isCurveType(br(1).Type)
                 obj.View = obj.viewKeyFor(br(1).Free);
@@ -2603,6 +3092,17 @@ classdef RunPanel < handle
             obj.refreshViews();
             obj.refreshControls();
             obj.drawAll();
+            if ~isempty(after)
+                obj.Queue = [];
+                obj.Earlier = "";
+                obj.goOn(after);
+                return
+            elseif ~isempty(long)
+                obj.Queue = [];
+                obj.Earlier = "";
+                obj.sayPress(long, state, replaced);
+                return
+            end
             if missed == ""
                 said = obj.summary(br, state, call);
             else
@@ -2774,6 +3274,17 @@ classdef RunPanel < handle
                 obj.refreshViews();
                 obj.drawAll();
             end
+            if ~isempty(obj.Pressing) && obj.pressIsLong() && ~obj.Pressing.Stopped ...
+                    && ~isempty(obj.Studio) && isvalid(obj.Studio)
+                % The branches made stay, and the press goes on.
+                obj.noteFailed(err);
+                obj.Studio.setBusy(false);
+                obj.Reach = [];
+                obj.Before = [];
+                obj.refreshControls();
+                obj.goOn(obj.pressNext());
+                return
+            end
             if ~isempty(obj.Pressing)
                 % The branches that stand stay; the next press replaces them.
                 obj.LastPress = struct("Free", obj.Pressing.Free, ...
@@ -2818,6 +3329,11 @@ classdef RunPanel < handle
         function text = runText(obj, points)
             % The status line while a run goes: what runs and how many
             % points have arrived.
+            if ~isempty(obj.Pressing) && obj.Pressing.Note ~= ""
+                text = sprintf("Diagram, %s: %s. Cancel stops the whole Diagram.", ...
+                    obj.Pressing.Note, counted(points, "point", "points"));
+                return
+            end
             if isempty(obj.Seed)
                 from = "the start state";
             elseif obj.Seed.Label == "EP"
@@ -4199,7 +4715,8 @@ classdef RunPanel < handle
             reach = [];
             names = lower(string(call(3:2:end)));
             if ~any(names == "switch") ...
-                    || find(obj.BranchRuns == obj.BranchRuns(hit.Branch), 1) == hit.Branch
+                    || (find(obj.BranchRuns == obj.BranchRuns(hit.Branch), 1) == hit.Branch ...
+                    && br.RunBranch ~= 2)
                 return
             end
             sp = br.Specials(hit.Special);
@@ -4210,39 +4727,12 @@ classdef RunPanel < handle
                 call = cell(1, 0);
                 return
             end
-            i = round((from + sp.Index) / 2);
-            value = sp.P(br.FreeIndex);
-            way = value - br.Alpha(i);
-            % The width of From and To bounds the measure, so that a small
-            % unit of the parameter does not read as standing still.
-            width = Inf;
-            bounds = lastValue(call(3:end), "Bounds");
-            if numel(bounds) == 2 && bounds(2) > bounds(1)
-                width = bounds(2) - bounds(1);
+            [call, reach] = obj.switchAt(br, sp, call, round((from + sp.Index) / 2));
+            if isempty(call)
+                return
             end
-            if abs(way) <= 1e-8 * min(max(1, abs(value)), width)
-                % The parameter stands still: Direction goes by the first
-                % state that moves.
-                du = sp.U(:) - br.U(i, :).';
-                way = du(find(abs(du) > 1e-8 * max(1, max(abs(sp.U))), 1));
-                if isempty(way)
-                    call = cell(1, 0);
-                    return
-                end
-            end
-            p = br.P;
-            p(br.FreeIndex) = br.Alpha(i);
-            start = phasecont.Point("U", br.U(i, :).', "P", p, "Label", "EP", ...
-                "Iterate", br.Iterate, "Model", obj.Model);
-            args = call(3:end);
-            for name = ["Params" "Iterate" "Switch"]
-                args = dropPair(args, name);
-            end
-            args = phasecont.app.RunPanel.mergePairs(args, ...
-                {"Direction", sign(way), "Switch", 'BP1'});
-            call = [{call{1}, start}, args];
             sw = "BP1";
-            reach = struct("Alpha", value, "U", sp.U(:), "Branch", hit.Branch);
+            reach.Branch = hit.Branch;
         end
 
         function fillFromCall(obj, call)
