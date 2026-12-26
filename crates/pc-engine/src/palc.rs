@@ -953,6 +953,8 @@ pub(crate) fn run_branch_with(
     let mut points = vec![first];
     let mut specials = Vec::new();
     let (lo, hi) = opts.bounds;
+    // The point from which jumps are taken after all, told of once a step got on from it.
+    let mut jumps_from = None;
     let stop = 'run: {
         if let Err(e) = p.accept(&x) {
             break 'run classify(e);
@@ -991,12 +993,7 @@ pub(crate) fn run_branch_with(
             }
             if h < opts.hmin {
                 if let Some(refused) = jump_refused.take() {
-                    warnings.push(format!(
-                        "{JUMP_WARNING} near point {}, and no shorter step got on, so the run may \
-                         have jumped to another part of the curve; check the points there with a \
-                         smaller Hmin, or with the states in larger units",
-                        points.len() - 1
-                    ));
+                    jumps_from = Some(points.len() - 1);
                     take_jumps = true;
                     h = refused;
                     continue;
@@ -1272,6 +1269,13 @@ pub(crate) fn run_branch_with(
             }
         }
     };
+    if let Some(k) = jumps_from.filter(|&k| points.len() > k + 1) {
+        warnings.push(format!(
+            "{JUMP_WARNING} near point {k}, and no shorter step got on, so the run may have \
+             jumped to another part of the curve; check the points there with a smaller Hmin, \
+             or with the states in larger units"
+        ));
+    }
     // A caller of the C interface reads the warnings, not the text of the stop.
     if let StopReason::Error(EngineError::BadProblem(m)) = &stop
         && (m == NO_STEP_MEMORY || m == NO_POINT_MEMORY)
