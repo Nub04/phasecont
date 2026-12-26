@@ -3874,7 +3874,7 @@ classdef PhasePlane < handle
             slice = app.Slice;
             params = app.Params;
             app.Slice = app.modelStart();
-            app.Params = m.ParameterValues;
+            app.Params = m.FileValues;
             window = app.defaultWindow(app.XIndex, app.YIndex);
             app.Slice = slice;
             app.Params = params;
@@ -3901,7 +3901,9 @@ classdef PhasePlane < handle
                         "from", num2cell(rows.Ranges(:, 1)), "to", num2cell(rows.Ranges(:, 2)));
                 end
             end
-            if ~isequal(app.Params, m.ParameterValues)
+            % The values of the file, not those of the model: a copy made by
+            % withParams holds others, and a session stores only the text.
+            if ~isequal(app.Params, m.FileValues)
                 f.parameters = struct("names", {cellstr(reshape(m.Parameters, 1, []))}, ...
                     "values", reshape(app.Params, 1, []));
             end

@@ -14,6 +14,15 @@
     {"name": "Tol", "kind": "namevalue"},
     {"name": "Parent", "kind": "namevalue"}
   ]},
+  "phasecont.Model.jacobian": {"inputs": [
+    {"name": "obj", "kind": "required", "type": "phasecont.Model"},
+    {"name": "x", "kind": "required"},
+    {"name": "p", "kind": "ordered"}
+  ]},
+  "phasecont.Model.withParams": {"inputs": [
+    {"name": "obj", "kind": "required", "type": "phasecont.Model"},
+    {"name": "p", "kind": "required"}
+  ]},
   "phasecont.Branch.toTable": {"inputs": [
     {"name": "br", "kind": "required", "type": "phasecont.Branch"}
   ]},

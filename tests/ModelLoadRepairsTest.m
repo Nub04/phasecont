@@ -405,7 +405,8 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
             text = string(fileread(file));
             keys_ = string(regexp(text, '"(phasecont[\w.]*)"\s*:', "tokens"));
             % Methods without an option have a row too, for their arguments.
-            plain = ["phasecont.Branch.toTable" "phasecont.Trajectory.toTable"];
+            plain = ["phasecont.Branch.toTable" "phasecont.Model.jacobian" ...
+                "phasecont.Model.withParams" "phasecont.Trajectory.toTable"];
             testCase.verifyEmpty(setdiff(plain, keys_));
             testCase.verifyEqual(sort(setdiff(reshape(keys_, 1, []), plain)), ...
                 sort(string(want.keys)));
