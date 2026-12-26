@@ -91,6 +91,32 @@ classdef StudioHandRunTest < matlab.unittest.TestCase
             testCase.verifyNotEqual(ax.XLim, moved);
         end
 
+        function theDiagramMovesWhileARunGoes(testCase)
+            st = testCase.open(testCase.Hopf, "on");
+            testCase.diagram(st);
+            ax = testCase.diagramAxes(st);
+            r = st.Runner;
+            st.Plane.selectPoint(1);
+            r.setBounds([-1e6 1e6]);
+            r.setMore("Hmax = 0.001, H0 = 0.001");
+            r.setSteps(5000000);
+            r.start();
+            testCase.addTeardown(@() r.cancel());
+            testCase.assertTrue(st.Busy);
+            xl = ax.XLim;
+            st.Figure.SelectionType = "alt";
+            ax.ButtonDownFcn(ax, struct());
+            testCase.assertNotEmpty(st.Figure.WindowButtonMotionFcn);
+            st.Plane.panTo([40 20]);
+            testCase.verifyLessThan(ax.XLim(1), xl(1));
+            st.Figure.WindowButtonUpFcn(st.Figure, struct());
+            testCase.verifyEmpty(st.Figure.WindowButtonMotionFcn);
+            % The window of the plane stays as it is during a run.
+            testCase.verifyTrue(st.Busy);
+            st.Plane.panAxes(st.Plane.Axes);
+            testCase.verifyEmpty(st.Figure.WindowButtonMotionFcn);
+        end
+
         function aChangeOfThemeKeepsTheZoomOfTheDiagram(testCase)
             st = testCase.hopfDiagram();
             ax = testCase.diagramAxes(st);

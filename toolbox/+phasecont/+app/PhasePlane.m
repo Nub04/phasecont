@@ -7726,13 +7726,15 @@ classdef PhasePlane < handle
         function startPan(app, ax)
             % Move the window with the pointer until the release; or the
             % limits of AX, another axes, which changes no window.
-            if app.jobBusy()
-                return
-            end
             if nargin < 2
                 ax = app.Axes;
             end
             plane = isequal(ax, app.Axes);
+            % The plane's window stays as it is while a run goes; the
+            % diagram may be moved then, as the wheel zooms it.
+            if plane && app.jobBusy()
+                return
+            end
             ip = ax.InnerPosition;
             if any(ip(3:4) < 50)
                 ip(3:4) = [400 400];
