@@ -949,11 +949,12 @@ classdef RunPanel < handle
         end
 
         function refreshTheme(obj)
-            % Draw again with the colors of the theme the figure shows.
+            % Draw again with the colors of the theme the figure shows; a
+            % zoom or pan of the diagram stays.
             if isscalar(obj.Model) && ~isvalid(obj.Model)
                 return
             end
-            obj.drawAll();
+            obj.drawAll(obj.userLimits());
         end
 
         function delete(obj)

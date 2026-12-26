@@ -91,6 +91,19 @@ classdef StudioHandRunTest < matlab.unittest.TestCase
             testCase.verifyNotEqual(ax.XLim, moved);
         end
 
+        function aChangeOfThemeKeepsTheZoomOfTheDiagram(testCase)
+            st = testCase.hopfDiagram();
+            ax = testCase.diagramAxes(st);
+            xl = ax.XLim / 2;
+            yl = ax.YLim / 2;
+            ax.XLim = xl;
+            ax.YLim = yl;
+            st.setTheme("dark");
+            testCase.verifyEqual([ax.XLim ax.YLim], [xl yl]);
+            st.setTheme("light");
+            testCase.verifyEqual([ax.XLim ax.YLim], [xl yl]);
+        end
+
         function aSecondClickOnAJoinedLabelTakesTheOtherPoint(testCase)
             st = testCase.open(testCase.Rossler);
             r = st.Runner;
