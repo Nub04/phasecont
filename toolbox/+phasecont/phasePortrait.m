@@ -142,7 +142,7 @@ note = otherVariables(m, app.Slice, plotted);
 fig = app.plainCopy();
 try
     ax = findobj(fig, "Type", "axes");
-    if note ~= ""
+    if ~isempty(note)
         ax.Title.String = [cellstr(ax.Title.String); cellstr(note)];
     end
     fig.Name = "PhaseCont phase portrait";
@@ -204,25 +204,22 @@ end
 end
 
 function text = otherVariables(m, slice, plotted)
-% What the title says when not every variable is on an axis, and when the
-% model uses t.
+% The title lines that say what is held when not every variable is on an
+% axis, and that a model uses t. No line is too long for the figure.
 text = strings(0, 1);
 off = setdiff(1:numel(m.Variables), plotted, "stable");
 if ~isempty(off)
-    shown = off(1:min(numel(off), 4));
-    held = strjoin(m.Variables(shown) + " = " + compose("%.4g", slice(shown)).', ", ");
-    if numel(off) > numel(shown)
-        held = held + " and " + (numel(off) - numel(shown)) + " more at their initial values";
+    held = phasecont.internal.shortList( ...
+        m.Variables(off) + " = " + compose("%.4g", slice(off)).');
+    plane = "Plane of " + strjoin(m.Variables(plotted), ", ");
+    if strlength(plane) + strlength(held) <= 80
+        text = plane + "; " + held;
+    else
+        text = [plane; "with " + held];
     end
-    text = "Plane of " + strjoin(m.Variables(plotted), ", ") + "; " + held ...
-        + " at each start and in the field and nullclines";
+    text(end+1, 1) = "held at the initial values, at each start and in the field and nullclines";
 end
 if ~m.Autonomous
     text(end+1, 1) = "The model uses t: runs from t = 0, no field or nullclines";
-end
-if isempty(text)
-    text = "";
-else
-    text = strjoin(text, ". ");
 end
 end

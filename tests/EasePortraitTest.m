@@ -166,6 +166,21 @@ classdef EasePortraitTest < matlab.unittest.TestCase
             testCase.verifyWarning(@() phasecont.phasePortrait(m, ...
                 Start = [1 1], T = 2), "phasecont:portrait:stoppedEarly");
         end
+        function theTitleForHeldVariablesFitsTheFigure(testCase)
+            body = "par k=1";
+            for k = 1:20
+                body = body + newline + "state" + k + "'=-k*state" + k;
+            end
+            m = testCase.model(body);
+            fig = phasecont.phasePortrait(m);
+            ax = findobj(fig, "Type", "axes");
+            lines = string(ax.Title.String);
+            held = find(contains(lines, "Plane of"), 1);
+            testCase.assertNotEmpty(held);
+            testCase.verifyLessThanOrEqual(max(strlength(lines(held:end))), 85);
+            testCase.verifySubstring(join(lines, " "), " more");
+            testCase.verifySubstring(join(lines, " "), "initial values");
+        end
     end
 
     methods
