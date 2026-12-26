@@ -754,17 +754,21 @@ classdef Studio < handle
         % The calls below are for the panel classes, which build themselves
         % into the containers of this window.
 
-        function pp = openEdited(app, m, fresh)
+        function pp = openEdited(app, m, fresh, values)
             % PP = openEdited(app, M, FRESH) is openModel for the model
             % editor. When M has the variables and the kind of the model of
             % the plane, and FRESH is false (M is not a file just opened),
             % the new plane keeps what is shown and computes the runs again.
+            % With VALUES true, M has the equations of the model of the plane:
+            % then that plane stays and takes M, and only the panels that hold
+            % results of the old values are built again.
             % Else the runs of the old model are removed, as by openModel,
             % and the new plane takes its opening picture.
             arguments
                 app (1,1) phasecont.app.Studio
                 m (1,1) phasecont.Model
                 fresh (1,1) logical
+                values (1,1) logical = false
             end
             app.requireWindow();
             app.requireIdle();
@@ -779,8 +783,16 @@ classdef Studio < handle
                         boxes{k} = panels{k}.boxState();
                     end
                 end
-                pp = app.replacePlane(m);
-                pp.takeEditState(state);
+                if values
+                    pp = old;
+                    pp.takeValues(m, state);
+                    if isvalid(app) && isvalid(pp)
+                        app.show("Plane");
+                    end
+                else
+                    pp = app.replacePlane(m);
+                    pp.takeEditState(state);
+                end
                 if isvalid(app) && isvalid(pp)
                     pp.restartNames();
                 end

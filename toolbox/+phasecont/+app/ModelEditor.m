@@ -126,6 +126,10 @@ classdef ModelEditor < handle
         % What the Equations boxes and the Table tab held at the last check
         % that built them: text or rows that differ never built.
         Built (1,1) struct = struct("Equations", [], "Table", [])
+        % What the boxes held when the check of a gesture that runs now
+        % began, "" when none runs, and whether one more is asked for.
+        Checking (1,1) string = ""
+        CheckAgain (1,1) logical = false
     end
 
     properties (Constant, Access = private)
@@ -479,13 +483,15 @@ classdef ModelEditor < handle
                 return
             end
             shared = true;
-            if byUser && app.holdsUnsaved()
-                now = app.Studio.Model;
-                if ~isempty(now) && isvalid(now) && now.Source == m.Source
-                    % The same text is the same model: nothing to replace.
-                    m = now;
+            if byUser
+                % The text of the model that the plane shows is that
+                % model: nothing is to be built for it.
+                held = app.standing(m.Source);
+                unsaved = app.holdsUnsaved();
+                if ~isempty(held) && (unsaved || ~app.FilePending)
+                    m = held;
                     shared = false;
-                elseif ~app.mayReplace()
+                elseif unsaved && ~app.mayReplace()
                     app.Diagnostics = struct("Line", NaN, "Column", NaN, ...
                         "Message", "Not in use yet: the diagram holds unsaved " ...
                         + "branches. Save the session, then press Check.", "Id", "");
@@ -548,7 +554,7 @@ classdef ModelEditor < handle
             status = status + caseNote(app.formulaNames(), [m.Variables m.Parameters]);
             app.setStatus(status);
             if shared
-                app.shareModel(m);
+                app.shareModel(m, byUser);
             end
             ok = true;
         end
@@ -1125,7 +1131,22 @@ classdef ModelEditor < handle
             app.Ui = ui;
         end
 
-        function shareModel(app, m)
+        function m = standing(app, source)
+            % The model of the window when the plane shows it and its text
+            % is SOURCE, else empty.
+            m = phasecont.Model.empty;
+            st = app.Studio;
+            if isempty(st) || ~isvalid(st) || isempty(st.Model) ...
+                    || ~isvalid(st.Model) || st.Model.Source ~= source
+                return
+            end
+            p = st.Plane;
+            if ~isempty(p) && isvalid(p) && isvalid(p.Model) && p.Model == st.Model
+                m = st.Model;
+            end
+        end
+
+        function shareModel(app, m, byUser)
             % A model that builds is the model of the whole window. When the
             % Studio has the plane live, the plane opens on it.
             st = app.Studio;
@@ -1136,8 +1157,34 @@ classdef ModelEditor < handle
                 st.setModel(m);
                 return
             end
+            % A gesture that changes only values leaves the plane standing.
+            p = st.Plane;
+            values = byUser && ~app.Fresh && ~isempty(p) && isvalid(p) && isvalid(p.Model) ...
+                && ~m.IsDelay && ~p.Model.IsDelay ...
+                && textShape(p.Model.Source) == textShape(m.Source);
+            % Say at once that the window is at work: the plane takes
+            % seconds to build.
+            said = "Building the plane for the model...";
+            if values
+                said = "Computing with the new values...";
+            end
+            st.setStatus(said);
+            fig = st.Figure;
+            was = fig.Pointer;
+            fig.Pointer = "watch";
+            back = onCleanup(@() pointerBack(fig, was));
+            % Paint the sign before the work starts. A hidden window has
+            % nothing to paint, and drawnow can hang in one without a model.
+            if logical(fig.Visible)
+                drawnow;
+            end
+            % A callback that the drawnow ran can have closed the window or
+            % taken another model.
+            if ~isvalid(app) || ~isvalid(st) || ~isequal(app.Model, m)
+                return
+            end
             try
-                st.openEdited(m, app.Fresh);
+                st.openEdited(m, app.Fresh, values);
                 app.Fresh = false;
             catch err
                 % A callback of a run can have closed the window.
@@ -1180,11 +1227,47 @@ classdef ModelEditor < handle
         end
 
         function onTextEdited(app)
-            app.guard(@() app.checkTab(true));
+            app.guard(@() app.checkGesture());
         end
 
         function onCheck(app)
-            app.guard(@() app.checkTab(true));
+            app.guard(@() app.checkGesture());
+        end
+
+        function checkGesture(app)
+            % The check of the button or of an edited box. One that comes
+            % while it runs (a press taken up during its drawnow or under
+            % its question) is done after it, and only when the boxes then
+            % held something that it had not read.
+            if app.Checking ~= ""
+                app.CheckAgain = app.CheckAgain || app.Checking ~= app.boxText();
+                return
+            end
+            done = onCleanup(@() app.checkDone());
+            again = true;
+            while again
+                app.CheckAgain = false;
+                app.Checking = app.boxText();
+                app.checkTab(true);
+                again = isvalid(app) && app.CheckAgain;
+            end
+        end
+
+        function checkDone(app)
+            if isvalid(app)
+                app.Checking = "";
+                app.CheckAgain = false;
+            end
+        end
+
+        function text = boxText(app)
+            % What the tab that shows holds, as one string.
+            if app.Tab == "Source"
+                held = app.lines(app.Ui.Src);
+            else
+                held = app.tabContent(app.Tab);
+            end
+            text = app.Tab + newline + string(jsonencode(held));
         end
 
         function tf = holdsUnsaved(app)
@@ -1412,6 +1495,22 @@ classdef ModelEditor < handle
             app.guard(@() app.saveOde(fullfile(d, f)));
         end
     end
+end
+
+function key = textShape(source)
+% The .ode text without the values of its par, init and x(0) lines. Two
+% texts with one key have the same equations and differ only in values.
+lines = strtrim(splitlines(string(source)));
+at = ~cellfun(@isempty, regexpi(cellstr(lines), ...
+    '^((p|par|param|params|parameter|i|in|init)\s|[A-Za-z_]\w*\(0\)\s*=)', "once"));
+lines(at) = regexprep(lines(at), '=\s*[^\s,;]+', '=');
+key = strjoin(lines, newline);
+end
+
+function pointerBack(fig, was)
+if isvalid(fig)
+    fig.Pointer = was;
+end
 end
 
 function index = mapIndex(lines)

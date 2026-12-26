@@ -68,6 +68,122 @@ classdef StudioHandTest < matlab.unittest.TestCase
             end
             s = sort(s);
         end
+
+        function st = typedStudio(testCase)
+            % A window with a model typed into its boxes and checked.
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+            st.Editor.setEquations(["x' = y"; "y' = a*x - b*y - x^3"]);
+            st.Editor.setParameters("a = 2" + newline + "b = 1");
+            st.Editor.setInitial("x = 0.5" + newline + "y = 0.5");
+            testCase.pressCheck(st);
+            testCase.assertNotEmpty(st.Plane);
+        end
+
+        function pressCheck(~, st)
+            b = findobj(st.Panels.Model, "Type", "uibutton", "Text", "Check");
+            b.ButtonPushedFcn(b, struct());
+        end
+
+        function typeBox(testCase, st, tag, text)
+            box = testCase.one(st, tag);
+            box.Value = cellstr(splitlines(strjoin(string(text), newline)));
+            box.ValueChangedFcn(box, struct());
+        end
+
+        function v = drawn(~, p)
+            % The sorted coordinates of every line and arrow of the plane.
+            h = [findobj(p.Axes, "Type", "line"); findobj(p.Axes, "Type", "quiver")];
+            v = zeros(0, 1);
+            for k = 1:numel(h)
+                v = [v; h(k).XData(:); h(k).YData(:)]; %#ok<AGROW>
+            end
+            v = sort(v(isfinite(v)));
+        end
+
+        function t = tables(~, st)
+            % The tables of the plane, without the boxes of the editor.
+            tags = "pc-auto-table";
+            t = cell(1, 0);
+            h = findobj(st.Panels.Parameters, "Type", "uitable");
+            h = [h; findobj(st.Figure, "Tag", tags(1))];
+            for k = 1:numel(h)
+                t{end+1} = h(k).Data; %#ok<AGROW>
+            end
+        end
+
+        function resize(~, st, w, h)
+            % A hidden window lays out in passes: wait until it stops.
+            st.Figure.Position = [20 40 w h];
+            st.applyLayout();
+            drawnow;
+            last = NaN;
+            for k = 1:30
+                pause(0.1);
+                drawnow;
+                c = findobj(st.Figure, "Tag", "pc-plane-tabs");
+                now_ = getpixelposition(c, true);
+                if k > 3 && isequal(now_, last)
+                    break
+                end
+                last = now_;
+            end
+        end
+
+        function note(~, seen, key, value)
+            list = seen(char(key));
+            value = string(value);
+            if isempty(list) || list(end) ~= value
+                seen(char(key)) = [list value]; %#ok<NASGU>
+            end
+        end
+
+
+        function watch(testCase, st, seen)
+            testCase.note(seen, "pointer", st.Figure.Pointer);
+            if string(st.Figure.Pointer) == "watch"
+                testCase.note(seen, "status", st.Status);
+            end
+        end
+
+        function pressOnce(testCase, st, seen)
+            if string(st.Figure.Pointer) == "watch"
+                seen('built') = seen('built') + 1;
+                if seen('n') == 0
+                    seen('n') = 1;
+                    testCase.pressCheck(st);
+                end
+            end
+        end
+
+        function yes = pressUnder(testCase, st, ed, seen)
+            % The Check button, pressed while the question is open.
+            seen('n') = seen('n') + 1;
+            if seen('n') == 1
+                testCase.pressCheck(st);
+                d = ed.Diagnostics;
+                if ~isempty(d)
+                    seen('said') = char(strjoin(string({d.Message}), " "));
+                end
+            end
+            yes = false;
+        end
+
+        function yes = refuse(~, seen, message)
+            seen('n') = seen('n') + 1;
+            seen('said') = char(message);
+            yes = false;
+        end
+
+        function varargout = noFile(~, seen)
+            seen('n') = seen('n') + 1; %#ok<NASGU>
+            varargout = {0, 0};
+        end
+
+        function st = freshStudio(testCase)
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+        end
     end
 
     methods (Test)
@@ -263,6 +379,92 @@ classdef StudioHandTest < matlab.unittest.TestCase
                 "The model has delay terms, so the plane runs nothing for it: " ...
                 + "start runs in the Run tab.");
         end
+
+        % ---- a Check of the model that stands ----
+
+        function aCheckOfTheSameTextKeepsThePlane(testCase)
+            st = testCase.typedStudio();
+            p = st.Plane;
+            p.clickAt(-0.5, -0.5);
+            testCase.pressCheck(st);
+            testCase.assertTrue(isvalid(p), "the plane was built again");
+            testCase.verifySameHandle(st.Plane, p);
+            testCase.verifyNumElements(p.Items, 2);
+            testCase.verifySameHandle(st.Model, st.Editor.Model);
+        end
+
+        function newValuesFromABoxKeepThePlaneAsARebuildWouldLeaveIt(testCase)
+            st = testCase.typedStudio();
+            other = testCase.typedStudio();
+            for s = [st other]
+                s.Plane.clickAt(-0.5, -0.5);
+                s.Plane.setParameter("b", 1.5);
+                s.Plane.clickAt(1, -1);
+            end
+            p = st.Plane;
+            % The window of the button keeps its plane; a script's check()
+            % builds a new one. Both must show the same.
+            testCase.typeBox(st, "pc-editor-par", "a = 3" + newline + "b = 1");
+            testCase.typeBox(st, "pc-editor-ini", "x = 0.25" + newline + "y = 0.5");
+            other.Editor.setParameters("a = 3" + newline + "b = 1");
+            testCase.verifyTrue(other.Editor.check());
+            other.Editor.setInitial("x = 0.25" + newline + "y = 0.5");
+            testCase.verifyTrue(other.Editor.check());
+            testCase.assertTrue(isvalid(p), "the plane was built again");
+            testCase.verifySameHandle(st.Plane, p);
+            testCase.verifySameHandle(p.Model, st.Editor.Model);
+            q = other.Plane;
+            testCase.verifyEqual(p.Params, q.Params);
+            testCase.verifyEqual(p.Params, [3; 1.5], "the moved value stays");
+            testCase.verifyEqual(p.Slice, q.Slice);
+            testCase.verifyEqual(p.Window, q.Window, AbsTol = 1e-12);
+            testCase.verifyEqual(testCase.drawn(p), testCase.drawn(q), AbsTol = 1e-9);
+            testCase.verifyEqual(testCase.tables(st), testCase.tables(other));
+            testCase.verifyEqual(testCase.pointNames(st), testCase.pointNames(other));
+            testCase.verifyEqual(cellfun(@(c) c.P(1), p.Items), 3 * ones(1, numel(p.Items)));
+            testCase.verifySubstring(st.Status, "Computed " + numel(p.Items) + " trajector");
+            testCase.push(st, "pc-btn-reset");
+            testCase.push(other, "pc-btn-reset");
+            testCase.verifyEqual(st.Plane.Params, [3; 1]);
+            testCase.verifyEqual(st.Plane.Params, other.Plane.Params);
+            testCase.verifyEqual(st.Plane.Slice, other.Plane.Slice);
+            testCase.verifyEqual(testCase.drawn(st.Plane), testCase.drawn(other.Plane), AbsTol = 1e-9);
+        end
+
+        function aChangedEquationBuildsThePlaneOnce(testCase)
+            st = testCase.typedStudio();
+            first = st.Plane;
+            testCase.typeBox(st, "pc-editor-eq", ["x' = y"; "y' = a*x - b*y - x^5"]);
+            second = st.Plane;
+            testCase.verifyNotEqual(second, first);
+            testCase.pressCheck(st);
+            testCase.assertTrue(isvalid(second), "the Check built it a second time");
+            testCase.verifySameHandle(st.Plane, second);
+        end
+
+        function theWindowSaysItIsBusyWhileThePlaneIsBuilt(testCase)
+            st = testCase.typedStudio();
+            seen = containers.Map({'pointer', 'status'}, {strings(1, 0), strings(1, 0)});
+            a = addlistener(st.Figure, "Pointer", "PostSet", @(~, ~) testCase.watch(st, seen));
+            testCase.addTeardown(@() delete(a));
+            testCase.typeBox(st, "pc-editor-eq", ["x' = y"; "y' = a*x - b*y - x^5"]);
+            testCase.verifyEqual(seen('pointer'), ["watch" "arrow"]);
+            said = seen('status');
+            testCase.assertNotEmpty(said);
+            testCase.verifySubstring(said(1), "Building");
+            testCase.verifyFalse(contains(st.Status, "Building"), st.Status);
+        end
+
+        function aCheckPressedWhileOneRunsDoesNotRunAgain(testCase)
+            st = testCase.typedStudio();
+            seen = containers.Map({'n', 'built'}, {0, 0});
+            a = addlistener(st.Figure, "Pointer", "PostSet", @(~, ~) testCase.pressOnce(st, seen));
+            testCase.addTeardown(@() delete(a));
+            testCase.typeBox(st, "pc-editor-eq", ["x' = y"; "y' = a*x - b*y - x^5"]);
+            testCase.assertEqual(seen('n'), 1, "the Check button was pressed during the build");
+            testCase.verifyEqual(seen('built'), 1);
+        end
+
     end
 end
 

@@ -6351,6 +6351,41 @@ classdef PhasePlane < handle
             end
         end
 
+        function takeValues(app, m, s)
+            % The plane stays for M, which has the equations of its model and
+            % other values. What a new plane takes from the model is taken
+            % again, and S, the editState from before, goes on top as on a
+            % new plane.
+            app.requireStudioIdle();
+            old = app.Model;
+            owned = app.OwnsModel;
+            app.Model = m;
+            app.OwnsModel = false;
+            app.Generation = app.Generation + 1;
+            app.Items = cell(1, 0);
+            app.InitialRuns = cell(1, 0);
+            app.OpeningRuns = cell(1, 0);
+            app.ColorRuns = cell(1, 0);
+            app.ColorSlots = zeros(1, 0);
+            app.OpeningSlot = 0;
+            app.SelectedIndex = 0;
+            app.First3D = struct("Index", 0, "Range", [0 0]);
+            app.Marks = uint8(0);
+            app.SessionRows = [];
+            app.Studio.setModel(m);
+            app.resetToModel();
+            app.refreshControls();
+            app.redraw();
+            % The diagram and the results of the old values go, as with a
+            % new plane.
+            app.Studio.attachRunner();
+            if owned && isvalid(old) && old ~= m
+                delete(old);
+            end
+            app.keepOpened();
+            app.takeEditState(s);
+        end
+
         function takeEditState(app, s)
             % Put S, the editState of the plane this one replaces, onto the
             % plane of the edited model, and compute its runs again. A value
