@@ -173,10 +173,10 @@ classdef Studio < handle
         SettingsOpen (1,1) logical = false
         % The estimated pixel width of the column of the plot tabs.
         PlotWidth (1,1) double = 600
-        % The case bar (a phasecont.app.CaseBar) and the height of the slider
-        % rows above it.
         % What the status line said before it said that the window is small.
         StatusBefore (1,1) string = ""
+        % The case bar (a phasecont.app.CaseBar) and the height of the slider
+        % rows above it.
         CaseBar = []
         SliderHeight (1,1) double = 0
         % The controls that setBusy disabled, and their old Enable values.
