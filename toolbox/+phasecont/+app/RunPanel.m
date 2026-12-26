@@ -3836,8 +3836,10 @@ classdef RunPanel < handle
             if ~obj.Model.IsDelay
                 words = ["unstable" "stable"];
                 if neutralCycle(br.Eigenvalues(k, :))
-                    text = text + ", neutral to rounding: this cycle is one of a " ...
-                        + "family, so stable or unstable cannot be told";
+                    % So on a family of cycles, and on a lone cycle that
+                    % attracts very weakly: the words claim neither.
+                    text = text + ", neutral to rounding: a second multiplier is at 1, " ...
+                        + "so stable or unstable cannot be told";
                 else
                     text = text + ", " + words(1 + br.Stable(k));
                 end

@@ -491,7 +491,7 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
         end
 
         function aNeutralCycleIsNotCalledStableOrUnstable(testCase)
-            said = "neutral to rounding: this cycle is one of a family, " ...
+            said = "neutral to rounding: a second multiplier is at 1, " ...
                 + "so stable or unstable cannot be told.";
             [st, r] = testCase.cycleBranch(testCase.VdP, "mu", [-0.5 0.5], 30);
             for i = [2 10 25]
@@ -505,6 +505,16 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
                 r.pickPoint(numel(r.Branches), i);
                 testCase.verifySubstring(st.Status, said, "pendulum point " + i);
             end
+        end
+
+        function aNeutralToRoundingCycleIsNotCalledOneOfAFamily(testCase)
+            % The first cycles of a very flat Hopf point: each one is stable
+            % and alone, with a multiplier that rounding cannot tell from 1.
+            [st, r] = testCase.cycleBranch(["par mu=-0.5"; "x'=mu*x-y-x*(x^2+y^2)^3"; ...
+                "y'=x+mu*y-y*(x^2+y^2)^3"], "mu", [-0.5 0.5], 10);
+            r.pickPoint(numel(r.Branches), 2);
+            testCase.verifySubstring(st.Status, "cannot be told");
+            testCase.verifyFalse(contains(st.Status, "family"), st.Status);
         end
 
         function aWeaklyStableCycleKeepsItsWord(testCase)
