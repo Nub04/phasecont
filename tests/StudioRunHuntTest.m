@@ -214,6 +214,14 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
             testCase.verifyEmpty(testCase.one(st, "pc-run-switch").Value);
             seed = testCase.one(st, "pc-run-seed");
             testCase.verifyFalse(contains(string(seed.Text), "switch"), string(seed.Text));
+            % At the value of the point itself no run starts, so the
+            % advice says to leave it, and following it gives the branch.
+            testCase.verifySubstring(st.Status, "set r a little above or below");
+            st.Plane.setParameter("r", 0.3);
+            r.setState([0.5 0]);
+            testCase.runIt(r);
+            testCase.assertNumElements(r.Branches, 2, st.Status);
+            testCase.verifyEqual(r.Branches{2}.U(1, :), [sqrt(0.3) 0], AbsTol = 1e-8);
         end
 
         % ---- the Switch box after a click ----

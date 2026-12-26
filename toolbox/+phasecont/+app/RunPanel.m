@@ -3729,8 +3729,10 @@ classdef RunPanel < handle
                 note = "";
                 if special
                     if label == "BP" && obj.Model.IsDelay
+                        % No run starts at the value of the point itself.
                         msg = msg + " BP point: a delay model has no switch here. To follow " ...
-                            + "the other branch, type a State near it and press Start.";
+                            + "the other branch, set " + br.Free + " a little above or below this " ...
+                            + "value, type a State near that branch and press Start.";
                     else
                         msg = msg + " " + label + " point: no run starts from it.";
                     end
