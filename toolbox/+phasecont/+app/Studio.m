@@ -75,8 +75,9 @@ classdef Studio < handle
     % screen has no room for it with its title bar. In a window narrower than about 1450 pixels the right
     % column (Diagram, Run, Ensemble, Fit) is a tab named "Diagram and runs"
     % next to Workspace, so the plane keeps most of the width; LayoutMode is
-    % "wide" or "narrow". applyLayout sets the columns from the window size
-    % and runs when the window is resized.
+    % "wide" or "narrow". In a window narrower still, the Points column and
+    % then the Model column are tabs as well. applyLayout sets the columns
+    % from the window size and runs when the window is resized.
     %
     % Sessions. openSession(file) and saveSession(file) load and save the
     % session of the phase plane, with the branches of the diagram; the
@@ -98,6 +99,17 @@ classdef Studio < handle
     end
 
     % A window is of its session: none of it is saved with the object.
+    properties (Constant, Access = private)
+        % A narrow window folds a column beside the plane into a tab of
+        % its own when the plane would get less than this many pixels.
+        PlaneLeast = 450
+        % The bits of the folded columns.
+        SideFold = uint8(1)
+        LeftFold = uint8(2)
+        % Under this width or height, in pixels, not everything fits.
+        SmallestSize = [540 440]
+    end
+
     properties (SetAccess = private, Transient)
         Figure {mustBeA(Figure, "matlab.ui.Figure"), mustBeScalarOrEmpty} = matlab.ui.Figure.empty
         Theme (1,1) string = "auto"
@@ -163,6 +175,8 @@ classdef Studio < handle
         PlotWidth (1,1) double = 600
         % The case bar (a phasecont.app.CaseBar) and the height of the slider
         % rows above it.
+        % What the status line said before it said that the window is small.
+        StatusBefore (1,1) string = ""
         CaseBar = []
         SliderHeight (1,1) double = 0
         % The controls that setBusy disabled, and their old Enable values.
@@ -501,7 +515,10 @@ classdef Studio < handle
             % the window. When the plane would get less than MinAxesWidth
             % pixels, the right column (Diagram, Run, Ensemble, Fit) moves
             % into the tab "Diagram and runs" next to Workspace, and the
-            % left column and the plane controls get narrower. The window
+            % left column and the plane controls get narrower. When the plane
+            % would still be narrower than PlaneLeast pixels, the column beside
+            % it (T-D, closed orbits, Points) moves into the tab "Points" and
+            % then the Model column into the tab "Model". The window
             % calls this when it is resized; a test that sets Position
             % calls it too.
             if isempty(app.Figure) || ~isvalid(app.Figure) || ~isfield(app.Ui, "Main")
@@ -532,34 +549,23 @@ classdef Studio < handle
             app.LayoutMode = mode;
             app.Side = side;
             app.fitToolbar(w);
+            live = ~isempty(app.Plane) && isvalid(app.Plane);
+            open = live && app.SettingsOpen;
+            % A narrow window folds the columns beside the plane into tabs,
+            % first the one on its right, then the one on its left.
+            fold = uint8(0);
             if mode == "narrow"
-                if ui.RightCol.Parent ~= ui.DiagTab
-                    latex = ui.ViewTabs.SelectedTab == app.Panels.LaTeX;
-                    ui.DiagTab.Parent = ui.ViewTabs;
-                    ui.ViewTabs.Children = ui.ViewTabs.Children( ...
-                        [find(ui.ViewTabs.Children == ui.WorkTab), ...
-                        find(ui.ViewTabs.Children == ui.DiagTab), ...
-                        find(ui.ViewTabs.Children == app.Panels.LaTeX)]);
-                    ui.RightCol.Parent = ui.DiagTab;
-                    if latex
-                        % MATLAB moves the selection at its next drawnow
-                        % after the tabs are reordered.
-                        drawnow;
-                        if ~isvalid(app) || ~isvalid(app.Figure)
-                            return
-                        end
-                        ui.ViewTabs.SelectedTab = app.Panels.LaTeX;
-                    end
+                if w - left - 3 * gap - column < app.PlaneLeast
+                    fold = app.SideFold;
                 end
-            elseif ui.RightCol.Parent ~= ui.Main
-                % The diagram stands beside the plane again; the tab that
-                % goes must not hand the view to the LaTeX tab.
-                if ui.ViewTabs.SelectedTab == ui.DiagTab
-                    ui.ViewTabs.SelectedTab = ui.WorkTab;
+                if w - left - 2 * gap - side * open < app.PlaneLeast
+                    fold = bitor(fold, app.LeftFold);
+                    left = 0;
                 end
-                ui.RightCol.Parent = ui.Main;
-                ui.RightCol.Layout.Column = 3;
-                ui.DiagTab.Parent = [];
+            end
+            app.placeColumns(mode == "narrow", fold);
+            if ~isvalid(app) || ~isvalid(app.Figure)
+                return
             end
             ui.Main.ColumnWidth = {left, "1x", right};
             h = pos(4);
@@ -571,8 +577,6 @@ classdef Studio < handle
             % In a narrow and low window the run tabs stand beside the
             % diagram, so that the diagram keeps its height.
             app.fitRightColumn(mode == "narrow" && h < 800, w);
-            live = ~isempty(app.Plane) && isvalid(app.Plane);
-            open = live && app.SettingsOpen;
             % The open settings take the place of the column beside the plane
             % when the window has no room for both.
             beside = ~open || (mode == "wide" && w - left - right - 2 * gap ...
@@ -587,6 +591,8 @@ classdef Studio < handle
                 column = max(column, min(420, ...
                     w - left - right - 2 * gap - gap - side * open - 600));
             end
+            % A folded column takes no room beside the plane.
+            beside = beside && ~bitand(fold, app.SideFold);
             ui.MidCol.ColumnWidth = {"1x", column * beside};
             app.PlotWidth = w - left - right - 2 * gap - (gap + column) * beside ...
                 - side * open - 16;
@@ -603,6 +609,61 @@ classdef Studio < handle
                 % A hidden window runs no SizeChangedFcn, so place the type
                 % labels and the marks again for the new size here.
                 app.Plane.fitPlot();
+            end
+            app.sayTooSmall(pos(3) < app.SmallestSize(1) || pos(4) < app.SmallestSize(2));
+        end
+
+        function placeColumns(app, narrow, fold)
+            % Each column stands beside the plane or, in a window too narrow
+            % for it, in a tab of its own: the Model column and the side
+            % column by the bits of FOLD, the diagram and runs with NARROW.
+            ui = app.Ui;
+            cols = {ui.LeftCol, ui.SideCol, ui.RightCol};
+            tabs = [ui.ModelViewTab, ui.PointsTab, ui.DiagTab];
+            homes = {ui.Main, ui.MidCol, ui.Main};
+            out = [bitand(fold, app.LeftFold) > 0, ...
+                bitand(fold, app.SideFold) > 0, narrow];
+            if isequal(out, [cols{1}.Parent == tabs(1), ...
+                    cols{2}.Parent == tabs(2), cols{3}.Parent == tabs(3)])
+                return
+            end
+            selected = ui.ViewTabs.SelectedTab;
+            if any(selected == tabs(~out))
+                % The tab that goes must not hand the view to another one.
+                selected = ui.WorkTab;
+                ui.ViewTabs.SelectedTab = selected;
+            end
+            for k = 1:3
+                if out(k) && cols{k}.Parent ~= tabs(k)
+                    tabs(k).Parent = ui.ViewTabs;
+                    cols{k}.Parent = tabs(k);
+                elseif ~out(k) && cols{k}.Parent == tabs(k)
+                    cols{k}.Parent = homes{k};
+                    cols{k}.Layout.Column = k;
+                    tabs(k).Parent = [];
+                end
+            end
+            order = [ui.WorkTab, tabs(out), app.Panels.LaTeX];
+            ui.ViewTabs.Children = order(:);
+            if selected ~= ui.WorkTab
+                % MATLAB moves the selection at its next drawnow after the
+                % tabs are reordered.
+                drawnow;
+                if isvalid(app) && isvalid(app.Figure)
+                    ui.ViewTabs.SelectedTab = selected;
+                end
+            end
+        end
+
+        function sayTooSmall(app, small)
+            % The status line says it while the window is below what can be
+            % laid out, and then says again what it said before.
+            said = "The window is too small to show all of Studio. Make it larger.";
+            if small && app.Status ~= said
+                app.StatusBefore = app.Status;
+                app.setStatus(said);
+            elseif ~small && app.Status == said
+                app.setStatus(app.StatusBefore);
             end
         end
 
@@ -667,7 +728,12 @@ classdef Studio < handle
                 return
             end
             onRight = any(name == ["Diagram" "Run" "Ensemble" "Fit"]);
-            if onRight && app.LayoutMode == "narrow"
+            left = any(name == ["Model" "Parameters" "Slice"]);
+            if left && app.Ui.LeftCol.Parent == app.Ui.ModelViewTab
+                app.Ui.ViewTabs.SelectedTab = app.Ui.ModelViewTab;
+            elseif name == "Points" && app.Ui.SideCol.Parent == app.Ui.PointsTab
+                app.Ui.ViewTabs.SelectedTab = app.Ui.PointsTab;
+            elseif onRight && app.LayoutMode == "narrow"
                 app.Ui.ViewTabs.SelectedTab = app.Ui.DiagTab;
             else
                 app.Ui.ViewTabs.SelectedTab = app.Ui.WorkTab;
@@ -1856,6 +1922,9 @@ classdef Studio < handle
             % The right column moves into this tab when the window is narrow.
             diag = uitab(views, Title = "Diagram and runs", Tag = "pc-view-diagram");
             app.Ui.DiagTab = diag;
+            % The other columns move into these when it is narrower still.
+            app.Ui.ModelViewTab = uitab(views, Title = "Model", Tag = "pc-view-model");
+            app.Ui.PointsTab = uitab(views, Title = "Points", Tag = "pc-view-points");
 
             main = uigridlayout(work, [1 3]);
             app.Ui.Main = main;
@@ -1866,6 +1935,8 @@ classdef Studio < handle
             app.buildMiddle(main);
             app.buildRight(main);
             diag.Parent = [];
+            app.Ui.ModelViewTab.Parent = [];
+            app.Ui.PointsTab.Parent = [];
 
             statusRow = uigridlayout(root, [1 1]);
             statusRow.Layout.Row = 3;

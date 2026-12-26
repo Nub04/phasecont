@@ -493,6 +493,43 @@ classdef StudioHandTest < matlab.unittest.TestCase
             testCase.verifySubstring(string(box.Tooltip), "Now 3.");
             testCase.verifyEqual(testCase.drawn(p), testCase.drawn(other.Plane), AbsTol = 1e-9);
         end
+
+        % ---- a narrow window ----
+
+        function halfAScreenKeepsTheSliderAndTheButtons(testCase)
+            st = testCase.open(testCase.Duffing);
+            for sz = [707 817; 700 470; 640 817]'
+                testCase.resize(st, sz(1), sz(2));
+                at = "at " + sz(1) + " by " + sz(2);
+                s = getpixelposition(testCase.one(st, "pc-slider-1"), true);
+                testCase.verifyGreaterThanOrEqual(s(3), 60, at);
+                for tag = ["pc-run-initial" "pc-slider-diagram-1" "pc-theme"]
+                    c = testCase.one(st, tag);
+                    r = getpixelposition(c, true);
+                    testCase.verifyTrue(shown(c), tag + " " + at);
+                    testCase.verifyLessThanOrEqual(r(1) + r(3), sz(1) + 1, tag + " " + at);
+                    testCase.verifyGreaterThan(r(3), 30, tag + " " + at);
+                end
+            end
+            % What was folded is in a tab, and it comes back.
+            testCase.verifyNotEmpty(findobj(st.Figure, "Tag", "pc-view-points"));
+            st.show("Points");
+            testCase.verifyEqual(string(testCase.one(st, "pc-view-tabs").SelectedTab.Tag), "pc-view-points");
+            testCase.resize(st, 1400, 850);
+            testCase.verifyEmpty(findobj(st.Figure, "Tag", "pc-view-points"));
+            testCase.verifyEmpty(findobj(st.Figure, "Tag", "pc-view-model"));
+            testCase.verifyTrue(shown(testCase.one(st, "pc-auto-table")));
+            testCase.verifyTrue(shown(testCase.one(st, "pc-editor-eq")));
+        end
+
+        function aWindowTooSmallSaysSo(testCase)
+            st = testCase.open(testCase.Duffing);
+            testCase.resize(st, 400, 320);
+            testCase.verifySubstring(st.Status, "too small");
+            testCase.resize(st, 1100, 700);
+            testCase.verifyFalse(contains(st.Status, "too small"), st.Status);
+        end
+
     end
 end
 
