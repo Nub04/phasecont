@@ -5952,6 +5952,13 @@ classdef PhasePlane < handle
         % The calls below are for the controls of the window and the classes
         % of the app; scripts use the methods above.
 
+        function releaseSliders(app)
+            % What the sliders do when the mouse button goes up.
+            if ~isempty(app.Sliders) && isvalid(app.Sliders)
+                app.Sliders.letGo();
+            end
+        end
+
         function note = outsideNote(app)
             % A sentence for the status when the window does not hold the
             % state that moveTo marked, else "". RunPanel writes its own
