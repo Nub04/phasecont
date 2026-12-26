@@ -136,9 +136,11 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
             res = phasecont.session.replay(file);
             testCase.verifyTrue(all([res.Pass]));
             % A branch of a session file keeps no run to repeat.
-            r.loadBranches(r.Branches);
-            testCase.clickBp(r, 3, 0.5);
-            testCase.verifySubstring(st.Status, "a session file does not keep how this");
+            [st2, r2] = testCase.open(testCase.Cascade);
+            st2.openSession(file);
+            testCase.assertNumElements(r2.Branches, 5, st2.Status);
+            testCase.clickBp(r2, 3, 0.5);
+            testCase.verifySubstring(st2.Status, "a session file does not keep how this");
         end
 
         function aThreeStepCascadeIsReachedByClicking(testCase)
