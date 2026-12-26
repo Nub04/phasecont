@@ -21,6 +21,7 @@ PhaseCont (working name) is a MATLAB toolbox for phase-plane and bifurcation ana
 - Save a model and its results to a session file, load it again, and replay every run to check the result (`phasecont.Session`, `phasecont.session.replay`).
 - Open PhaseCont Studio from the Apps tab (the app named PhaseContStudio) or with `phasecont.app.Studio`: one window with the model editor, the 2D and 3D phase plane, the bifurcation diagram, runs of every continuation type, ensembles, fits, sessions, Copy as script and LaTeX export, in a light or dark theme. See "PhaseCont Studio" below. `phasecont.Run` runs a continuation or an ensemble without blocking MATLAB.
 - Explore a model in the phase-plane app, with direction field, nullclines, trajectories and equilibria (`phasecont.app.PhasePlane`). The app finds the equilibria in the window by itself and labels each with its type; on a map it finds the fixed points. For a model with three or more variables the z axis list switches the app to a 3D view with rotation, 3D runs, a 3D direction field and equilibria found in the box. The list "Coordinates" reads a model written in polar, cylindrical or spherical coordinates (spherical with `Convention="math"` or `Convention="iso"`, the ISO 80000-2 convention) and draws it in Cartesian space with the direction field pushed forward through the coordinate map; the list "Grid" adds a polar, cylindrical or spherical guide grid to any model and gives the click readout in those coordinates.
+- Draw a phase portrait in a normal figure with one call (`phasecont.phasePortrait`), and turn a branch or a trajectory into a table for `writetable` (`toTable`).
 - Test the hypotheses of the closed-orbit criteria of a planar ODE (gradient system, Lyapunov function, Dulac function, trapping region) at the samples of a rectangle, with exact derivatives (`phasecont.closedOrbitChecks`). A check that holds says so at the samples only.
 - Solve or invert a small real or complex linear system by Cramer's rule, the adjugate or Gauss-Jordan, with the determinants or row steps shown, and print complex numbers in the `3 - j4` form with engineering E notation such as `9.78E3` (`phasecont.ee.solve`, `phasecont.ee.inverse`, `phasecont.ee.jstr`).
 - Iterate maps (`x(t+1)=...`), find their fixed points and period-k points with their multipliers, continue them in one parameter with LP, BP, PD and NS points and their normal form coefficients, and follow their LP, PD and NS curves in two parameters with codim-2 labels. The phase-plane app and `phasecont.cobweb` draw maps, and `phasecont.ensemble` iterates them. [Maps](#maps) has examples.
@@ -260,7 +261,16 @@ pts = phasecont.equilibria(m2, Window = [-3 3 -1 1]);                 % x and y 
 pts = phasecont.equilibria(m2, Window = struct("x", [-3 3]), At = [0; 2]);  % starts have y = 2
 ```
 
-To draw a phase portrait from a script, open the plane without showing it, ask for the arrows and the nullclines, add a run and copy the plot into a figure of its own:
+To draw a phase portrait from a script, give the window as `[xmin xmax ymin ymax]`, one start per row and the length of the runs:
+
+```matlab
+m = phasecont.Model.fromEquations(["x' = y" "y' = -sin(x) - 0.2*y"], ...
+    Init = struct(x = 2, y = 0));
+fig = phasecont.phasePortrait(m, Window = [-4 4 -3 3], ...
+    Start = [2 0; -3 2], T = 30);
+```
+
+For more control, open the plane without showing it, ask for the arrows and the nullclines, add a run and copy the plot into a figure of its own:
 
 ```matlab
 m = phasecont.Model.fromEquations(["x' = y" "y' = -sin(x) - 0.2*y"], ...
