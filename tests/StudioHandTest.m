@@ -402,6 +402,27 @@ classdef StudioHandTest < matlab.unittest.TestCase
                 "pc-view-workspace");
         end
 
+        function leavingABoxInTheModelTabStaysThere(testCase)
+            % Half a screen: after the equations the user goes on to the
+            % parameters, so the boxes must stay in sight. Check shows the
+            % plane.
+            st = testCase.typedStudio();
+            testCase.resize(st, 720, 780);
+            tabs = testCase.one(st, "pc-view-tabs");
+            shownTab = @() string(tabs.SelectedTab.Tag);
+            st.show("Model");
+            testCase.assertEqual(shownTab(), "pc-view-model");
+            before = st.Model;
+            testCase.typeBox(st, "pc-editor-eq", ["x' = y" "y' = a*x - b*y - x^5"]);
+            testCase.assertNotEqual(st.Model.Source, before.Source, st.Editor.Status);
+            testCase.verifyEqual(shownTab(), "pc-view-model", "after an equation");
+            testCase.typeBox(st, "pc-editor-par", "a = 3" + newline + "b = 1");
+            testCase.verifyEqual(st.Plane.Params, [3; 1]);
+            testCase.verifyEqual(shownTab(), "pc-view-model", "after a value");
+            testCase.pressCheck(st);
+            testCase.verifyEqual(shownTab(), "pc-view-workspace", "after Check");
+        end
+
         function aPointThatIsAloneStaysP1(testCase)
             [st, p] = testCase.open("par a=2" + newline + "x'=y" + newline ...
                 + "y'=a-x-y" + newline + "done" + newline);

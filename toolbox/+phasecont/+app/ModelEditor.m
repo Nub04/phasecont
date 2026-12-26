@@ -130,6 +130,8 @@ classdef ModelEditor < handle
         % began, "" when none runs, and whether one more is asked for.
         Checking (1,1) string = ""
         CheckAgain (1,1) logical = false
+        % Whether the Check button was pressed in the gesture that runs.
+        Pressed (1,1) logical = false
     end
 
     properties (Constant, Access = private)
@@ -1226,8 +1228,11 @@ classdef ModelEditor < handle
             if ~isvalid(app) || ~isvalid(st) || ~isequal(app.Model, m)
                 return
             end
+            % Leaving a box must not take the boxes out of sight: the user
+            % goes on to the next one.
+            stay = app.Checking ~= "" && app.inOwnTab();
             try
-                st.openEdited(m, app.Fresh, values);
+                st.openEdited(m, app.Fresh, values, stay);
                 app.Fresh = false;
             catch err
                 % A callback of a run can have closed the window.
@@ -1270,30 +1275,46 @@ classdef ModelEditor < handle
         end
 
         function onTextEdited(app)
-            app.guard(@() app.checkGesture());
+            app.guard(@() app.checkGesture(false));
         end
 
         function onCheck(app)
-            app.guard(@() app.checkGesture());
+            app.guard(@() app.checkGesture(true));
         end
 
-        function checkGesture(app)
+        function checkGesture(app, pressed)
             % The check of the button or of an edited box. One that comes
             % while it runs (a press taken up during its drawnow or under
             % its question) is done after it, and only when the boxes then
             % held something that it had not read.
             if app.Checking ~= ""
+                app.Pressed = app.Pressed || pressed;
                 app.CheckAgain = app.CheckAgain || app.Checking ~= app.boxText();
                 return
             end
+            app.Pressed = pressed;
             done = onCleanup(@() app.checkDone());
             again = true;
+            ok = false;
             while again
                 app.CheckAgain = false;
                 app.Checking = app.boxText();
-                app.checkTab(true);
+                ok = app.checkTab(true);
                 again = isvalid(app) && app.CheckAgain;
             end
+            % The button shows the plane, also from the tab that holds the
+            % boxes in a narrow window.
+            if ok && isvalid(app) && app.Pressed && app.inOwnTab()
+                app.Studio.show("Plane");
+            end
+        end
+
+        function tf = inOwnTab(app)
+            % True when the boxes stand in a tab of their own, as they do in
+            % a narrow window, and that tab is shown.
+            tab = ancestor(app.Ui.Group, "uitab");
+            tf = ~isempty(tab) && string(tab.Tag) == "pc-view-model" ...
+                && isequal(tab.Parent.SelectedTab, tab);
         end
 
         function checkDone(app)

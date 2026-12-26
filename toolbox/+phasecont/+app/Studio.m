@@ -766,7 +766,7 @@ classdef Studio < handle
         % The calls below are for the panel classes, which build themselves
         % into the containers of this window.
 
-        function pp = openEdited(app, m, fresh, values)
+        function pp = openEdited(app, m, fresh, values, stay)
             % PP = openEdited(app, M, FRESH) is openModel for the model
             % editor. When M has the variables and the kind of the model of
             % the plane, and FRESH is false (M is not a file just opened),
@@ -775,12 +775,14 @@ classdef Studio < handle
             % then that plane stays and takes M, and only the panels that hold
             % results of the old values are built again.
             % Else the runs of the old model are removed, as by openModel,
-            % and the new plane takes its opening picture.
+            % and the new plane takes its opening picture. With STAY true the
+            % tab that is shown stays shown.
             arguments
                 app (1,1) phasecont.app.Studio
                 m (1,1) phasecont.Model
                 fresh (1,1) logical
                 values (1,1) logical = false
+                stay (1,1) logical = false
             end
             app.requireWindow();
             app.requireIdle();
@@ -798,11 +800,11 @@ classdef Studio < handle
                 if values
                     pp = old;
                     pp.takeValues(m, state);
-                    if isvalid(app) && isvalid(pp)
+                    if ~stay && isvalid(app) && isvalid(pp)
                         app.show("Plane");
                     end
                 else
-                    pp = app.replacePlane(m);
+                    pp = app.replacePlane(m, stay);
                     pp.takeEditState(state);
                 end
                 if isvalid(app) && isvalid(pp)
@@ -823,7 +825,7 @@ classdef Studio < handle
                 end
                 return
             end
-            [pp, removed] = app.replacePlane(m);
+            [pp, removed] = app.replacePlane(m, stay);
             said = app.removedText(removed);
             pp.startPortrait();
             if isvalid(app) && isvalid(pp)
@@ -1570,7 +1572,7 @@ classdef Studio < handle
             end
         end
 
-        function [pp, removed] = replacePlane(app, m)
+        function [pp, removed] = replacePlane(app, m, stay)
             % Delete the plane, make M the model of the window and open the
             % plane on it. REMOVED is the number of runs of the user that
             % went with the old plane. A model the plane cannot show raises;
@@ -1594,7 +1596,9 @@ classdef Studio < handle
                 app.reportRemoved(removed);
                 rethrow(err);
             end
-            app.show("Plane");
+            if nargin < 3 || ~stay
+                app.show("Plane");
+            end
         end
 
         function disableForBusy(app, owner)
