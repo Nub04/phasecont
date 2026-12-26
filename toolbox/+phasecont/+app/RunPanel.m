@@ -1259,7 +1259,15 @@ classdef RunPanel < handle
             end
             switch string(err.identifier)
                 case "phasecont:engine:numeric"
-                    if contains(said, "likely causes") || contains(said, newline)
+                    if nargin > 1 && inRunTab && contains(said, "if the states are far from 1 in size")
+                        % No first orbit next to a Hopf point: the engine
+                        % names H0, which the Run tab takes under More.
+                        text = "No first orbit of the cycle was found next to the Hopf point. " ...
+                            + "If the states are far from 1 in size, set H0 under More to " ...
+                            + "about 0.01 of their size, or rescale the model.";
+                        said = regexprep(said, "(; the first orbit next to the Hopf point " ...
+                            + "was not found: |; )if the states are far from 1 in size[^\n]*", "");
+                    elseif contains(said, "likely causes") || contains(said, newline)
                         % The engine or continuation names the cause itself.
                     elseif contains(said, "singular matrix")
                         % The engine gave no cause, so none is named here.

@@ -1,0 +1,162 @@
+classdef StudioTextRepairTest < matlab.unittest.TestCase
+    % What the Studio window says in its status line and in the help, and
+    % what its small windows keep and show. The windows are hidden.
+
+    properties (Constant)
+        Recursion = "f(n)=if(n>1)then(f(n-1))else(0)" + newline
+        Decay = "par a=1, c=1" + newline + "x'=-a*x" + newline + "y'=-c*y" + newline ...
+            + "init x=1,y=1" + newline + "@ xlo=-0.5, xhi=1.5, ylo=-0.5, yhi=1.5" + newline
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "toolbox")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue(isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+        end
+    end
+
+    methods
+        function m = model(testCase, text)
+            m = phasecont.Model.fromSource(text + newline + "done" + newline);
+            testCase.addTeardown(@() delete(m));
+        end
+
+        function st = open(testCase, text)
+            st = phasecont.app.Studio(Visible = "off", Model = testCase.model(text));
+            testCase.addTeardown(@() delete(st));
+        end
+
+        function h = one(testCase, st, tag)
+            h = findobj(st.Figure, "Tag", tag);
+            testCase.assertNumElements(h, 1, "one control " + tag);
+        end
+
+        function press(testCase, st, tag)
+            b = testCase.one(st, tag);
+            b.ButtonPushedFcn(b, struct());
+        end
+
+        function startButton(testCase, st)
+            testCase.press(st, "pc-run-start");
+            testCase.assertTrue(st.Runner.waitRun(90));
+        end
+
+        function resize(~, st, wide, high)
+            st.Figure.Position(3:4) = [wide high];
+            st.applyLayout();
+            drawnow;
+        end
+
+        function d = folder(testCase)
+            t = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            d = string(t.Folder);
+        end
+    end
+
+    methods (Test)
+        % ---- a cycle that finds no first orbit ----
+
+        function aCycleWithoutAFirstOrbitSaysTheBoxH0(testCase)
+            st = testCase.open("par a=1, b=1.5, s=1e-6" + newline ...
+                + "x'=s*a-(b+1)*x+x^2*y/s^2" + newline + "y'=b*x-x^2*y/s^2");
+            r = st.Runner;
+            r.setState([1e-6 1.5e-6]);
+            r.setFree("b");
+            r.setBounds([1 3]);
+            testCase.startButton(st);
+            k = find(string({r.Branches{1}.Specials.Label}) == "H", 1);
+            testCase.assertNotEmpty(k, st.Status);
+            r.pickSpecial(1, k);
+            r.setType("LC");
+            r.setBounds([1 3]);
+            r.setMore("H0 = 0.009");
+            testCase.startButton(st);
+            testCase.verifySubstring(st.Status, "first orbit");
+            testCase.verifySubstring(st.Status, "H0 under More");
+            testCase.verifyFalse(contains(st.Status, "equilibrium was found"), st.Status);
+            testCase.verifyFalse(contains(st.Status, "near it"), st.Status);
+            testCase.verifyEqual(count(st.Status, "0.01 of their size"), 1, st.Status);
+        end
+
+        function bothFirstOrbitFailuresKeepTheHint(testCase)
+            hint = "if the states are far from 1 in size, set H0 to about 0.01 of their size or rescale the model";
+            for text = ["singular matrix: matrix is singular to working precision; " + hint
+                    "Newton failed after 6 iterations, residual not available; " ...
+                    + "the first orbit next to the Hopf point was not found: " + hint].'
+                said = phasecont.app.RunPanel.plainError( ...
+                    MException("phasecont:engine:numeric", "%s", text), true);
+                testCase.verifySubstring(said, "first orbit");
+                testCase.verifySubstring(said, "H0 under More");
+                testCase.verifyFalse(contains(said, "equilibrium was found"), said);
+                testCase.verifyFalse(contains(said, "no equilibrium near it"), said);
+                testCase.verifyEqual(count(said, "far from 1 in size"), 1, said);
+            end
+        end
+
+    end
+
+    methods
+        function said = problems(testCase, st)
+            % The list of problems of the model editor and its hint.
+            hint = testCase.one(st, "pc-editor-hint");
+            list = findobj(hint.Parent, "Type", "uilistbox");
+            testCase.assertNumElements(list, 1);
+            said = strjoin([string(list.Items(:)); string(hint.Text)], " | ");
+        end
+
+        function verifyClearLabels(testCase, ax, tag)
+            % No two labels of TAG that are shown cover each other.
+            % Reading an Extent lays out the figure: a hidden window may
+            % place its labels only then.
+            first = findobj(ax, "Type", "text");
+            if ~isempty(first)
+                [~] = first(1).Extent;
+                drawnow;
+                pause(0.5);
+                drawnow;
+            end
+            t = gobjects(0, 1);
+            for name = tag
+                t = [t; findobj(ax, "Tag", name, "Visible", "on")]; %#ok<AGROW>
+            end
+            boxes = zeros(numel(t), 4);
+            for k = 1:numel(t)
+                units = t(k).Units;
+                t(k).Units = "pixels";
+                boxes(k, :) = t(k).Extent;
+                t(k).Units = units;
+            end
+            over = 0;
+            for k = 1:size(boxes, 1)
+                a = boxes(k, :);
+                b = boxes(k+1:end, :);
+                w = min(a(1) + a(3), b(:, 1) + b(:, 3)) - max(a(1), b(:, 1));
+                h = min(a(2) + a(4), b(:, 2) + b(:, 4)) - max(a(2), b(:, 2));
+                over = over + nnz(w > 6 & h > 6);
+            end
+            testCase.verifyEqual(over, 0, strjoin(tag, " and ") + ": pairs of labels on each other");
+            testCase.verifyNotEmpty(t);
+        end
+
+        function c = runColors(~, p)
+            h = findobj(p.Axes, "Tag", "pc-trajectory");
+            c = unique(vertcat(h.Color), "rows");
+        end
+
+        function zoomLine(~, p)
+            % A zoom of the phase line, as the wheel makes it; the window
+            % follows when the wheel rests.
+            w = p.Window(1:2);
+            p.zoomAt(-1, [mean(w) 0]);
+            t0 = tic;
+            while isequal(p.Window(1:2), w) && toc(t0) < 10
+                pause(0.05);
+                drawnow;
+            end
+        end
+    end
+end
