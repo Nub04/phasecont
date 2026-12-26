@@ -333,6 +333,46 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(m.rhs(2), 6);
         end
 
+        % ---- the settings of the Run tab in a session ----
+
+        function aSessionKeepsDirMeshAndTheSearchBox(testCase)
+            st = testCase.open(testCase.Decay);
+            r = st.Runner;
+            d = testCase.folder();
+            usual = d + "/usual.pcsession.json";
+            st.saveSession(usual);
+            said = string(fileread(usual));
+            for key = ["""Dir""" """NTST""" """NCOL""" """equilibria"""]
+                testCase.verifyFalse(contains(said, key), key);
+            end
+            r.setDirection(-1);
+            r.setMesh(25, 3);
+            st.Plane.showEquilibria(false);
+            file = d + "/changed.pcsession.json";
+            st.saveSession(file);
+            st2 = testCase.open(testCase.Decay);
+            st2.openSession(file);
+            testCase.verifyEqual(testCase.one(st2, "pc-run-direction").Value, '-1');
+            testCase.verifyEqual(testCase.one(st2, "pc-run-ntst").Value, '25');
+            testCase.verifyEqual(testCase.one(st2, "pc-run-ncol").Value, '3');
+            testCase.verifyFalse(st2.Plane.EquilibriaOn);
+            testCase.verifyEmpty(st2.Plane.AutoEquilibria);
+            % A file without them, as of 1.1.0, gives what the tab opens with.
+            st2.openSession(usual);
+            testCase.verifyEqual(testCase.one(st2, "pc-run-direction").Value, '+1');
+            testCase.verifyEqual(testCase.one(st2, "pc-run-ntst").Value, '40');
+            testCase.verifyEqual(testCase.one(st2, "pc-run-ncol").Value, '4');
+            testCase.verifyTrue(st2.Plane.EquilibriaOn);
+        end
+
+        function aRunSettingThatDoesNotFitIsNamed(testCase)
+            st = testCase.open(testCase.Decay);
+            note = st.Runner.loadFields(struct("Dir", "2", "NTST", "30"));
+            testCase.verifySubstring(note, "not read");
+            testCase.verifyEqual(testCase.one(st, "pc-run-direction").Value, '+1');
+            testCase.verifyEqual(testCase.one(st, "pc-run-ntst").Value, '30');
+        end
+
     end
 
     methods

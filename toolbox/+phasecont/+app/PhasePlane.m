@@ -1267,7 +1267,8 @@ classdef PhasePlane < handle
             % window, axes, arrows, nullclines, parameters, slice, slider
             % rows, Max steps, click mode). The z axis of a 3D view is not
             % kept. The boxes From, To, Steps, More, Roots N and ReMin of the
-            % Run tab are kept when they are filled.
+            % Run tab are kept when they are filled, and Dir, NTST, NCOL and
+            % Find equilibria when they differ from what opens.
             arguments
                 app (1,1) phasecont.app.PhasePlane
                 file (1,1) string
@@ -3718,7 +3719,7 @@ classdef PhasePlane < handle
             plain = any(textField(f, "coordinates") == ["" "euclidean"]);
             bad = strings(1, 0);
             for key = ["x" "window" "T" "direction" "field" "nullclines" "parameters" "slice" ...
-                    "sliders" "maxSteps" "clickMode"]
+                    "sliders" "maxSteps" "clickMode" "equilibria"]
                 if ~isfield(f, key)
                     continue
                 end
@@ -3818,6 +3819,11 @@ classdef PhasePlane < handle
                     if ok
                         app.NullclinesOn = true;
                     end
+                case "equilibria"
+                    ok = isequal(v, false) && app.autoApplicable() && ~m.IsDelay;
+                    if ok
+                        app.EquilibriaOn = false;
+                    end
                 case "parameters"
                     names = string(v.names(:));
                     values = double(v.values(:));
@@ -3880,6 +3886,9 @@ classdef PhasePlane < handle
             end
             if app.NullclinesOn
                 f.nullclines = true;
+            end
+            if app.autoApplicable() && ~m.IsDelay && ~app.EquilibriaOn
+                f.equilibria = false;
             end
             if ~isempty(app.MaxSteps)
                 f.maxSteps = app.MaxSteps;

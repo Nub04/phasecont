@@ -975,7 +975,8 @@ classdef RunPanel < handle
         function s = fieldsToSave(obj)
             % The texts of the boxes of the Run tab that a session keeps,
             % From, To, Steps, More, Roots N and ReMin, each only when it
-            % differs from the empty box of a new model.
+            % differs from the empty box of a new model, and Dir, NTST and
+            % NCOL when they differ from +1, 40 and 4.
             s = struct();
             for f = ["From" "To" "Steps" "More" "RootsN" "ReMin"]
                 text = char(obj.Ui.(f).Value);
@@ -983,12 +984,20 @@ classdef RunPanel < handle
                     s.(f) = text;
                 end
             end
+            kept = keptBoxes();
+            for k = 1:size(kept, 1)
+                text = char(obj.Ui.(kept{k, 2}).Value);
+                if ~strcmp(text, kept{k, 3})
+                    s.(kept{k, 1}) = text;
+                end
+            end
         end
 
         function note = loadFields(obj, s)
             % NOTE = loadFields(obj, S) puts the texts of fieldsToSave into
-            % the boxes; a box that S does not name is emptied. NOTE is ""
-            % or says that something of S was not read.
+            % the boxes; a box that S does not name gets what the tab
+            % opens with. NOTE is "" or says that something of S was not
+            % read.
             obj.requireIdle();
             note = "";
             bad = "Some Run settings of the session were not read. Check the boxes of the Run tab.";
@@ -996,14 +1005,31 @@ classdef RunPanel < handle
             for f = names
                 obj.Ui.(f).Value = '';
             end
+            kept = keptBoxes();
+            for k = 1:size(kept, 1)
+                obj.Ui.(kept{k, 2}).Value = kept{k, 3};
+            end
             if ~isstruct(s) || ~isscalar(s)
                 note = bad;
                 return
             end
             for f = names(isfield(s, cellstr(names)))
                 v = s.(f);
-                if (ischar(v) && (isrow(v) || isempty(v))) || (isstring(v) && isscalar(v))
+                if isTextValue(v)
                     obj.Ui.(f).Value = char(v);
+                else
+                    note = bad;
+                end
+            end
+            for k = 1:size(kept, 1)
+                if ~isfield(s, kept{k, 1})
+                    continue
+                end
+                v = s.(kept{k, 1});
+                box = obj.Ui.(kept{k, 2});
+                text = isTextValue(v);
+                if text && (~isprop(box, "Items") || any(strcmp(char(v), box.Items)))
+                    box.Value = char(v);
                 else
                     note = bad;
                 end
@@ -4014,6 +4040,17 @@ if ~isempty(br)
     a = br(1).Alpha(:, end);
     d = max(abs(a - a(1)));
 end
+end
+
+function kept = keptBoxes()
+% The boxes of the Run tab that open filled: the key of a session, the box
+% and the text it opens with.
+kept = {"Dir", "Direction", '+1'; "NTST", "Ntst", '40'; "NCOL", "Ncol", '4'};
+end
+
+function tf = isTextValue(v)
+% True for a value of a session that a box can take.
+tf = (ischar(v) && (isrow(v) || isempty(v))) || (isstring(v) && isscalar(v));
 end
 
 function text = counted(n, one, many)
