@@ -249,6 +249,14 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
             testCase.verifySubstring(said, "write y' = ...");
         end
 
+        function aMissingPartOfTheOnlyEquationNamesBothForms(testCase)
+            % x = r*x*(1 - x) alone can lack the prime or the (t+1).
+            st = testCase.window();
+            testCase.typeBox(st, "e", "x = 3.5*x*(1 - x)");
+            said = string(st.Editor.Diagnostics(1).Message);
+            testCase.verifySubstring(said, "write x' = ... there, or x(t+1) = ... for a map.");
+        end
+
         function aNameThatNoLineDefinesKeepsItsSentence(testCase)
             st = testCase.window();
             testCase.typeBox(st, "e", "x' = -x");

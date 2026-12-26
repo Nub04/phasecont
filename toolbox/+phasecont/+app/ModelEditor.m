@@ -718,7 +718,7 @@ classdef ModelEditor < handle
                 formulas = inBox(definedNames(app.lines(app.Ui.Eq), inBox));
                 if ~isempty(formulas)
                     d(k).Message = "The Initial box names " + strjoin(inBox, ", ") + ", but in " ...
-                        + formulaSentence(formulas, mapIndex(app.lines(app.Ui.Eq)));
+                        + formulaSentence(formulas, app.lines(app.Ui.Eq));
                 elseif ~isempty(inBox)
                     d(k).Message = "The Initial box names " + strjoin(inBox, ", ") ...
                         + ", but the variables are " + string(tok{2}) ...
@@ -773,7 +773,7 @@ classdef ModelEditor < handle
                     "tokens", "once");
                 if app.Tab == "Equations" && ~isempty(own) ...
                         && definedNames(app.lines(app.Ui.Eq), string(own{1}))
-                    hint = "In " + formulaSentence(string(own{1}), mapIndex(app.lines(app.Ui.Eq)));
+                    hint = "In " + formulaSentence(string(own{1}), app.lines(app.Ui.Eq));
                     d(k).Message = d(k).Message + ". " + hint;
                     continue
                 end
@@ -1396,9 +1396,10 @@ for line = reshape(phasecont.internal.plainEquations(lines), 1, [])
 end
 end
 
-function text = formulaSentence(names, index)
-% What to write when NAMES are formulas and not variables; INDEX is "t" or
-% "n" for a map, else "". The text goes on from "In " or "in ".
+function text = formulaSentence(names, lines)
+% What to write when NAMES are formulas and not variables, from the LINES of
+% the Equations box. The text goes on from "In " or "in ".
+index = mapIndex(lines);
 left = names + "'";
 if index ~= ""
     left = names + "(" + index + "+1)";
@@ -1408,7 +1409,13 @@ if numel(names) > 1
     what = " are formulas and not variables";
 end
 text = "the Equations box " + strjoin(names, ", ") + what + ". For an equation write " ...
-    + strjoin(left + " = ...", ", ") + " there.";
+    + strjoin(left + " = ...", ", ") + " there";
+% No line says whether the model is a map: name that form too.
+if index == "" && all(cellfun(@isempty, regexp(cellstr(phasecont.internal.plainEquations(lines)), ...
+        "^\s*([A-Za-z_]\w*'|d[A-Za-z_]\w*\s*/\s*dt)\s*=", "once", "ignorecase")))
+    text = text + ", or " + strjoin(names + "(t+1) = ...", ", ") + " for a map";
+end
+text = text + ".";
 end
 
 function d = emptyDiagnostics()
