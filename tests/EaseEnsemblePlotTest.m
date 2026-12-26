@@ -219,6 +219,19 @@ classdef EaseEnsemblePlotTest < matlab.unittest.TestCase
             end
             testCase.verifyError(@set, "MATLAB:class:SetProhibited");
         end
+        function anEmptyListOfMembersDrawsNone(testCase)
+            % Members = find(r.Status ~= "ok") with no such member.
+            r = testCase.decay([1 2; 0 0], [0 0.5 1]);
+            fig = figure(Visible = "off");
+            testCase.addTeardown(@() close(fig));
+            ax = axes(fig);
+            for none = {find(r.Status ~= "ok"), zeros(1, 0), []}
+                h = plot(r, Members = none{1}, Parent = ax);
+                testCase.verifyEmpty(h);
+                testCase.verifySubstring(join(string(ax.Title.String), " "), ...
+                    "0 of 2 members drawn");
+            end
+        end
     end
 
     methods

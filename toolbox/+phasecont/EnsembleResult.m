@@ -154,7 +154,8 @@ classdef EnsembleResult < handle
             % Var = ["x" "y"] picks them, and with one variable (or one
             % name in Var) each value is drawn against its member number.
             %
-            % PLOT(R, Members = K) draws the members K, all of them. Without
+            % PLOT(R, Members = K) draws the members K, all of them; an empty K,
+            % as find gives when nothing matches, draws none. Without
             % Members a large ensemble is thinned: at most 200 lines, or
             % 10000 points, of the members that ended ok, and as many of the
             % stopped ones, evenly spaced. The title says how many are drawn.
@@ -185,7 +186,7 @@ classdef EnsembleResult < handle
             end
             arguments
                 options.Var = []
-                options.Members = []
+                options.Members   % no default: an empty list is not "all"
                 options.Parent = []
             end
             if ~isscalar(obj)
@@ -217,11 +218,13 @@ classdef EnsembleResult < handle
                     vars(k) = phasecont.internal.variableIndex(var(k), n, names);
                 end
             end
-            listed = options.Members;
-            all_ = isempty(listed);
+            all_ = ~isfield(options, "Members");
             if all_
                 listed = 1:members;
-            elseif islogical(listed)
+            else
+                listed = options.Members;
+            end
+            if islogical(listed)
                 error("phasecont:ensemble:badIndex", ...
                     "Members takes member numbers, not a logical mask: use Members = find(MASK).");
             elseif ~isnumeric(listed) || ~isreal(listed) || any(listed(:) ~= fix(listed(:))) ...
