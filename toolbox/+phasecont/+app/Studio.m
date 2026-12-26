@@ -534,12 +534,22 @@ classdef Studio < handle
             app.fitToolbar(w);
             if mode == "narrow"
                 if ui.RightCol.Parent ~= ui.DiagTab
+                    latex = ui.ViewTabs.SelectedTab == app.Panels.LaTeX;
                     ui.DiagTab.Parent = ui.ViewTabs;
                     ui.ViewTabs.Children = ui.ViewTabs.Children( ...
                         [find(ui.ViewTabs.Children == ui.WorkTab), ...
                         find(ui.ViewTabs.Children == ui.DiagTab), ...
                         find(ui.ViewTabs.Children == app.Panels.LaTeX)]);
                     ui.RightCol.Parent = ui.DiagTab;
+                    if latex
+                        % MATLAB moves the selection at its next drawnow
+                        % after the tabs are reordered.
+                        drawnow;
+                        if ~isvalid(app) || ~isvalid(app.Figure)
+                            return
+                        end
+                        ui.ViewTabs.SelectedTab = app.Panels.LaTeX;
+                    end
                 end
             elseif ui.RightCol.Parent ~= ui.Main
                 % The diagram stands beside the plane again; the tab that

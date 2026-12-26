@@ -373,6 +373,31 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(testCase.one(st, "pc-run-ntst").Value, '30');
         end
 
+        % ---- the LaTeX tab when the window gets narrow ----
+
+        function narrowingKeepsTheLatexTab(testCase)
+            st = testCase.open(testCase.Decay);
+            testCase.resize(st, 1600, 850);
+            tabs = testCase.one(st, "pc-view-tabs");
+            st.show("LaTeX");
+            drawnow;
+            testCase.resize(st, 1100, 700);
+            drawnow;
+            pause(1);
+            drawnow;
+            testCase.verifyEqual(st.LayoutMode, "narrow");
+            testCase.verifyEqual(string(tabs.SelectedTab.Title), "LaTeX");
+            testCase.resize(st, 1600, 850);
+            testCase.verifyEqual(string(tabs.SelectedTab.Title), "LaTeX");
+            % The other tabs keep their place as before.
+            st.show("Plane");
+            testCase.resize(st, 1100, 700);
+            testCase.verifyEqual(string(tabs.SelectedTab.Title), "Workspace");
+            st.show("Diagram");
+            testCase.resize(st, 1600, 850);
+            testCase.verifyEqual(string(tabs.SelectedTab.Title), "Workspace");
+        end
+
     end
 
     methods
