@@ -48,7 +48,7 @@
 //! no label.
 
 use crate::branch::{Branch, Options, Point, StopReason};
-use crate::curve2::{CurveSetup, Model2, dot, norm, start_tangent_in_any_units, warn_coarse_units};
+use crate::curve2::{CurveSetup, Model2, Watch, balanced, dot, norm, start_tangent_in_any_units};
 use crate::cycle::{
     kappa_roots, nearest_pair, nearest_pair_is_complex, pair_factors, pair_product,
     pair_product_scaled, remove_nearest, rest_product, rest_product_scaled, split_factors,
@@ -191,6 +191,8 @@ pub struct MapLpPdProblem<'a> {
     x0: Vec<f64>,
     /// The CP or GPD values that are rounding noise.
     noise: Noise,
+    /// The points that miss an equation, for the warning about units.
+    watch: Watch,
 }
 
 impl<'a> MapLpPdProblem<'a> {
@@ -219,6 +221,7 @@ impl<'a> MapLpPdProblem<'a> {
             w_b,
             x0,
             noise: Noise::default(),
+            watch: Watch::default(),
         })
     }
 
@@ -348,6 +351,7 @@ impl Problem for MapLpPdProblem<'_> {
         v[n] = 1.0;
         lu.solve(&mut v)?;
         out[n] = v[n];
+        self.watch.residual(x, out);
         Ok(())
     }
 
@@ -366,6 +370,7 @@ impl Problem for MapLpPdProblem<'_> {
             let t = self.m.a_z_q(u, &v, k)?;
             out[n + rows * k] = -dot(&w, &t);
         }
+        self.watch.jacobian(out);
         Ok(())
     }
 
@@ -386,13 +391,16 @@ impl Problem for MapLpPdProblem<'_> {
     fn codim2_tests(
         &mut self,
         x: &[f64],
-        _tangent: &[f64],
+        tangent: &[f64],
         eigs: &[(f64, f64)],
     ) -> Result<Vec<f64>, EngineError> {
         let n = self.m.n;
         self.m.set(x);
         let u = &x[..n];
         let a = self.m.jac_u(u)?;
+        self.watch.point(x, tangent, n, None, |unit| {
+            (1.0, lp_pd_terms(&balanced(&a, unit, n)))
+        });
         let (v, w) = self.solves(&a)?;
         let vh = unit(&v, self.name)?;
         let wh = unit(&w, self.name)?;
@@ -512,6 +520,8 @@ pub struct MapNsProblem<'a> {
     x0: Vec<f64>,
     /// The warning for a start with a second pair of multipliers on the unit circle.
     start_warning: Option<String>,
+    /// The points that miss an equation, for the warning about units.
+    watch: Watch,
 }
 
 impl<'a> MapNsProblem<'a> {
@@ -555,6 +565,7 @@ impl<'a> MapNsProblem<'a> {
             w_b,
             x0,
             start_warning,
+            watch: Watch::default(),
         })
     }
 
@@ -621,6 +632,7 @@ impl Problem for MapNsProblem<'_> {
         lu.solve(&mut xg)?;
         out[n] = xg[n];
         out[n + 1] = xg[n + 1];
+        self.watch.residual(x, out);
         Ok(())
     }
 
@@ -659,6 +671,7 @@ impl Problem for MapNsProblem<'_> {
                 }
             }
         }
+        self.watch.jacobian(out);
         Ok(())
     }
 
@@ -679,7 +692,7 @@ impl Problem for MapNsProblem<'_> {
     fn codim2_tests(
         &mut self,
         x: &[f64],
-        _tangent: &[f64],
+        tangent: &[f64],
         eigs: &[(f64, f64)],
     ) -> Result<Vec<f64>, EngineError> {
         let n = self.m.n;
@@ -687,6 +700,9 @@ impl Problem for MapNsProblem<'_> {
         let u = &x[..n];
         let kappa = x[n + 1];
         let a = self.m.jac_u(u)?;
+        self.watch.point(x, tangent, n, None, |unit| {
+            (1.0, ns_terms(x, &balanced(&a, unit, n), n))
+        });
         let (xs, ys) = self.solves(&ns_matrix(&a, n, kappa))?;
         self.v_b = orthonormalize(&xs, n, "NS")?;
         self.w_b = orthonormalize(&ys, n, "NS")?;
@@ -762,12 +778,30 @@ impl Problem for MapNsProblem<'_> {
     }
 }
 
+/// The size of the terms of the bordered matrix `A + sigma I` of the LP and PD curves.
+fn lp_pd_terms(a: &[f64]) -> f64 {
+    a.iter().fold(0.0_f64, |m, v| m.max(v.abs())) + 1.0
+}
+
+/// The size of the terms of `M = A^2 - 2 kappa A + I` at the unknown `x` of the NS curve.
+fn ns_terms(x: &[f64], a: &[f64], n: usize) -> f64 {
+    let a: Vec<f64> = a.iter().map(|v| v.abs()).collect();
+    let m = matmul(&a, &a, n);
+    let beside = 2.0 * x[n + 1].abs();
+    let top = m
+        .iter()
+        .zip(&a)
+        .fold(0.0_f64, |t, (m, a)| t.max(m + beside * a));
+    top + 1.0
+}
+
 /// The number of states and the size of the terms of the bordered matrix at the unknown `x`
 /// with the state Jacobian `A`, for `start_tangent_in_any_units`.
 type Units<'a> = (usize, &'a dyn Fn(&[f64], &[f64]) -> f64);
 
 /// Checks the start `x` of the curve `name`, corrects it at fixed `a2` (the last unknown),
-/// and follows the curve from there.
+/// and follows the curve from there. Also says whether only the test in the units of each
+/// equation took the start.
 fn follow(
     problem: &mut dyn Problem,
     x: Vec<f64>,
@@ -776,7 +810,7 @@ fn follow(
     opts: &Options,
     cancel: &AtomicBool,
     on_point: &mut dyn FnMut(&Point),
-) -> Result<Branch, EngineError> {
+) -> Result<(Branch, bool), EngineError> {
     let mut f = vec![0.0; x.len() - 1];
     problem.residual(&x, &mut f)?;
     // f64::max drops NaN, so the fold keeps a NaN entry by hand.
@@ -808,11 +842,8 @@ fn follow(
         }
     };
     let (tangent, any_units) = start_tangent_in_any_units(problem, &x, n, 1.0, &|a| size(&x, a))?;
-    let mut branch = run_branch(problem, &x, Some(&tangent), opts, false, cancel, on_point)?;
-    if any_units {
-        warn_coarse_units(problem, &mut branch, n, &|_| 1.0, size, opts);
-    }
-    Ok(branch)
+    let branch = run_branch(problem, &x, Some(&tangent), opts, false, cancel, on_point)?;
+    Ok((branch, any_units))
 }
 
 fn lp_pd(
@@ -831,8 +862,10 @@ fn lp_pd(
     let name = problem.name;
     let n = problem.m.n;
     // The bordered matrix is A + sigma I.
-    let size = |_: &[f64], a: &[f64]| a.iter().fold(0.0_f64, |m, v| m.max(v.abs())) + 1.0;
-    let mut branch = follow(&mut problem, x, name, (n, &size), opts, cancel, on_point)?;
+    let size = |_: &[f64], a: &[f64]| lp_pd_terms(a);
+    let (mut branch, any_units) =
+        follow(&mut problem, x, name, (n, &size), opts, cancel, on_point)?;
+    problem.watch.warn(&mut branch, any_units, opts);
     rounding_warning(&mut branch, &setup.params, &setup.free, &[], opts);
     Ok(branch)
 }
@@ -881,18 +914,10 @@ pub fn continue_map_ns_curve(
     let mut problem = MapNsProblem::new(model, setup)?;
     let x = problem.start().to_vec();
     let n = problem.m.n;
-    // The terms of M = A^2 - 2 kappa A + I.
-    let size = move |x: &[f64], a: &[f64]| {
-        let a: Vec<f64> = a.iter().map(|v| v.abs()).collect();
-        let m = matmul(&a, &a, n);
-        let beside = 2.0 * x[n + 1].abs();
-        let top = m
-            .iter()
-            .zip(&a)
-            .fold(0.0_f64, |t, (m, a)| t.max(m + beside * a));
-        top + 1.0
-    };
-    let mut branch = follow(&mut problem, x, "NS", (n, &size), opts, cancel, on_point)?;
+    let size = move |x: &[f64], a: &[f64]| ns_terms(x, a, n);
+    let (mut branch, any_units) =
+        follow(&mut problem, x, "NS", (n, &size), opts, cancel, on_point)?;
+    problem.watch.warn(&mut branch, any_units, opts);
     branch.warnings.extend(problem.start_warning.take());
     // A point ends with a1 and kappa.
     rounding_warning(&mut branch, &setup.params, &setup.free, &[0], opts);

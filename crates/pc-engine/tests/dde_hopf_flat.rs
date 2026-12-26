@@ -12,8 +12,9 @@ use pc_engine::{
 use pc_ode::{MapLoader, SourceMap, load};
 use std::sync::atomic::AtomicBool;
 
-const FLAT_WARNING: &str =
-    "GH is zero to rounding at every point of this curve, so no GH point can be placed on it";
+const FLAT_WARNING: &str = "the first Lyapunov coefficient cannot be told from rounding at any \
+     point of this curve, so no GH point can be placed on it; where it should not be zero, write the \
+     model in coordinates in which its terms are smaller";
 
 fn dde(src: &str) -> DdeModel {
     let mut map = SourceMap::new();
