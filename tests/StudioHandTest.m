@@ -690,7 +690,7 @@ classdef StudioHandTest < matlab.unittest.TestCase
             ed.setParameters("r = 1");
             ed.setInitial("x = 0.5");
             testCase.verifyFalse(ed.check());
-            testCase.verifySubstring(ed.Diagnostics(1).Message, "write x' = ... (or dx/dt = ...)");
+            testCase.verifySubstring(ed.Diagnostics(1).Message, "write x' = ... there");
         end
 
         function saveAsOdeWithNoModelAsksForNoFileName(testCase)

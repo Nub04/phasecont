@@ -1889,18 +1889,6 @@ line = "";
 if d.Line >= 1 && d.Line <= numel(lines)
     line = lines(d.Line);
 end
-selfdef = regexp(d.Message, '^`(\w+)` is defined in terms of itself', "tokens", "once");
-if ~isempty(selfdef) && ~isempty(regexpi(line, "^\s*" + selfdef{1} + "\s*=", "once"))
-    % x = ... names x itself: the equation of x needs its prime.
-    name = string(selfdef{1});
-    left = name + "' = ... (or d" + name + "/dt = ...)";
-    index = mapIndex(lines);
-    if index ~= ""
-        left = name + "(" + index + "+1) = ...";
-    end
-    hint = "For the equation of " + name + " write " + left + ".";
-    return
-end
 if twoEquations(lines, d)
     hint = "Put each equation on a line of its own.";
     return
