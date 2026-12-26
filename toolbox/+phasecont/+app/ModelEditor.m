@@ -134,6 +134,10 @@ classdef ModelEditor < handle
         CheckAgain (1,1) logical = false
         % Whether the Check button was pressed in the gesture that runs.
         Pressed (1,1) logical = false
+        % The file that Open file read last, as struct(File, Time, Bytes,
+        % Gone), to say when it changes on disk; [] without one. Gone is
+        % true once it was said that the file is no longer there.
+        FileSeen = []
     end
 
     properties (Constant, Access = private)
@@ -325,6 +329,7 @@ classdef ModelEditor < handle
             app.SourceName = string(stem) + ".ode";
             app.setSource(ode);
             app.selectTab("Source");
+            app.seeFile(file);
             % Another file is another model: the plane does not keep what
             % it showed for the one before. That holds once the file has
             % built (checkTab), not for a file that fails.
@@ -428,6 +433,7 @@ classdef ModelEditor < handle
             app.Model = m;
             app.Fresh = false;
             app.FilePending = false;
+            app.FileSeen = [];
             app.Source = m.Source;
             app.setSource(m.Source);
             app.selectTab("Source");
@@ -493,6 +499,7 @@ classdef ModelEditor < handle
                 if byUser
                     app.notTaken(sprintf("%d problem(s), see the list under Check.", n));
                 end
+                app.sayFileChanged();
                 ok = false;
                 return
             end
@@ -574,7 +581,51 @@ classdef ModelEditor < handle
             if shared
                 app.shareModel(m, byUser);
             end
+            if isvalid(app)
+                app.sayFileChanged();
+            end
             ok = true;
+        end
+
+        function seeFile(app, file)
+            % Keep the size and the time of FILE, which was just read.
+            app.FileSeen = [];
+            d = dir(file);
+            if numel(d) == 1
+                app.FileSeen = struct("File", string(fullfile(d.folder, d.name)), ...
+                    "Time", d.datenum, "Bytes", d.bytes, "Gone", false);
+            end
+        end
+
+        function sayFileChanged(app)
+            % Say when the file that was opened is not what is on disk now.
+            % Nothing is read again by itself.
+            seen = app.FileSeen;
+            if isempty(seen)
+                return
+            end
+            [~, name, ext] = fileparts(seen.File);
+            d = dir(seen.File);
+            hint = "";
+            if numel(d) ~= 1
+                if ~seen.Gone
+                    hint = "The file " + name + ext + " is no longer on disk.";
+                    app.FileSeen.Gone = true;
+                end
+            elseif d.datenum ~= seen.Time || d.bytes ~= seen.Bytes
+                hint = "The file " + name + ext + " changed on disk since it was " ...
+                    + "opened; Open file reads it again.";
+            end
+            if hint == ""
+                return
+            end
+            if ~contains(app.Status, hint)
+                app.setStatus(strip(app.Status + " " + hint));
+            end
+            st = app.Studio;
+            if ~isempty(st) && isvalid(st) && ~contains(st.Status, hint)
+                st.setStatus(strip(st.Status + " " + hint));
+            end
         end
 
         function m = build(app)
@@ -1288,6 +1339,7 @@ classdef ModelEditor < handle
 
         function onTab(app, ev)
             app.Tab = string(ev.NewValue.Tag);
+            app.guard(@() app.sayFileChanged());
         end
 
         function onTextEdited(app)
