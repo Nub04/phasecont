@@ -6260,6 +6260,7 @@ classdef PhasePlane < handle
             app.MapDefault = app.DefaultN;
             app.refreshControls();
             app.updateColorLine();
+            app.tellPanels("values");
             if app.Status == "Give N, then click in the plot."
                 app.setStatus(sprintf("Click in the plot to iterate %d steps.", app.DefaultN));
             end

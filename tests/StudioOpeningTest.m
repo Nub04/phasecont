@@ -373,7 +373,10 @@ classdef StudioOpeningTest < matlab.unittest.TestCase
             p.clickAt(0.5, 0.25);
             testCase.edit(st, ["x(t+1) = a*x"; "y(t+1) = b*y"], "a = -1, b = -2", ["x = 1"; "y = 1"]);
             testCase.verifySubstring(st.Status, "Removed 1 run");
-            testCase.verifyEmpty(st.Plane.Items);
+            % The map gets N = 100 in the window, so it opens with a run of
+            % its own from its initial values, as an ODE does.
+            testCase.assertNumElements(st.Plane.Items, 1);
+            testCase.verifyEqual(st.Plane.Items{1}.X0, [1; 1]);
         end
 
         function theOpeningRunHappensOnceItsValuesAreGiven(testCase)
