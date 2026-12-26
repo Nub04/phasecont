@@ -115,7 +115,8 @@ function r = fit(m, x0, P, t, Y, options)
 %
 %   The solver can be far off on a short pulse, or on another switch in t,
 %   without a sign of it. So with Rtol and Atol a model that uses t and has a
-%   switch (heav, sign, if, mod, flr, ceil or a comparison) is solved once
+%   switch or a corner (heav, sign, if, mod, flr, ceil, abs, max, min or a
+%   comparison) is solved once
 %   more at the estimates with tighter tolerances, one more ensemble call.
 %   When that solution still moves a parameter by more than a hundredth, the
 %   fit warns phasecont:fit:inaccurate and gives the Rtol and Atol to fit
@@ -624,11 +625,11 @@ end
 
 function yes = hasSwitch(m)
 % Whether the model text has a function or a comparison that can make the
-% right-hand side jump. Comment lines do not count.
+% right-hand side jump or bend sharply. Comment lines do not count.
 lines = splitlines(lower(m.Source));
 lines = lines(~startsWith(strip(lines), ["#" """"]));
 yes = any(~cellfun(@isempty, regexp(cellstr(lines), ...
-    '(?<![a-z0-9_])(heav|sign|if|mod|flr|ceil)\s*\(|[<>&|]|==|!=', 'once')));
+    '(?<![a-z0-9_])(heav|sign|if|mod|flr|ceil|abs|max|min)\s*\(|[<>&|]|==|!=', 'once')));
 end
 
 function [rtol, atol] = checkTolerances(ctx)

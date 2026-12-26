@@ -232,6 +232,24 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(r.Estimate, 2, "RelTol", 1e-3);
         end
 
+        function aShortTrianglePulseMadeWithMaxThatLeavesTheHeightWrongIsSaid(testCase)
+            % max makes a corner, which the solver can step over as a jump.
+            % The fit ended at a = 2.97 and a = 2.14 without a word.
+            t = (0.1:0.1:3).';
+            for w = [3e-4 1e-3]                % half width
+                c = 1.0537 + w;
+                m = testCase.model("par a=2" + newline + "x'=-x+a*max(0,1-abs(t-" ...
+                    + compose("%.17g", c) + ")/" + compose("%.17g", w) + ")" + newline ...
+                    + "init x=1" + newline + "done" + newline);
+                % After the pulse; no data time is inside it.
+                Y = exp(-t) + 2 * (2 * cosh(w) - 2) / w * exp(-(t - c)) .* (t > c);
+                r = testCase.verifyWarning(@() testCase.fitOf(m, 1, struct(a = 3), t, Y, "a", ...
+                    "Observe", "x", "Rtol", 1e-6, "Atol", 1e-9), "phasecont:fit:inaccurate", ...
+                    "width " + w);
+                testCase.verifyGreaterThan(abs(r.Estimate - 2), 0.1, "width " + w);
+            end
+        end
+
         function goodFitsOfModelsWithASwitchStaySilent(testCase)
             t = (0.25:0.25:6).';
             switches = ["heav(t-1)", "heav(sin(2*t))", "heav(t-1)*heav(1.5-t)", ...
