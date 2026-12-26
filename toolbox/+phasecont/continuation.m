@@ -819,7 +819,7 @@ end
 % What finish reads of the model: phasecont.Run lets the caller delete the
 % model while the run goes.
 facts = struct("Model", m, "SourceSha256", m.SourceSha256, "IsDelay", isDelay, ...
-    "IsMap", isMap, "Parameters", m.Parameters);
+    "IsMap", isMap, "Parameters", m.Parameters, "Variables", m.Variables);
 lines = gobjects(1, 0);
 warnAutoOptions(m);
 if prepareOnly

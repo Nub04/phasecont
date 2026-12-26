@@ -138,6 +138,10 @@ classdef Branch < handle
         % The run that produced the branch, and which of its branches this is.
         Record {mustBeA(Record, "phasecont.internal.RunRecord"), mustBeScalarOrEmpty} = phasecont.internal.RunRecord.empty
         RunBranch (1,1) double = NaN
+        % The names of the variables of the model the run used, so that
+        % they are still known after the model was deleted; empty for a
+        % branch built by hand or saved by an earlier release.
+        VariableNames (1,:) string = strings(1,0)
     end
 
     methods (Hidden)
@@ -434,6 +438,20 @@ classdef Branch < handle
         end
     end
 
+    methods (Hidden)
+        function names = stateNames(br)
+            % The names of the variables, or empty when they are not known.
+            if br.hasModel()
+                names = br.Model.Variables(:).';
+                return
+            end
+            names = br.VariableNames;
+            if numel(names) ~= br.stateCount()
+                names = strings(1, 0);
+            end
+        end
+    end
+
     methods (Access = private)
         function h = drawOne(br, ax, var)
             % Draw this branch on ax: stability runs, then special points.
@@ -533,9 +551,9 @@ classdef Branch < handle
 
         function vi = variableIndex(br, var)
             % Index into the columns of U from a name or an index.
-            if ~br.hasModel()
+            names = br.stateNames();
+            if isempty(names)
                 n = br.stateCount();
-                names = strings(0, 1);
                 if ~(isempty(var) || (isnumeric(var) && isscalar(var) ...
                         && any(var == 1:n)))
                     if n == 0
@@ -546,8 +564,8 @@ classdef Branch < handle
                         "The model was deleted, so the names of its variables are not known. " ...
                         + "Give Var as a number from 1 to %d.", n);
                 end
+                names = strings(0, 1);
             else
-                names = br.Model.Variables;
                 n = numel(names);
             end
             vi = phasecont.internal.variableIndex(var, n, names);
@@ -559,10 +577,11 @@ classdef Branch < handle
         end
 
         function name = variableName(br, vi)
-            if ~br.hasModel()
+            names = br.stateNames();
+            if isempty(names)
                 name = "u" + vi;
             else
-                name = br.Model.Variables(vi);
+                name = names(vi);
             end
         end
 
