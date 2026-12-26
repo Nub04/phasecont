@@ -1458,7 +1458,7 @@ tok = regexp(message, '`([A-Za-z]\w*)\((\d+)\)` is (?:past the|read, but only)',
 if isempty(tok)
     return
 end
-code = regexprep(splitlines(phasecont.internal.readText(file)), '%.*$', '');
+code = withoutComments(splitlines(phasecont.internal.readText(file)));
 % The entry function is the first one. Its own functions further down have
 % names of their own, so only its lines are read.
 heads = find(~cellfun(@isempty, regexp(cellstr(code), '^\s*function\>', "once")));
@@ -1517,6 +1517,22 @@ for k = 1:3
     said = strtrim(said + " " + field(k) + " holds " + given(k) + " " + what ...
         + " and the function reads " + least(k) + need(k) + ". " + how(k));
 end
+end
+
+function code = withoutComments(code)
+% The lines CODE of a .m file without their comments, the lines and the
+% blocks between %{ and %}; a line keeps its number.
+depth = 0;
+for k = 1:numel(code)
+    mark = strtrim(code(k));
+    depth = depth + (mark == "%{");
+    if depth > 0
+        depth = depth - (mark == "%}");
+        code(k) = "";
+    end
+end
+% Text after ... is a comment too.
+code = regexprep(code, '(%|\.\.\.).*$', '');
 end
 
 function w = splitWords(text)

@@ -284,6 +284,16 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Editor.Status, "OK: 2 variable(s) (u, v), 2 parameter(s).");
         end
 
+        function theDialogDoesNotCountComments(testCase)
+            st = testCase.window();
+            file = testCase.Temp + "/old.m";
+            writelines(["function dx = old(t, x, k)"; "%{"; "old form: k(7)*x(9)"; "%}"; ...
+                "dx = [k(1)*x(2); ... was k(5)*x(5)"; "    -x(1)];"; "end"], file);
+            said = testCase.dialogError(st, file, {'1 0', '', ''});
+            testCase.verifySubstring(said, "Parameters holds 0 values and the function reads 1");
+            testCase.verifyFalse(contains(said, "Initial values"), said);
+        end
+
         function theDialogOpensAgainWithTheEarlierAnswers(testCase)
             st = testCase.window();
             file = testCase.lv();
