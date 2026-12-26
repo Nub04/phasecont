@@ -1204,6 +1204,7 @@ classdef Studio < handle
             if ~isempty(app.CaseBar) && isvalid(app.CaseBar)
                 app.CaseBar.setModelNames(m.Parameters);
                 app.CaseBar.setBase(valuesOf(m.Parameters, m.ParameterValues));
+                app.CaseBar.setSets(string({m.Sets.Name}), arrayfun(@setTip, m.Sets));
                 app.fitCases();
             end
             app.fitParameters();
@@ -2334,6 +2335,7 @@ classdef Studio < handle
                 @(v) app.chooseCase(v), @(t) app.caseStatus(t));
             app.CaseBar.Panel.Layout.Row = 2;
             app.CaseBar.HeightChangedFcn = @(~) app.fitCases();
+            app.CaseBar.SetChosenFcn = @(k) app.chooseSet(k);
             tabs = uitabgroup(g, Tag = "pc-plane-tabs");
             tabs.Layout.Row = 3;
             tabs.Layout.Column = 2;
@@ -2380,13 +2382,14 @@ classdef Studio < handle
 
         function fitCases(app)
             % The height of the slider area: the slider rows, and under them
-            % the case bar while a plane shows a model with parameters.
+            % the case bar while a plane shows a model with parameters or
+            % with set blocks.
             if isempty(app.CaseBar) || ~isvalid(app.CaseBar) || ~isfield(app.Ui, "SliderArea") ...
                     || ~isvalid(app.Ui.SliderArea)
                 return
             end
             on = ~isempty(app.Plane) && isvalid(app.Plane) && ~isempty(app.Model) ...
-                && isvalid(app.Model) && ~isempty(app.Model.Parameters);
+                && isvalid(app.Model) && ~(isempty(app.Model.Parameters) && isempty(app.Model.Sets));
             app.CaseBar.Panel.Visible = on;
             bar = 0;
             if on
@@ -2423,6 +2426,82 @@ classdef Studio < handle
             catch err
                 if isvalid(p)
                     p.say(string(err.message));
+                end
+            end
+        end
+
+        function chooseSet(app, k)
+            % The button of the K-th set block of the file was pressed. As
+            % XPPAUT does, it sets each parameter and each initial value that
+            % the block names, and computes what is on screen once. An entry
+            % without a number that XPPAUT reads, and any other name (an @
+            % option, say), is left out and named in the status line.
+            p = app.Plane;
+            if isempty(p) || ~isvalid(p) || app.modelGone() || k > numel(p.Model.Sets)
+                return
+            end
+            try
+                m = p.Model;
+                one = m.Sets(k);
+                names = reshape(one.Values.Name, 1, []);
+                values = reshape(one.Values.Value, 1, []);
+                read = isfinite(values);
+                isPar = read & ismember(names, m.Parameters);
+                isVar = read & ~isPar & ismember(names, m.Variables);
+                [vars, at] = unique(names(isVar), "last");
+                starts = values(isVar);
+                starts = starts(at);
+                for j = 1:numel(vars)
+                    p.setStart(vars(j), starts(j));
+                end
+                [pars, at] = unique(names(isPar), "last");
+                new = values(isPar);
+                new = new(at);
+                after = "";
+                if ~isempty(pars)
+                    p.editParameters(pars, new);
+                    if ~isvalid(app) || ~isvalid(p)
+                        return
+                    end
+                    % The sentences of the plane after its list of values:
+                    % what it computed again.
+                    list = strjoin(compose("%s = %.6g", pars(:), new(:)), ", ") + ".";
+                    if startsWith(p.Status, list)
+                        after = extractAfter(p.Status, strlength(list));
+                    end
+                end
+                set = strings(1, 0);
+                if ~isempty(pars)
+                    set(end+1) = strjoin(compose("%s = %.6g", pars(:), new(:)), ", ");
+                end
+                if ~isempty(vars)
+                    set(end+1) = "start values " ...
+                        + strjoin(compose("%s = %.6g", vars(:), starts(:)), ", ");
+                end
+                if isempty(set)
+                    said = "The set " + one.Name + " changes nothing in this model.";
+                else
+                    said = "Set " + one.Name + " of the file: " + strjoin(set, "; ") + ".";
+                end
+                other = names(read & ~isPar & ~isVar);
+                if ~isempty(other)
+                    said = said + " Left out, being no parameter or variable: " ...
+                        + strjoin(other, ", ") + ".";
+                end
+                unread = names(~read);
+                if ~isempty(unread)
+                    said = said + " Left out, XPPAUT reading no number there: " ...
+                        + strjoin(unread, ", ") + ".";
+                end
+                said = said + after;
+                p.say(said);
+                app.setStatus(said);
+            catch err
+                if isvalid(p)
+                    p.say(string(err.message));
+                end
+                if isvalid(app)
+                    app.sayError(err);
                 end
             end
         end
@@ -2701,6 +2780,18 @@ if numel(failed) > numel(parts)
     parts(end+1) = sprintf("%d more", numel(failed) - numel(parts));
 end
 text = " Failed: " + strjoin(parts, "; ") + ".";
+end
+
+function text = setTip(one)
+% The tooltip of the button of a set block: its entries as they are written.
+entries = strjoin(one.Values.Name + " = " + one.Values.Text, ", ");
+if isempty(one.Values.Name)
+    entries = "nothing";
+elseif strlength(entries) > 200
+    entries = extractBefore(entries, 198) + "...";
+end
+text = "A set block of the model file: " + entries + ". A press sets these values; " ...
+    + "the button is not saved with a session.";
 end
 
 function v = valuesOf(names, values)
