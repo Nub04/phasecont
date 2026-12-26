@@ -304,7 +304,7 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
         function goodFitsOfModelsWithASwitchStaySilent(testCase)
             t = (0.25:0.25:6).';
             switches = ["heav(t-1)", "heav(sin(2*t))", "heav(t-1)*heav(1.5-t)", ...
-                "if(mod(t,2)<1)then(1)else(0)", "heav(t-1.2345)"];
+                "if(mod(t,2)<1)then(1)else(0)", "heav(t-1.2345)", "abs(sin(t))", "max(0,sin(t))"];
             for i = 1:numel(switches)
                 m = testCase.model("par a=1, c=2" + newline + "x'=-a*x+c*" + switches(i) ...
                     + newline + "init x=1" + newline + "done" + newline);
@@ -369,6 +369,27 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
             r = testCase.verifyWarningFree(@() testCase.fitOf(m, [1; 1], struct(a = 1.3, c = 2.5), ...
                 t, exp(-t * [1 2]), ["a" "c"], "Observe", ["x" "y"], "Rtol", 1e-9, "Atol", 1e-12));
             testCase.verifyEqual(r.Estimate, [1; 2], "RelTol", 1e-6);
+        end
+
+        function theWarningForParametersOfASmallSizeSaysToRescale(testCase)
+            % One observed variable of size 1e-9: no tolerance reaches the
+            % values, and the text spoke of the sizes of observed variables.
+            S = 1e-9;
+            m = testCase.model("par a=1.2, b=7e-10" + newline + "x'=-a*x+b" + newline ...
+                + "init x=1e-9" + newline + "done" + newline);
+            t = (0.1:0.1:3).';
+            Y = 0.7 * S / 1.2 + (S - 0.7 * S / 1.2) * exp(-1.2 * t);
+            r = testCase.verifyWarning(@() phasecont.fit(m, S, struct(a = 1, b = 0.3 * S), t, Y, ...
+                Fit = ["a" "b"], Observe = "x", T0 = 0, Rtol = 1e-9, Atol = 1e-12 * S, FdStep = 1e-7, ...
+                FdScale = [1; S], Tau = 1e-3, GradTol = 1e-10, StepTol = 1e-10, MaxIter = 100), ...
+                "phasecont:fit:stoppedShort");
+            testCase.verifySubstring(strjoin(r.Warnings), "the fitted parameters are near 1");
+            % What it says to do finds the values.
+            n = testCase.model("par a=1.2, b=0.7" + newline + "x'=-a*x+b" + newline ...
+                + "init x=1" + newline + "done" + newline);
+            r = testCase.verifyWarningFree(@() testCase.fitOf(n, 1, struct(a = 1, b = 0.3), t, ...
+                Y / S, ["a" "b"], "Observe", "x", "Rtol", 1e-9, "Atol", 1e-12));
+            testCase.verifyEqual(r.Estimate, [1.2; 0.7], "RelTol", 1e-6);
         end
 
         function rightFitsOfStatesOfDifferentSizeStaySilent(testCase)

@@ -100,13 +100,14 @@ function r = fit(m, x0, P, t, Y, options)
 %   since they can step over a short event.
 %
 %   A stop on the step test can leave a parameter unmoved when the observed
-%   variables differ very much in size, such as 1e7 to 1. A stop on the
+%   variables differ very much in size, such as 1e7 to 1, or when a parameter
+%   is very small or very large, such as 1e-9. A stop on the
 %   gradient test can do so too: GradTol is compared with J'*f as it is, so it
 %   is met early by data of small size, such as 1e-6. Then the fit warns
 %   phasecont:fit:stoppedShort and names the parameter; the estimates are as
 %   they are. A smaller StepTol or GradTol can let the fit go on. Where the
 %   warning stays, rescale the model and the data so that the observed
-%   variables are of similar size.
+%   variables and the fitted parameters are near 1.
 %
 %   With Rtol and Atol a model that uses t takes steps of at most
 %   (T(end) - T0)/2000, as phasecont.ensemble does. MaxStep is not an
@@ -457,14 +458,15 @@ if any(late) && ~(v.Stop == "step" && any(coarse | unseen) && ~sizesApart(ctx))
     if v.Stop == "step"
         said = moved + ". Set a smaller StepTol, such as 1e-14, and fit again. If the " ...
             + "warning stays, rescale the model and the data so that the observed " ...
-            + "variables are of similar size. The estimate may be far from the best one: " ...
-            + "observed variables of very different size can do this.";
+            + "variables and the fitted parameters are near 1. The estimate may be far " ...
+            + "from the best one: sizes far from 1 or far apart can do this.";
     else
         % What to do comes first: the status line of Studio shows the start.
         said = moved + ". Set a much smaller GradTol, such as 1e-30, or rescale the model " ...
-            + "and the data so that the observed variables are of similar size, and fit " ...
-            + "again. The estimate may be far from the best one: GradTol is compared with " ...
-            + "the gradient as it is, so data of small size meet it early.";
+            + "and the data so that the observed variables and the fitted parameters are " ...
+            + "near 1, and fit again. The estimate may be far from the best one: " ...
+            + "GradTol is compared with the gradient as it is, so data of small size " ...
+            + "meet it early.";
     end
     texts = [said; texts];
     ids = ["phasecont:fit:stoppedShort"; ids];
