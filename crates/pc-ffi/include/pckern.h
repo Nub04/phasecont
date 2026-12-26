@@ -29,8 +29,9 @@
  *    compile, without running the job. The kernel is kept for later runs (on
  *    Metal none is kept). A panic of that worker is caught and not reported.
  *    Do not unload the library, because such a worker may still run its code.
- *    With CUDA, another run that waits in the driver behind that compile is
- *    still joined, so its free_handle waits.
+ *    The NVIDIA driver can make another run of the same backend (CUDA or
+ *    OpenCL) wait behind that compile. Such a run is still joined, so its
+ *    free_handle waits too.
  *
  * Layout constants below are for 64-bit targets and are checked at compile
  * time (define PCKERN_NO_LAYOUT_CHECK to skip) and by a Rust test.
