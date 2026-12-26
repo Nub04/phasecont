@@ -1670,6 +1670,40 @@ classdef Studio < handle
     end
 
     methods (Static, Hidden)
+        function savedPicture(fig)
+            % A window read from a .fig file has no live app behind it.
+            % Every control but the close button says so.
+            said = 'This window is a saved picture. Open Studio again with phasecont.app.Studio.';
+            line = findall(fig, "Tag", "pc-status");
+            if isscalar(line)
+                say = @(~, ~) set(line, "Text", said);
+                line.Text = said;
+            else
+                say = @(~, ~) uialert(fig, said, "Saved picture");
+            end
+            acts = ["ButtonPushedFcn" "ValueChangedFcn" "SelectionChangedFcn" ...
+                "CellEditCallback" "CellSelectionCallback" "MenuSelectedFcn" ...
+                "ClickedFcn" "DoubleClickedFcn" "ButtonDownFcn" "ImageClickedFcn" ...
+                "DisplayDataChangedFcn"];
+            % These fire by themselves, so they are emptied.
+            moves = ["ValueChangingFcn" "SizeChangedFcn" "ThemeChangedFcn" ...
+                "WindowButtonDownFcn" "WindowButtonMotionFcn" "WindowButtonUpFcn" ...
+                "KeyPressFcn" "KeyReleaseFcn" "WindowKeyPressFcn" ...
+                "WindowKeyReleaseFcn" "WindowScrollWheelFcn" "ContextMenuOpeningFcn"];
+            for one = reshape(findall(fig), 1, [])
+                for name = acts
+                    if isprop(one, name) && ~isempty(one.(name))
+                        one.(name) = say;
+                    end
+                end
+                for name = moves
+                    if isprop(one, name) && ~isempty(one.(name))
+                        one.(name) = '';
+                    end
+                end
+            end
+        end
+
         function position = openingPosition(screen)
             % Where a window opens on a screen of the size SCREEN (the
             % ScreenSize of groot): 1450 by 850 at (60, 60), lower and
@@ -2219,6 +2253,10 @@ classdef Studio < handle
                 HorizontalAlignment = "left");
             app.applyLayout();
             app.updateToolbar();
+            % A window that savefig wrote and openfig reads is a picture:
+            % its controls say so. Text, as for a popped-out plot: a handle
+            % would keep the folder of this toolbox.
+            fig.CreateFcn = 'try, phasecont.app.Studio.savedPicture(gcbo); catch, end';
         end
 
         function buildToolbar(app, root)

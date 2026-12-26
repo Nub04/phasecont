@@ -81,6 +81,32 @@ classdef EaseEditorHintsTest < matlab.unittest.TestCase
             testCase.verifySubstring(said, "two equations: x' = v and v' = ");
         end
 
+        function aWindowReadFromAFigFileSaysThatItIsAPicture(testCase)
+            st = testCase.window();
+            st.Editor.setEquations("x' = -a*x");
+            st.Editor.setParameters("a = 1");
+            testCase.assertTrue(st.Editor.check(), st.Editor.Status);
+            tmp = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            file = fullfile(tmp.Folder, "studio.fig");
+            savefig(st.Figure, file);
+            fig = openfig(file, "invisible");
+            testCase.addTeardown(@() delete(fig));
+            said = "This window is a saved picture. Open Studio again with phasecont.app.Studio.";
+            line = findall(fig, "Tag", "pc-status");
+            testCase.verifyEqual(string(line.Text), said);
+            for tag = ["pc-tool-open" "pc-btn-fill" "pc-case-add"]
+                b = findall(fig, "Tag", tag);
+                testCase.assertNotEmpty(b, tag);
+                line.Text = '';
+                b(1).ButtonPushedFcn(b(1), []);
+                testCase.verifyEqual(string(line.Text), said, tag);
+            end
+            more = findall(fig, "Tag", "pc-more");
+            line.Text = '';
+            more(1).ValueChangedFcn(more(1), []);
+            testCase.verifyEqual(string(line.Text), said);
+        end
+
         function oneErrorIsCountedAsOne(testCase)
             stub = testCase.stubWithOneError();
             app = phasecont.app.LatexStudio(Visible = "off", Executable = stub);
