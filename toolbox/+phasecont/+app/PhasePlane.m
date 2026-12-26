@@ -8307,6 +8307,13 @@ classdef PhasePlane < handle
             app.redrawItems();
         end
 
+        function tf = knobHeld(app)
+            % True while a slider is being moved: what need not follow each
+            % step waits until it is let go.
+            tf = app.Held || (~isempty(app.Sliders) && isvalid(app.Sliders) ...
+                && app.Sliders.knobHeld());
+        end
+
         function s = sliderRows(app)
             % What each slider row moves and over which range, as
             % SliderStrip.rows; no row without sliders.

@@ -111,6 +111,11 @@ classdef SliderStrip < handle
             end
         end
 
+        function tf = knobHeld(obj)
+            % True while the thumb of a row is held.
+            tf = obj.Grip ~= 0;
+        end
+
         function letGo(obj)
             % The mouse button went up. A drag that still holds a thumb ends
             % here; one that sent ValueChanged holds none.

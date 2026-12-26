@@ -133,6 +133,17 @@ classdef TimeView < handle
     end
 
     methods (Access = private)
+        function nameTips(obj, h, name)
+            % A data tip of the curve H reads the time and the variable NAME.
+            time = "t";
+            if obj.Plane.Model.IsMap
+                time = "n";
+            end
+            h.DataTipTemplate.Interpreter = "none";
+            h.DataTipTemplate.DataTipRows = [dataTipTextRow(time, "XData"); ...
+                dataTipTextRow(name, "YData")];
+        end
+
         function [mark, size] = runMark(~, j)
             % The marker of the J-th variable of a map with two or more runs.
             marks = ["." "o" "+" "*"];
@@ -215,6 +226,9 @@ classdef TimeView < handle
             ax.YLimMode = "auto";
             colors = ax.ColorOrder;
             stopped = 0;
+            % A tip template for each curve costs time, so the curves of a
+            % held slider have none: they get theirs when it is let go.
+            tips = ~p.knobHeld();
             % The places [t y] at which the x marks stand.
             ends = zeros(0, 2);
             for k = 1:numel(runs)
@@ -233,7 +247,10 @@ classdef TimeView < handle
                         color = own;
                     end
                     h = line(ax, tr.T, tr.X(:, i), Color = color, Tag = "pc-time-series", ...
-                        UserData = vars(i), PickableParts = "none");
+                        UserData = vars(i));
+                    if tips
+                        obj.nameTips(h, vars(i));
+                    end
                     if m.IsMap
                         set(h, LineStyle = "none", Marker = ".", MarkerSize = 9);
                         if several
