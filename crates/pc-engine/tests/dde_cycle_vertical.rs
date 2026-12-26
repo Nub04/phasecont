@@ -1,0 +1,66 @@
+//! A vertical branch of delay cycles: every orbit exists at one parameter value.
+
+use pc_engine::{
+    DdeCycleSetup, DdeCycleStart, DdeHopfCycle, Evaluator, Options, build_dde,
+    dde_continue_cycle_from_hopf, dde_hopf_cycle,
+};
+use pc_ode::{MapLoader, SourceMap, load};
+use std::f64::consts::FRAC_PI_2;
+use std::sync::atomic::AtomicBool;
+
+/// The linear delay equation x' = -a x(t - 1) has the cycles of every size at a = pi/2. The
+/// tangent test changes sign with the rounding of the parameter there, and each search for
+/// the LPC failed with a warning of its own.
+#[test]
+fn a_vertical_branch_gets_one_line_and_not_a_warning_per_step() {
+    let mut map = SourceMap::new();
+    let top = map.add("t.ode", "par a=1\nx'=-a*delay(x,1)\ndone\n");
+    let l = load(top, &mut map, &mut MapLoader::new());
+    let mut m = build_dde(&l.expanded, &l.info, Evaluator::Jit).expect("model builds");
+    let cancel = AtomicBool::new(false);
+    let mut setup = DdeCycleSetup {
+        params: vec![FRAC_PI_2],
+        free: 0,
+        ntst: 40,
+        ncol: 4,
+    };
+    let opts = Options {
+        max_newton: 20,
+        bounds: (1.4, 3.0),
+        h0: 0.1,
+        hmax: 2.0,
+        max_steps: 100,
+        ..Options::default()
+    };
+    let hopf = DdeHopfCycle {
+        x: vec![0.0],
+        omega: FRAC_PI_2,
+        eps: 0.02,
+    };
+    let c = dde_hopf_cycle(&mut m, &setup, &hopf, &opts, &cancel).expect("the first orbit");
+    setup.params[0] = c.alpha;
+    let start = DdeCycleStart {
+        profile: c.profile,
+        period: c.period,
+    };
+    let b = dde_continue_cycle_from_hopf(&mut m, &setup, &start, &opts, None, None, false, &cancel)
+        .expect("runs");
+    assert!(b.points.len() > 50, "{}", b.points.len());
+    assert!(
+        b.points.iter().all(|p| (p.alpha - FRAC_PI_2).abs() < 1e-12),
+        "the branch is vertical"
+    );
+    assert!(b.specials.is_empty(), "{:?}", b.specials.len());
+    assert!(
+        !b.warnings
+            .iter()
+            .any(|w| w.contains("could not locate LPC")),
+        "{:?}",
+        b.warnings
+    );
+    let said = b
+        .warnings
+        .iter()
+        .filter(|w| w.starts_with("the parameter does not change along the branch"));
+    assert_eq!(said.count(), 1, "{:?}", b.warnings);
+}

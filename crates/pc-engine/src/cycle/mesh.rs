@@ -97,6 +97,45 @@ fn equidistribution(
     (!small).then_some((eqf, deqf))
 }
 
+/// An estimate of the relative error of the orbit `u` on `mesh` from the jumps of its m-th
+/// derivative between the intervals, the quantity that the adaptation equidistributes
+/// (Russell and Christiansen 1978): the largest h_j^(m+1) |jump| / mean length of the two
+/// intervals there, over the range of the state, over the intervals and the states of a
+/// periodic orbit. Its size says no error; the limit on it is measured.
+pub(crate) fn jump_estimate(basis: &CollocationBasis, n: usize, mesh: &[f64], u: &[f64]) -> f64 {
+    let ntst = mesh.len() - 1;
+    let h = |j: usize| mesh[j + 1] - mesh[j];
+    let range: Vec<f64> = (0..n)
+        .map(|c| {
+            let (lo, hi) = u[c..]
+                .iter()
+                .step_by(n)
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &v| {
+                    (lo.min(v), hi.max(v))
+                });
+            hi - lo
+        })
+        .collect();
+    // A state that hardly moves beside the others is not judged by its own range.
+    let small = 1e-8 * range.iter().fold(0.0_f64, |a, &b| a.max(b));
+    let (mut left, mut right) = (vec![0.0; n], vec![0.0; n]);
+    mth_derivative(basis, n, mesh, u, ntst - 1, &mut left);
+    let mut jumps = vec![0.0; ntst];
+    for (j, jump) in jumps.iter_mut().enumerate() {
+        mth_derivative(basis, n, mesh, u, j, &mut right);
+        let mean = (h((j + ntst - 1) % ntst) + h(j)) / 2.0;
+        for c in (0..n).filter(|&c| range[c] > small) {
+            *jump = f64::max(*jump, (right[c] - left[c]).abs() / mean / range[c]);
+        }
+        left.copy_from_slice(&right);
+    }
+    let power = basis.m() as i32 + 1;
+    (0..ntst).fold(0.0, |worst, j| {
+        let jump = jumps[j].max(jumps[(j + 1) % ntst]);
+        f64::max(worst, pc_ir::hostmath::powi(h(j), power) * jump)
+    })
+}
+
 /// The new mesh for the orbit `u` on `mesh` (NEWMSH with the same N): the points where
 /// the equidistribution function takes the values i / N of its range. `None` keeps the
 /// mesh: when the derivatives are small, when the monitor is zero or not finite, or when

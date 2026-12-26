@@ -171,3 +171,29 @@ fn a_hopf_point_on_a_bound_to_rounding_gets_no_advice() {
     assert_eq!(b.points.len(), 1);
     assert!(about_h0(&b).is_empty(), "{:?}", b.warnings);
 }
+
+/// Cycles of radius r with al = -(2 q - 1.5 q^2 + q^3 / 3), q = (r/a)^2: they turn at r = a
+/// and at r = sqrt(2) a, a factor 4^(1/4) apart in amplitude.
+fn turning_twice(a: f64, h0: f64) -> Branch {
+    let q = format!("((x^2+y^2)/{a:e}^2)");
+    let f = format!("(2*{q}-1.5*{q}^2+{q}^3/3)");
+    let src = format!("par al=0\nx'=al*x-1.3*y+x*{f}\ny'=1.3*x+al*y+y*{f}\ninit x=0, y=0\ndone\n");
+    run(&src, &[0.0], &[0.0, 0.0], h0, (-100.0, 100.0))
+}
+
+/// Both folds lie below the first cycle. Orbits of half the amplitude each time step over the
+/// stretch between them, where alone the slope has the other sign.
+#[test]
+fn two_folds_before_the_first_cycle_are_named() {
+    for a in [5e-3, 7e-3] {
+        let b = turning_twice(a, 0.01);
+        assert!(folds(&b).is_empty(), "{a}: {:?}", folds(&b));
+        let h0 = advised(&b);
+        let w = about_h0(&b)[0];
+        assert!(
+            w.contains("the branch turns between the Hopf point"),
+            "{a}: {w}"
+        );
+        assert_eq!(folds(&turning_twice(a, h0)).len(), 2, "{a}: H0 = {h0}");
+    }
+}

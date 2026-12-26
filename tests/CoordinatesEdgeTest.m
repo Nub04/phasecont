@@ -105,6 +105,74 @@ classdef CoordinatesEdgeTest < matlab.unittest.TestCase
             testCase.verifyEqual(app.AutoSingular.Display, [0 0 0], AbsTol = 1e-9);
         end
 
+        function aLargeHeightDoesNotMergeThePointsOfAPlane(testCase)
+            % r' = r (r - 0.3) (1 - r), theta' = sin(theta), z' = 2e6 - z: the
+            % equilibria off the axis are x = +-0.3 and x = +-1 with y = 0
+            % at the height 2e6. The height is no part of the radius: the
+            % starts of the search lie at radii inside the window, and the
+            % point on the axis does not cover its neighbours.
+            for h = ["2e6" "200" "1"]
+                app = testCase.makeApp("r'=r*(r-0.3)*(1-r)" + newline + "theta'=sin(theta)" + newline + ...
+                    "z'=" + h + "-z", "r=0.5,theta=1,z=" + h, Coordinates = "cylindrical");
+                app.showEquilibria(true);
+                U = [app.AutoEquilibria.U];
+                testCase.assertSize(U, [3 4], h);
+                testCase.verifyEqual(sort(U(1, :) .* cos(U(2, :))), [-1 -0.3 0.3 1], h, AbsTol = 1e-6);
+            end
+        end
+
+        function theBoxOfACylinderIsAsTallAsItIsWide(testCase)
+            % A long z range must not draw the box as a thin stick.
+            for h = [0.01 1 200]
+                app = testCase.makeApp("r'=r*(1-r)" + newline + "theta'=1" + newline ...
+                    + "z'=-z", "r=0.5,theta=1,z=0", Coordinates = "cylindrical");
+                app.setZWindow([0 h]);
+                ax = app.Axes;
+                span = [diff(ax.XLim) diff(ax.YLim) diff(ax.ZLim)] ./ ax.DataAspectRatio;
+                testCase.verifyEqual(span(3), max(span(1:2)), "RelTol", 1e-9, "h = " + h);
+                testCase.verifyEqual(ax.DataAspectRatio(1), ax.DataAspectRatio(2));
+            end
+        end
+
+        function theHintNamesTheHeightOnce(testCase)
+            for system = ["cylindrical" "spherical"]
+                app = testCase.makeApp("r'=r*(1-r)" + newline + "u'=1" + newline ...
+                    + "z'=-z", "r=0.5,u=1,z=0.5", Coordinates = system);
+                h = string(findall(ancestor(app.Axes, "figure"), "Tag", "pc-color-line").Text);
+                testCase.verifySubstring(h, "click to start a run on z = ");
+                testCase.verifyEqual(count(extractAfter(h, "a run on"), "="), 1, h);
+            end
+        end
+
+        function aViewWithoutItsEquilibriaSaysSo(testCase)
+            % r' = r (1 - r) (3 - r), theta' = sin(theta), z' = 50 - z: every
+            % equilibrium lies at z = 50, above the default window of z.
+            % With z' = 5 - z the window holds them, and nothing is said.
+            for z = [50 5]
+                app = testCase.makeApp("r'=r*(1-r)*(3-r)" + newline + "theta'=sin(theta)" + newline ...
+                    + "z'=" + z + "-z", "r=0.5,theta=1,z=10", Coordinates = "euclidean");
+                app.setCoordinates("cylindrical");
+                testCase.verifyEqual(isempty(app.AutoEquilibria), z == 50);
+                testCase.verifyEqual(count(app.Status, "The search found no equilibrium inside the window."), ...
+                    double(z == 50), app.Status);
+            end
+        end
+
+        function pointsThatDifferInAnUnplottedVariableAreAllListed(testCase)
+            % r' = r (1 - r), theta' = sin(theta), z' = sin(3 z) + r - 1 in the
+            % polar plane: at each of (1, 0) and (-1, 0) every z = k pi / 3 is
+            % an equilibrium. Newton's method from z = 0.6, where 3 cos(3 z)
+            % is near 0, ends at different ones for different r.
+            app = testCase.makeApp("r'=r*(1-r)" + newline + "theta'=sin(theta)" + newline + ...
+                "z'=sin(3*z)+r-1", "r=0.5,theta=1,z=0.6", Coordinates = "polar");
+            app.showEquilibria(true);
+            U = [app.AutoEquilibria.U];
+            testCase.verifyEqual(abs(U(1, :)), ones(1, size(U, 2)), AbsTol = 1e-6);
+            Z = round(U(3, cos(U(2, :)) > 0), 6);
+            testCase.verifyGreaterThan(numel(Z), 1);
+            testCase.verifyNumElements(unique(Z), numel(Z));
+        end
+
         function theNullclineOnTheSeamIsDrawn(testCase)
             % theta' = sin(theta) is zero at theta = 0 and theta = pi. The
             % branch theta = pi is the negative x axis, up to the corner

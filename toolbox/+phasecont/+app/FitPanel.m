@@ -186,10 +186,18 @@ classdef FitPanel < handle
             obj.Ui.Run.Enable = "off";
             obj.setStatus("Fitting ... phasecont.fit blocks the window and reports no progress.");
             drawnow;
-            r = phasecont.fit(m, x0, p, t, Y, args{:});
-            obj.Result = r;
-            obj.Data = [t(:) Y];
-            obj.makeOverlay(m, x0, t, r, args);
+            try
+                r = phasecont.fit(m, x0, p, t, Y, args{:});
+                obj.Result = r;
+                obj.Data = [t(:) Y];
+                obj.makeOverlay(m, x0, t, r, args);
+            catch err
+                % The estimates of an earlier fit do not answer this one.
+                if isvalid(obj)
+                    obj.dropResult();
+                end
+                rethrow(err);
+            end
             clear release
             obj.fillTable();
             obj.draw();
@@ -622,12 +630,12 @@ classdef FitPanel < handle
         end
 
         function text = apartText(obj)
-            % A sentence when the data fix only a combination of parameters.
+            % The warnings of phasecont.fit that the data do not fix a
+            % parameter, or only a combination of some.
+            fixed = obj.Result.Warnings(startsWith(obj.Result.Warnings, "The data "));
             text = "";
-            weak = phasecont.internal.weakParameters(obj.Result.Jacobian);
-            if any(weak)
-                text = " The fit cannot tell " + strjoin(obj.Result.Fit(weak), ", ") ...
-                    + " apart: only a combination of them is fixed. Leave one of them out of Fit and press Fit again.";
+            if ~isempty(fixed)
+                text = " " + strjoin(replace(fixed, "fit again.", "press Fit again."), " ");
             end
         end
 
@@ -667,15 +675,21 @@ classdef FitPanel < handle
         end
 
         function text = lineText(obj)
-            % The marks of a one-variable model are on the phase line: that tab
-            % is shown, and the sentence says so.
+            % Where the fit is drawn. The marks of a one-variable model are on
+            % the phase line: that tab is shown, and the sentence says so.
             text = "";
             plane = obj.Studio.Plane;
-            if numel(obj.Model.Variables) > 1 || isempty(plane) || ~isvalid(plane)
+            if isempty(plane) || ~isvalid(plane)
                 return
             end
-            phasecont.internal.showPlaneTab(plane);
-            text = " The fitted values are on the phase line.";
+            if numel(obj.Model.Variables) == 1
+                phasecont.internal.showPlaneTab(plane);
+                text = " The fitted values are on the phase line.";
+            end
+            if obj.Studio.LayoutMode == "narrow"
+                % The plane is behind the other tab of the window.
+                text = text + " See the plane in the Workspace tab.";
+            end
         end
 
         function fillTable(obj)

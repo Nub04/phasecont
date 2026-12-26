@@ -261,6 +261,10 @@ classdef Branch < handle
             if isempty(br)
                 return
             end
+            % A wrong Var is refused before newplot clears the axes.
+            for k = 1:numel(br)
+                br(k).checkVar(options.Var);
+            end
             if isempty(options.Parent)
                 ax = newplot;
             else
@@ -434,7 +438,7 @@ classdef Branch < handle
         function h = drawOne(br, ax, var)
             % Draw this branch on ax: stability runs, then special points.
             if br.Type ~= "EP" && br.Type ~= "LC"
-                h = br.drawCurve(ax, var);
+                h = br.drawCurve(ax);
                 return
             end
             vi = br.variableIndex(var);
@@ -487,14 +491,8 @@ classdef Branch < handle
             ylabel(ax, ylab);
         end
 
-        function h = drawCurve(br, ax, var)
+        function h = drawCurve(br, ax)
             % Draw a curve in the (a1, a2) plane with its special points.
-            if ~isempty(var)
-                error("phasecont:model:badOption", ...
-                    "%s %s curve is plotted in its parameter plane and takes no Var.", ...
-                    phasecont.internal.curveArticle(br.Type), ...
-                    br.Type);
-            end
             h = gobjects(0, 1);
             if isempty(br.Alpha)
                 return
@@ -519,6 +517,18 @@ classdef Branch < handle
             h = [h; specialMarks(ax, br.Specials, px, py)];
             xlabel(ax, br.Free(1));
             ylabel(ax, br.Free(2));
+        end
+
+        function checkVar(br, var)
+            % The error of a Var that plot cannot draw for this branch.
+            if br.Type == "EP" || br.Type == "LC"
+                br.variableIndex(var);
+            elseif ~isempty(var)
+                error("phasecont:model:badOption", ...
+                    "%s %s curve is plotted in its parameter plane and takes no Var.", ...
+                    phasecont.internal.curveArticle(br.Type), ...
+                    br.Type);
+            end
         end
 
         function vi = variableIndex(br, var)

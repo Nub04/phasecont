@@ -7,7 +7,7 @@
 
 use super::roots::{LinearDde, RootOptions, RootSet, characteristic_roots};
 use crate::branch::Options;
-use crate::ep::{EpSetup, equilibrium as ep_equilibrium};
+use crate::ep::{EpSetup, newton_equilibrium};
 use crate::error::EngineError;
 use crate::model::{DdeModel, ModelEval};
 use pc_ir::{DelaySlot, DelayTime, EntryKind};
@@ -175,15 +175,17 @@ impl ModelEval for Collapsed<'_> {
 }
 
 /// Newton's method on `G(x) = f(x, x, p) = 0` from `setup.u0`, with the tolerances and the
-/// iteration cap of `opts` and `NewtonFailed` otherwise. `setup.params` holds the
-/// declared parameters only; `setup.free` is not used.
+/// iteration cap of `opts` and `NewtonFailed` otherwise. A Jacobian that the plain pivot test
+/// calls singular is tried once more with its rows and columns scaled (SPEC section 5).
+/// `setup.params` holds the declared parameters only; `setup.free` is not used.
 pub fn equilibrium(
     m: &mut DdeModel,
     setup: &EpSetup,
     opts: &Options,
 ) -> Result<Vec<f64>, EngineError> {
     check_params(m, &setup.params)?;
-    ep_equilibrium(&mut Collapsed { m }, setup, opts)
+    let mut collapsed = Collapsed { m };
+    newton_equilibrium(&mut collapsed, setup, opts, false, None)
 }
 
 /// `G(x) = f(x, x, p)` as a vector, with `p` the declared parameters.

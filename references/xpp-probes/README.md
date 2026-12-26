@@ -99,7 +99,7 @@ In the status column, "matches" means PhaseCont agrees with XPPAUT (same value, 
 | `decl-number-expr` | What does number z=1+1 declare? | `number z=1+1` | 1 | ODE0023 error, value must be a number literal | PhaseCont choice |
 | `decl-par-expr` | What does par a=1+1 declare? | `par a=1+1` | 1 | ODE0023 error, value must be a number literal | PhaseCont choice |
 | `deriv-time` | Are `x'(t)=` and `dx/dt(s)=` read as `x'=` and `dx/dt=`? | `x'(t)=-x`, `dy/dt(s)=y`, `aux v=x+10*y` | v@3=22.75 (8.5.2) | no diagnostic; computes v@3=22.75 | matches |
-| `deriv-time-number` | What does XPPAUT do with a number in the brackets of `x'(2)=`? | `x'(2)=-x` | 0.25 (8.5.2) | ODE0020 error | PhaseCont choice |
+| `deriv-time-number` | What does XPPAUT do with a number or a longer name in the brackets of `x'(2)=`? | `x'(2)=-x`, `dy/dt(time)=1`, `aux v=x+10*y` | v@3=10.25 (8.5.2) | no diagnostic; computes v@3=10.25 | matches |
 | `derived-func-state` | What does a derived parameter get from a function that reads a state? | `!d=g(1)`, `g(u)=u*a+x` | 5 (the initial value of x) | ODE0053 error | PhaseCont choice |
 | `derived-later` | Can an aux read a derived parameter defined on a later line? | `aux v=d`, then `!d=a+1` | 4 | no diagnostic; computes 4 | matches |
 | `derived-state` | What does a derived parameter read from a state? | `!d=a*x` | 6 (the initial value of x) | ODE0053 error | PhaseCont choice |
@@ -132,6 +132,7 @@ In the status column, "matches" means PhaseCont agrees with XPPAUT (same value, 
 | `fixed-forward-func` | What does a fixed quantity get from a function that reads a later fixed quantity? | `b=g(1)`, `c=5`, `g(u)=u+c` | 1 (c is still 0) | ODE0042 error | PhaseCont choice |
 | `fixed-forward` | What does a fixed quantity read from a later line? | `b=c+1` above `c=2` | 1 | ODE0042 error, fixed quantity defined on a later line | PhaseCont choice |
 | `fn-array-block` | Does `f[j](u)=u*[j]` in a `%[1..3]` block declare f1, f2 and f3? | `f[j](u)=u*[j]`, `x[j]'=f[j](1)`, `aux v=f1(1)+10*f2(1)+100*f3(1)` | v@1=321 (8.5.2) | no diagnostic; computes v@1=321 | matches |
+| `fn-array-formal` | Does a formal name of a function take an index? | `f[j](u[j],v)=u[j]*[j]+v` in `%[1..3]`, `g(u[2])=u2*3`, `aux v=f1(1,0)+10*f2(1,0)+100*f3(1,0)`, `aux w=g(2)` | v@1=321 w@1=6 (8.5.2) | no diagnostic; computes v@1=321 w@1=6 | matches |
 | `fn-array-range` | Does `f[1..3](u)=u*[j]` on a range line declare f1, f2 and f3? | `f[1..3](u)=u*[j]`, `aux v=f1(1)+10*f2(1)+100*f3(1)` | v@1=321 (8.5.2) | no diagnostic; computes v@1=321 | matches |
 | `fn-atan2` | Which argument order does atan2 use? | `atan2(1,0)`, `atan2(-1,-1)` | v1=1.5707964 v2=-2.3561945 | no diagnostic; computes v1=1.5707964 v2=-2.3561945 | matches |
 | `fn-basic` | What do the elementary builtins give? | `tan(1)`, `asin(1)`, `sinh(1)`, `erf(1)`, `min(3,2)`, `sign(-3)` and 12 more | 18 values, see the file | no diagnostic | matches |
@@ -199,6 +200,7 @@ In the status column, "matches" means PhaseCont agrees with XPPAUT (same value, 
 | `include-quotes` | Does a quoted file name in #include load the file? | `#include "inc/a.ode"` | error (the name is undefined) | ODE0059 error | matches |
 | `index-fixed-bare` | What does a bare `[3]` give (XPPAUT 8.2.2)? | `aux v=[3]` | v=3 | ODE0015, a constant index can only follow a name | PhaseCont choice |
 | `index-fixed-decl` | Does a constant index on a declared name name the numbered symbol (XPPAUT 8.2.2)? | `y[1]'=1`, `dz[2]/dt=2`, `init q[2]=4`, `par a[2]=3`, `number n[2]=6`, `f[3]=7`, `!d[2]=n2+1`, `g[2](u)=u*4`, `table h[2] % 3 0 2 t^2`, `aux w[2]=y1+3`, a `%[1..2]` block with `v[j]=n[2]*[j]` | s=14 w=3 e=40 m=18 | no diagnostic; same values | matches |
+| `init-array-down` | Does `x(0)=` on a range that counts down set the values? | `y[3..1](0)=1`, `init z[3..1]=[j]`, `aux v=y1+10*y2+100*y3`, `aux w=z1+10*z2+100*z3` | v@1=0 w@1=321 (8.5.2: the `(0)=` line is ignored, the `init` line is read) | ODE0082 warning; computes v=111 w=321 | PhaseCont choice |
 | `index-fixed-initval` | Does the init value `x[1](0)=3` set `x1` (XPPAUT 8.2.2)? | `x1'=1`, `x[1](0)=3`, `aux v=x1` | v=0 (not set) | ODE0015 error | PhaseCont choice |
 | `index-fixed-range-line` | Does a constant index next to a range line read as the numbered name (XPPAUT 8.2.2)? | `flux[1..3]=[j]*x`, `y'=-flux[3]`, `aux r=flux[2]+flux3` | r=5, yy=-3 at t=1 | no diagnostic; same values | matches |
 | `index-fixed-read` | Is `name[n]` read as `name<n>` in a formula (XPPAUT 8.2.2)? | `f3=7`, `par a2=3`, `k3=100`, `g2(u)=u*2`, `aux r=f[3]+a[2]+g[2](4)+k[03]` | r=118 | no diagnostic; computes 118 | matches |

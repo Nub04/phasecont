@@ -507,10 +507,11 @@ for name = publicNames(toolbox)
         else
             list = strings(1, 0);
         end
-        % A name that the function refuses with a hint is not offered, nor
-        % one that only the toolbox itself passes: Studio takes the window
+        % A name that the function refuses with a hint is not offered, nor a
+        % short name it takes for MaxSteps, nor one that only the toolbox
+        % itself passes: Studio takes the window
         % of a panel, Record the run of a point, Source a text for a model.
-        inner = any(tok(1) == ["MaxStep" "Studio" "Record"]) ...
+        inner = any(tok(1) == ["MaxStep" "MaxS" "MaxSt" "MaxSte" "M" "Ma" "Max" "Studio" "Record"]) ...
             || (tok(1) == "Source" && current == "phasecont.Model");
         if ~inner && ~any(list == tok(1))
             map(key) = [list tok(1)];

@@ -1,0 +1,12 @@
+# init-array-down: Does x(0)= on a range that counts down set the values?
+# xpp: v@1=0 w@1=321
+# states: 6
+# pc: ODE0082
+# ruling: XPPAUT 8.5.2 leaves y1, y2 and y3 at 0; an init line with the same range sets them. PhaseCont sets 1, 1 and 1, so v=111, and warns (language.md, Arrays).
+y[1..3]'=0
+y[3..1](0)=1
+z[1..3]'=0
+init z[3..1]=[j]
+aux v=y1+10*y2+100*y3
+aux w=z1+10*z2+100*z3
+@ total=1,dt=1,meth=euler

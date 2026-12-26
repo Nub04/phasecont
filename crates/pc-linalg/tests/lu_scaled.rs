@@ -359,3 +359,40 @@ fn a_row_at_rounding_level_is_not_scaled_up() {
     let m = col3([[-1.0, 0.0, 1.0], [0.0, -1e-16, 1e-16], [1.0, 1.0, 1.0]]);
     assert_eq!(Lu::new(&m, 3).err(), Some(LinalgError::Singular));
 }
+
+/// Matrices of rank n-1, the product of an n by n-1 and an n-1 by n matrix, with rows and
+/// columns in units from 1e-9 to 1e9. Where the plain factorization refuses one, the scaled
+/// retry does too.
+#[test]
+fn the_retry_takes_no_rank_deficient_matrix_in_units_far_apart() {
+    let mut rng = Rng(9);
+    let (mut refused, mut taken) = (0, Vec::new());
+    for k in 0..1000 {
+        let n = 2 + k % 7;
+        let left: Vec<f64> = (0..n * (n - 1)).map(|_| rng.unit()).collect();
+        let right: Vec<f64> = (0..(n - 1) * n).map(|_| rng.unit()).collect();
+        let row: Vec<f64> = (0..n).map(|_| 10f64.powi(rng.below(19) - 9)).collect();
+        let col: Vec<f64> = (0..n).map(|_| 10f64.powi(rng.below(19) - 9)).collect();
+        let a: Vec<f64> = (0..n * n)
+            .map(|e| {
+                let (i, j) = (e % n, e / n);
+                let v: f64 = (0..n - 1)
+                    .map(|m| left[i + n * m] * right[m + (n - 1) * j])
+                    .sum();
+                row[i] * v * col[j]
+            })
+            .collect();
+        if Lu::new_unscaled(&a, n).is_err() {
+            refused += 1;
+            if Lu::new(&a, n).is_ok() {
+                taken.push((k, n));
+            }
+        }
+    }
+    assert!(refused > 800, "{refused}");
+    assert!(
+        taken.is_empty(),
+        "{} of {refused} taken: {taken:?}",
+        taken.len()
+    );
+}

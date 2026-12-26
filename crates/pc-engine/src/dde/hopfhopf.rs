@@ -31,9 +31,10 @@ use super::lyap::{
     check_omega_floor, check_regular, delta, embed, frobenius_real, matvec, norm2, residual_gate,
     solve, transpose, unit_in_states, unstack,
 };
-use super::lyap2::{Ctx, add, conj_all};
+use super::lyap2::{Ctx, conj_all};
 use super::roots::LinearDde;
-use crate::error::EngineError;
+use super::unclear::{Mods, Sum, noisy, solved, words};
+use crate::error::{EngineError, keep_call_limit};
 use crate::model::DdeModel;
 use pc_linalg::{null_right, singular_values};
 
@@ -64,6 +65,24 @@ pub struct HopfHopf {
     pub null_residual_2: f64,
     /// The largest absolute entry of `f(x, ..., x, p)`.
     pub equilibrium_residual: f64,
+    /// The coefficients whose real part counts as 0, being below 1e-10 of the terms that were
+    /// added up, as bits: 1 `g2100`, 2 `g1011`, 4 `g1110`, 8 `g0021`. `theta`, `delta`,
+    /// `product`, `sign` and `case` take such a real part as 0.
+    pub zeroed: u8,
+    /// The coefficients whose real part may be nothing but rounding of the point and of the
+    /// null vectors, as bits of the same kind. Every number is computed from them as they are.
+    pub doubted: u8,
+}
+
+impl HopfHopf {
+    /// The warnings for the coefficients of `zeroed` and `doubted`.
+    pub fn rounding_warnings(&self) -> Vec<String> {
+        words(
+            self.zeroed,
+            self.doubted,
+            &["g2100", "g1011", "g1110", "g0021"],
+        )
+    }
 }
 
 /// The Hopf-Hopf coefficients of the point `(x, p, omega1, omega2)`, where `p` holds the
@@ -120,14 +139,14 @@ fn hopf_hopf_scaled(
     unit_in_states(&mut v.q1, &mut v.p1, d.as_deref());
     unit_in_states(&mut v.q2, &mut v.p2, d.as_deref());
     let mut cx = Ctx::new(m, x, p).scaled(d);
-    let g = compute(&mut cx, &lin, &v, omega1, omega2)?;
+    let (g, zeroed, doubted) = compute(&mut cx, &lin, &v, omega1, omega2)?;
     let Classes {
         product,
         sign,
         theta,
         delta,
         case,
-    } = classify(&g);
+    } = classify_without(&g, zeroed);
     let pair = |c: C| [c.re, c.im];
     Ok(HopfHopf {
         omega1,
@@ -144,6 +163,8 @@ fn hopf_hopf_scaled(
         null_residual_1: v.null_1,
         null_residual_2: v.null_2,
         equilibrium_residual: residual(m, x, p)?,
+        zeroed,
+        doubted,
     })
 }
 
@@ -287,6 +308,28 @@ fn classify(g: &Coefficients) -> Classes {
     }
 }
 
+/// [`classify`] with the real parts of the coefficients of the bits `zeroed` taken as 0.
+fn classify_without(g: &Coefficients, zeroed: u8) -> Classes {
+    if zeroed == 0 {
+        return classify(g);
+    }
+    let taken = |c: C, i: u8| {
+        let re = if zeroed >> i & 1 == 1 { 0.0 } else { c.re };
+        C::new(re, c.im)
+    };
+    let mut c = classify(&Coefficients {
+        g2100: taken(g.g2100, 0),
+        g1011: taken(g.g1011, 1),
+        g1110: taken(g.g1110, 2),
+        g0021: taken(g.g0021, 3),
+    });
+    // 0 over or times a negative number is -0.0, which adding 0.0 turns into 0.0.
+    c.product += 0.0;
+    c.theta = c.theta.map(|t| t + 0.0);
+    c.delta = c.delta.map(|d| d + 0.0);
+    c
+}
+
 /// The twelve unfolding cases of the Hopf-Hopf bifurcation in the lettering of Guckenheimer and
 /// Holmes, Section 7.5, as tabulated by Du, Niu, Guo and Wei, arXiv 1804.03775, Table I. The
 /// table is not checked against the book, so the letters are unconfirmed. SPEC section 8j-2
@@ -378,13 +421,20 @@ pub fn unfolding_case(
     }
 }
 
-/// `exp(i sigma theta) Delta(i sigma)^-1 eta` as a direction of the lowered model.
-fn exponential(cx: &Ctx, lin: &LinearDde, sigma: f64, eta: &[C]) -> Result<Vec<C>, EngineError> {
+/// `h = Delta(i sigma)^-1 eta` and `exp(i sigma theta) h` as a direction of the lowered model.
+fn exponential(
+    cx: &Ctx,
+    lin: &LinearDde,
+    sigma: f64,
+    eta: &[C],
+) -> Result<(Vec<C>, Vec<C>), EngineError> {
     let h = solve(&delta(lin, sigma, 0), lin.dim, eta)?;
-    Ok(cx.dir(&h, sigma))
+    let d = cx.dir(&h, sigma);
+    Ok((h, d))
 }
 
-/// The four coefficients for the given vectors. The caller has checked that `Delta(0)`,
+/// The four coefficients for the given vectors, with the bits of [`HopfHopf::zeroed`] and of
+/// [`HopfHopf::doubted`]. The caller has checked that `Delta(0)`,
 /// `Delta(2 i omega1)`, `Delta(2 i omega2)`, `Delta(i (omega1 + omega2))` and
 /// `Delta(i (omega1 - omega2))` are regular.
 fn compute(
@@ -393,7 +443,7 @@ fn compute(
     v: &Vectors,
     omega1: f64,
     omega2: f64,
-) -> Result<Coefficients, EngineError> {
+) -> Result<(Coefficients, u8, u8), EngineError> {
     let n = lin.dim;
     let f1 = cx.dir(&v.q1, omega1);
     let f2 = cx.dir(&v.q2, omega2);
@@ -401,51 +451,124 @@ fn compute(
     let f2b = conj_all(&f2);
 
     let eta = cx.b(&f1, &f1b)?;
-    let h110000 = exponential(cx, lin, 0.0, &eta)?;
+    let (v110000, h110000) = exponential(cx, lin, 0.0, &eta)?;
     let eta = cx.b(&f1, &f1)?;
-    let h200000 = exponential(cx, lin, 2.0 * omega1, &eta)?;
+    let (v200000, h200000) = exponential(cx, lin, 2.0 * omega1, &eta)?;
     let eta = cx.b(&f1, &f2)?;
-    let h101000 = exponential(cx, lin, omega1 + omega2, &eta)?;
+    let (v101000, h101000) = exponential(cx, lin, omega1 + omega2, &eta)?;
     let eta = cx.b(&f2, &f2b)?;
-    let h001100 = exponential(cx, lin, 0.0, &eta)?;
+    let (v001100, h001100) = exponential(cx, lin, 0.0, &eta)?;
     let eta = cx.b(&f1, &f2b)?;
-    let h100100 = exponential(cx, lin, omega1 - omega2, &eta)?;
+    let (v100100, h100100) = exponential(cx, lin, omega1 - omega2, &eta)?;
     let h100100b = conj_all(&h100100);
     let eta = cx.b(&f2, &f2)?;
-    let h002000 = exponential(cx, lin, 2.0 * omega2, &eta)?;
+    let (v002000, h002000) = exponential(cx, lin, 2.0 * omega2, &eta)?;
 
-    let mut t = vec![C::ZERO; n];
-    add(&mut t, 2.0, &cx.b(&f1, &h110000)?);
-    add(&mut t, 1.0, &cx.b(&f1b, &h200000)?);
-    add(&mut t, 1.0, &cx.c(&f1, &f1, &f1b)?);
-    let g2100 = bilinear(&v.p1, &t).scale(0.5);
+    let mut t = Sum::new(n);
+    t.add(2.0, &cx.b(&f1, &h110000)?);
+    t.add(1.0, &cx.b(&f1b, &h200000)?);
+    t.add(1.0, &cx.c(&f1, &f1, &f1b)?);
+    let g2100 = bilinear(&v.p1, &t.value).scale(0.5);
+    let mut zeroed = u8::from(t.cancels(g2100.re, &v.p1, 0.5));
 
-    let mut t = vec![C::ZERO; n];
-    add(&mut t, 1.0, &cx.b(&f2b, &h101000)?);
-    add(&mut t, 1.0, &cx.b(&f1, &h001100)?);
-    add(&mut t, 1.0, &cx.b(&f2, &h100100)?);
-    add(&mut t, 1.0, &cx.c(&f1, &f2, &f2b)?);
-    let g1011 = bilinear(&v.p1, &t);
+    let mut t = Sum::new(n);
+    t.add(1.0, &cx.b(&f2b, &h101000)?);
+    t.add(1.0, &cx.b(&f1, &h001100)?);
+    t.add(1.0, &cx.b(&f2, &h100100)?);
+    t.add(1.0, &cx.c(&f1, &f2, &f2b)?);
+    let g1011 = bilinear(&v.p1, &t.value);
+    zeroed |= u8::from(t.cancels(g1011.re, &v.p1, 1.0)) << 1;
 
-    let mut t = vec![C::ZERO; n];
-    add(&mut t, 1.0, &cx.b(&f1b, &h101000)?);
-    add(&mut t, 1.0, &cx.b(&f1, &h100100b)?);
-    add(&mut t, 1.0, &cx.b(&f2, &h110000)?);
-    add(&mut t, 1.0, &cx.c(&f1, &f1b, &f2)?);
-    let g1110 = bilinear(&v.p2, &t);
+    let mut t = Sum::new(n);
+    t.add(1.0, &cx.b(&f1b, &h101000)?);
+    t.add(1.0, &cx.b(&f1, &h100100b)?);
+    t.add(1.0, &cx.b(&f2, &h110000)?);
+    t.add(1.0, &cx.c(&f1, &f1b, &f2)?);
+    let g1110 = bilinear(&v.p2, &t.value);
+    zeroed |= u8::from(t.cancels(g1110.re, &v.p2, 1.0)) << 2;
 
-    let mut t = vec![C::ZERO; n];
-    add(&mut t, 2.0, &cx.b(&f2, &h001100)?);
-    add(&mut t, 1.0, &cx.b(&f2b, &h002000)?);
-    add(&mut t, 1.0, &cx.c(&f2, &f2, &f2b)?);
-    let g0021 = bilinear(&v.p2, &t).scale(0.5);
+    let mut t = Sum::new(n);
+    t.add(2.0, &cx.b(&f2, &h001100)?);
+    t.add(1.0, &cx.b(&f2b, &h002000)?);
+    t.add(1.0, &cx.c(&f2, &f2, &f2b)?);
+    let g0021 = bilinear(&v.p2, &t.value).scale(0.5);
+    zeroed |= u8::from(t.cancels(g0021.re, &v.p2, 0.5)) << 3;
 
-    Ok(Coefficients {
+    let g = Coefficients {
         g2100,
         g1011,
         g1110,
         g0021,
-    })
+    };
+
+    let mut doubt = || -> Result<u8, EngineError> {
+        let u = cx.point_moduli();
+        let (a1, a2) = (Mods::of(&v.q1), Mods::of(&v.q2));
+        let mut sized = |sigma, h: &[C], y: &Mods, z: &Mods| solved(cx, lin, sigma, h, [y, z], &u);
+        let m110 = sized(0.0, &v110000, &a1, &a1)?;
+        let m200 = sized(2.0 * omega1, &v200000, &a1, &a1)?;
+        let m101 = sized(omega1 + omega2, &v101000, &a1, &a2)?;
+        let m001 = sized(0.0, &v001100, &a2, &a2)?;
+        let m100 = sized(omega1 - omega2, &v100100, &a1, &a2)?;
+        let m002 = sized(2.0 * omega2, &v002000, &a2, &a2)?;
+        // For each coefficient the weights and the arguments of its terms, in their order.
+        type Term<'a> = (f64, &'a [&'a Mods]);
+        let each: [(f64, &[C], f64, &[Term]); 4] = [
+            (
+                g.g2100.re,
+                &v.p1,
+                0.5,
+                &[
+                    (2.0, &[&a1, &m110]),
+                    (1.0, &[&a1, &m200]),
+                    (1.0, &[&a1, &a1, &a1]),
+                ],
+            ),
+            (
+                g.g1011.re,
+                &v.p1,
+                1.0,
+                &[
+                    (1.0, &[&a2, &m101]),
+                    (1.0, &[&a1, &m001]),
+                    (1.0, &[&a2, &m100]),
+                    (1.0, &[&a1, &a2, &a2]),
+                ],
+            ),
+            (
+                g.g1110.re,
+                &v.p2,
+                1.0,
+                &[
+                    (1.0, &[&a1, &m101]),
+                    (1.0, &[&a1, &m100]),
+                    (1.0, &[&a2, &m110]),
+                    (1.0, &[&a1, &a1, &a2]),
+                ],
+            ),
+            (
+                g.g0021.re,
+                &v.p2,
+                0.5,
+                &[
+                    (2.0, &[&a2, &m001]),
+                    (1.0, &[&a2, &m002]),
+                    (1.0, &[&a2, &a2, &a2]),
+                ],
+            ),
+        ];
+        let mut bits = 0;
+        for (i, (re, p, scale, terms)) in each.into_iter().enumerate() {
+            if zeroed >> i & 1 == 0 {
+                bits |= u8::from(noisy(cx, &u, re, p, scale, terms)?) << i;
+            }
+        }
+        Ok(bits)
+    };
+    // A second test that only warns: where it cannot be made it says nothing.
+    let doubted = keep_call_limit(doubt(), |_| 0)?;
+
+    Ok((g, zeroed, doubted))
 }
 
 #[cfg(test)]
