@@ -23,6 +23,8 @@ function tr = simulate(m, x0, tspan, options)
 %               the model when X0 is a vector)
 %     RelTol    relative error tolerance, positive (default 1e-8)
 %     AbsTol    absolute error tolerance, positive (default 1e-10)
+%     Rtol, Atol  the same two, by the names that ensemble and fit use;
+%               one tolerance takes one of its two names in a call
 %     MaxSteps  most accepted steps, a positive integer (default 100000)
 %     Hmax      largest step length, positive; Inf means no cap. The default
 %               is no cap, and |T1-T0|/2000 for a model that uses t
@@ -79,6 +81,10 @@ arguments
     options.Params = []
     options.RelTol = []
     options.AbsTol = []
+    options.Rtol = []
+    options.Atol = []
+    options.R = []
+    options.A = []
     options.MaxSteps = []
     options.MaxS = []
     options.MaxSt = []
@@ -98,6 +104,8 @@ if ~isempty(options.MaxStep)
         "MaxStep is not an option: Hmax is the largest step length, MaxSteps the number of steps.");
 end
 options = phasecont.internal.maxStepsAlias(options, "phasecont:model:badOption");
+[options, said] = phasecont.internal.toleranceAlias(options, ["RelTol" "AbsTol"], ...
+    "phasecont:model:badOption");
 
 if m.IsDelay
     error("phasecont:engine:badArg", "The model has delay terms, and simulate is for " ...
@@ -108,7 +116,7 @@ end
 if m.IsMap
     % SPEC 8u: TSPAN first, then the options that do not apply to a map.
     tspan = mapSpan(tspan);
-    refuseMapOptions(options);
+    refuseMapOptions(options, said);
     [u0, p] = startValues(m, x0, options.Params);
     type = "ITER";
     thin = [];
@@ -124,7 +132,7 @@ else
     [u0, p] = startValues(m, x0, options.Params);
     type = "IVP";
     thin = thinOption(options.Thin);
-    problem = ivpProblem(tspan, options, auxKey(m), thin, ~m.Autonomous);
+    problem = ivpProblem(tspan, options, said, auxKey(m), thin, ~m.Autonomous);
 end
 
 n = numel(m.Variables);
@@ -231,15 +239,15 @@ end
 text = text + ".";
 end
 
-function problem = ivpProblem(tspan, options, aux, thin, forced)
+function problem = ivpProblem(tspan, options, said, aux, thin, forced)
 % The IVP problem JSON, with an options entry for each option given. A model
 % that uses t (FORCED) and no Hmax gets the step cap |t1 - t0|/2000. The
 % thin key comes last, as ,"thin":<tol>,"thin_rule":2, so that continuation
 % can take it out again by an exact match (thinKey, thinRuleKey).
 import phasecont.internal.num2json
 parts = strings(1, 0);
-parts(end+1) = numberOption("rtol", options.RelTol, "RelTol", false);
-parts(end+1) = numberOption("atol", options.AbsTol, "AbsTol", false);
+parts(end+1) = numberOption("rtol", options.RelTol, said(1), false);
+parts(end+1) = numberOption("atol", options.AbsTol, said(2), false);
 parts(end+1) = numberOption("max_steps", options.MaxSteps, "MaxSteps", true);
 if isempty(options.Hmax)
     % The solver steps over a pulse that lies between two of its stages.
@@ -294,13 +302,19 @@ if ~ok
 end
 end
 
-function refuseMapOptions(options)
+function refuseMapOptions(options, said)
 % The solver options of an ODE run do not apply to a map.
 for name = ["RelTol" "AbsTol" "MaxSteps" "Hmax" "Thin"]
     if ~isempty(options.(name))
+        shown = name;
+        if name == "RelTol"
+            shown = said(1);
+        elseif name == "AbsTol"
+            shown = said(2);
+        end
         error("phasecont:simulate:mapOption", ...
             "%s does not apply to a map: simulate iterates a map from n0 to n1.", ...
-            name);
+            shown);
     end
 end
 end

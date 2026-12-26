@@ -472,7 +472,8 @@ classdef FitPanel < handle
                 end
                 error(err.identifier, "%s", text);
             end
-            args = phasecont.app.RunPanel.mergePairs(args, more);
+            args = phasecont.app.RunPanel.mergePairs(args, ...
+                phasecont.internal.toleranceMore(more, true));
 
             function n = names(text)
                 n = strtrim(split(strtrim(string(text)), [",", " "]));
@@ -509,7 +510,8 @@ classdef FitPanel < handle
             given = strings(1, 0);
             readable = ~obj.Model.IsMap;
             try
-                args = phasecont.app.RunPanel.parseMore(string(u.Options.Value));
+                args = phasecont.internal.toleranceMore( ...
+                    phasecont.app.RunPanel.parseMore(string(u.Options.Value)));
                 given = string(args(1:2:end));
             catch
                 % Options cannot be read: the check of that box says why.

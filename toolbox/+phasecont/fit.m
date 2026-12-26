@@ -24,7 +24,8 @@ function r = fit(m, x0, P, t, Y, options)
 %     Observe    string array of variable names the data belongs to
 %     T0         time of the start state
 %     Dt         step of Runge-Kutta 4, or
-%     Rtol, Atol tolerances of Dormand-Prince 5(4), as in phasecont.ensemble.
+%     Rtol, Atol tolerances of Dormand-Prince 5(4), as in phasecont.ensemble,
+%                which also takes them as RelTol and AbsTol.
 %     FdStep     relative step of the forward difference: column j of the
 %                Jacobian uses FdStep*max(abs(q_j), s_j). Nielsen et al. use
 %                1e-7 in their examples.
@@ -142,6 +143,10 @@ arguments
     options.Dt = []
     options.Rtol = []
     options.Atol = []
+    options.RelTol = []
+    options.AbsTol = []
+    options.R = []
+    options.A = []
     options.FdStep = []
     options.FdScale = []
     options.Tau = []
@@ -162,6 +167,8 @@ if ~isempty(options.MaxStep)
         "MaxStep is not an option: MaxSteps is the number of steps. The largest step length, Hmax in simulate and ensemble, cannot be set in a fit.");
 end
 options = phasecont.internal.maxStepsAlias(options, "phasecont:fit:badOption");
+options = phasecont.internal.toleranceAlias(options, ["Rtol" "Atol"], ...
+    "phasecont:fit:badOption");
 if m.IsMap
     error("phasecont:fit:mapModel", ...
         "fit fits ODE models, and this model is a map (x(t+1)=... or @ meth=discrete). Fitting a map is not supported.");

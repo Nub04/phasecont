@@ -557,7 +557,8 @@ classdef EnsemblePanel < handle
                 args = [args, {"Device", dev}];
             end
             args = phasecont.app.RunPanel.mergePairs(args, ...
-                phasecont.app.RunPanel.parseMore(string(obj.Ui.More.Value)));
+                phasecont.internal.toleranceMore( ...
+                phasecont.app.RunPanel.parseMore(string(obj.Ui.More.Value)), true));
         end
 
         function requireInputs(obj)
@@ -578,7 +579,8 @@ classdef EnsemblePanel < handle
             given = strings(1, 0);
             readable = true;
             try
-                args = phasecont.app.RunPanel.parseMore(string(u.More.Value));
+                args = phasecont.internal.toleranceMore( ...
+                    phasecont.app.RunPanel.parseMore(string(u.More.Value)));
                 given = string(args(1:2:end));
             catch
                 % More cannot be read: the check of that box says why.
@@ -673,7 +675,8 @@ classdef EnsemblePanel < handle
             % none). It comes back when that goes.
             given = strings(1, 0);
             try
-                args = phasecont.app.RunPanel.parseMore(string(obj.Ui.More.Value));
+                args = phasecont.internal.toleranceMore( ...
+                    phasecont.app.RunPanel.parseMore(string(obj.Ui.More.Value)));
                 given = string(args(1:2:end));
             catch
                 % More cannot be read: the run says why.

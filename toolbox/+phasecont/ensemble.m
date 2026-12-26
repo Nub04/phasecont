@@ -42,6 +42,8 @@ function r = ensemble(m, x0, p, tspan, options)
 %     Rtol, Atol  tolerances of the Dormand-Prince 5(4) method with one step
 %                 size per trajectory, or
 %     Dt          step length of the fixed-step Runge-Kutta 4 method.
+%                 RelTol and AbsTol are the same two, as simulate names
+%                 them; one tolerance takes one of its two names in a call.
 %                 Give Rtol and Atol, or Dt, not both. Between two output
 %                 times it takes the fewest equal steps that are not longer
 %                 than Dt.
@@ -135,6 +137,10 @@ arguments
     options.Dt = []
     options.Rtol = []
     options.Atol = []
+    options.RelTol = []
+    options.AbsTol = []
+    options.R = []
+    options.A = []
     options.Hmax = []
     options.MaxSteps {mustBeScalarOrEmpty} = []
     options.MaxS {mustBeScalarOrEmpty} = []
@@ -158,6 +164,8 @@ if ~isempty(options.MaxStep)
         "MaxStep is not an option: Hmax is the largest step length, MaxSteps the number of steps.");
 end
 options = phasecont.internal.maxStepsAlias(options, "phasecont:ensemble:badOption");
+[options, said] = phasecont.internal.toleranceAlias(options, ["Rtol" "Atol"], ...
+    "phasecont:ensemble:badOption");
 if m.IsDelay
     error("phasecont:engine:badArg", "The model has delay terms, and neither " ...
         + "ensemble nor fit runs delay models. For a delay model use " ...
@@ -183,9 +191,9 @@ end
 isMap = m.IsMap;
 if isMap
     method = "iter";
-    mapOptions(options);
+    mapOptions(options, said);
 else
-    method = chooseMethod(options);
+    method = chooseMethod(options, said);
 end
 
 [x0, members] = startStates(m, x0, n);
@@ -498,7 +506,7 @@ if any(failed)
 end
 end
 
-function method = chooseMethod(options)
+function method = chooseMethod(options, said)
 % "rk4" when Dt is given, "dp5" when Rtol and Atol are. Never a default.
 haveDt = ~isempty(options.Dt);
 haveTol = ~isempty(options.Rtol) || ~isempty(options.Atol);
@@ -518,8 +526,8 @@ elseif haveTol
         error("phasecont:ensemble:missingTolerance", ...
             "Rtol and Atol are both required. They have no default.");
     end
-    positive(options.Rtol, "Rtol");
-    positive(options.Atol, "Atol");
+    positive(options.Rtol, said(1));
+    positive(options.Atol, said(2));
     if ~isempty(options.Hmax) && ~(isnumeric(options.Hmax) ...
             && isreal(options.Hmax) && isscalar(options.Hmax) && options.Hmax > 0)
         error("phasecont:ensemble:badOption", "Hmax must be positive or Inf.");
@@ -530,13 +538,19 @@ else
 end
 end
 
-function mapOptions(options)
+function mapOptions(options, said)
 % A map is iterated, so no option of a step method applies. Each one passed is
 % an error, checked in a fixed order.
 for name = ["Dt" "Rtol" "Atol" "Hmax" "MaxSteps"]
     if ~isempty(options.(name))
+        shown = name;
+        if name == "Rtol"
+            shown = said(1);
+        elseif name == "Atol"
+            shown = said(2);
+        end
         error("phasecont:ensemble:mapOption", ...
-            "%s does not apply to a map: ensemble iterates a map from n0 to n1.", name);
+            "%s does not apply to a map: ensemble iterates a map from n0 to n1.", shown);
     end
 end
 end
