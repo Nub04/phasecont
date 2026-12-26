@@ -84,6 +84,10 @@ fn dense_step(p: &dyn Problem) -> usize {
 const NO_STEP_MEMORY: &str = "not enough memory for another step; ask for fewer steps, fewer \
     states or, for a cycle, a smaller NTST";
 
+/// What a branch says when even its first step does not fit: fewer steps would not help.
+const NO_FIRST_STEP_MEMORY: &str =
+    "not enough memory for a step; ask for fewer states or, for a cycle, a smaller NTST";
+
 /// What a run says when its list of points cannot grow.
 const NO_POINT_MEMORY: &str = "not enough memory to keep more points; the points up to here are \
     kept, so ask for fewer steps";
@@ -823,7 +827,7 @@ pub(crate) fn run_branch(
     check_step_options(opts)?;
     // The first point takes what a step takes.
     if pc_linalg::room(1, dense_step(p)).is_err() {
-        return Err(EngineError::BadProblem(NO_STEP_MEMORY.into()));
+        return Err(EngineError::BadProblem(NO_FIRST_STEP_MEMORY.into()));
     }
     let (mut v, det) = match tangent0 {
         Some(t0) => {

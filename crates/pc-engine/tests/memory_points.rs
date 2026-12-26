@@ -364,3 +364,26 @@ fn a_long_delay_branch_of_a_large_model_keeps_the_room_for_its_roots() {
     .expect("a branch");
     ended_for_memory(&b.stop, b.points.len(), &b.warnings, 10);
 }
+
+/// Where not even the first step has room, no smaller number of steps helps.
+#[test]
+fn a_large_problem_without_room_for_its_first_step_does_not_ask_for_fewer_steps() {
+    let mut m = from_text(&with_chain("par a=0\nx'=a-x\n", 260));
+    let setup = EpSetup::new(0, vec![0.0], vec![0.0; 261]);
+    let opts = Options {
+        max_steps: 2,
+        ..Options::default()
+    };
+    // The first run of a thread also takes its buffers for matrix products.
+    let cancel = AtomicBool::new(false);
+    continue_ep(m.as_mut(), &setup, &opts, &cancel, &mut |_| {}).expect("a branch");
+    let e = capped(3 << 19, || {
+        continue_ep(m.as_mut(), &setup, &opts, &cancel, &mut |_| {})
+    })
+    .err()
+    .expect("no room for a step")
+    .to_string();
+    assert!(e.contains("not enough memory"), "{e}");
+    assert!(e.contains("fewer states"), "{e}");
+    assert!(!e.contains("fewer steps"), "{e}");
+}
