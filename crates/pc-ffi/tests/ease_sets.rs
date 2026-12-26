@@ -169,3 +169,22 @@ fn a_repeated_set_name_gives_two_blocks() {
     assert_eq!(v[0]["values"][0]["value"], 5.0);
     assert_eq!(v[1]["values"][0]["value"], 7.0);
 }
+
+/// An array block copies its `set` line, so the spans of the copies point at one text.
+#[test]
+fn a_set_in_an_array_block_is_listed_for_each_copy() {
+    let v = sets("par a1=1, a2=2\nx'=-x\n%[1..2]\nset s[j] {a[j]=5, b=[j]}\n%\ndone\n");
+    assert_eq!(
+        v,
+        json!([
+            {"name": "s1", "values": [
+                {"name": "a1", "text": "5", "value": 5.0},
+                {"name": "b", "text": "[j]", "value": null},
+            ]},
+            {"name": "s2", "values": [
+                {"name": "a2", "text": "5", "value": 5.0},
+                {"name": "b", "text": "[j]", "value": null},
+            ]},
+        ])
+    );
+}
