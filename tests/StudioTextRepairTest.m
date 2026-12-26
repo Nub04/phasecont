@@ -267,6 +267,38 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(said, "equilibrium"), said);
         end
 
+        % ---- labels at the edges of a branch plot ----
+
+        function aLabelAtTheLeftEdgeStaysInsideTheAxes(testCase)
+            m = testCase.model("par mu=-0.5" + newline + "x'=mu*x-y-x*(x^2+y^2)" + newline ...
+                + "y'=x+mu*y-y*(x^2+y^2)");
+            br = phasecont.continuation(m, [0; 0], Free = "mu", Bounds = [-1 1]);
+            fig = figure(Visible = "off");
+            testCase.addTeardown(@() close(fig));
+            br.plot(Parent = axes(fig));
+            ax = findobj(fig, "Type", "axes");
+            mark = findobj(ax, "Tag", "pc-label");
+            testCase.assertNumElements(mark, 1);
+            at = mark.UserData;
+            % Three more labels at the same point, and the point at the
+            % left edge of the axes.
+            for k = 1:3
+                text(ax, at(1), at(2), "LP" + k, Tag = "pc-label", UserData = at);
+            end
+            ax.XLim = [at(1), at(1) + 1];
+            drawnow;
+            drawnow;
+            box = getpixelposition(ax);
+            labels = findobj(ax, "Tag", "pc-label");
+            testCase.assertNumElements(labels, 4);
+            for t = reshape(labels, 1, [])
+                t.Units = "pixels";
+                testCase.verifyGreaterThanOrEqual(t.Extent(1), -2, string(t.String));
+                testCase.verifyLessThanOrEqual(t.Extent(1) + t.Extent(3), box(3) + 3, string(t.String));
+                t.Units = "data";
+            end
+        end
+
     end
 
     methods
