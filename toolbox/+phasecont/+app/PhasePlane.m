@@ -555,9 +555,9 @@ classdef PhasePlane < handle
             % slice to the state U (one value per variable) and marks U in
             % the plane with a diamond. The trajectories and equilibria
             % computed with the old parameters are removed, as for
-            % setParameter, and the search for equilibria runs once. The
-            % bifurcation diagram of Studio calls this when a point of a
-            % branch is clicked. MOVETO(APP, NAME, VALUE, U, ORBIT) also
+            % setParameter, and the search for equilibria runs once. A click
+            % on a point of a branch in the diagram of Studio does the same,
+            % but computes them again. MOVETO(APP, NAME, VALUE, U, ORBIT) also
             % draws ORBIT, a k-by-n matrix of states, as a line (the cycle
             % of a clicked point of a branch of cycles; Tag pc-moved-cycle).
             % NAME and VALUE can be vectors of the same length, for a point
@@ -7248,9 +7248,23 @@ classdef PhasePlane < handle
             % a parameter changed.
             items = app.Items;
             was = app.Params;
-            app.moveTo(name, value, u, orbit);
+            generation = app.Generation;
+            % moveTo finds no run to remove, and so says nothing of one.
+            app.Items = items(~cellfun(@(c) isa(c, "phasecont.Trajectory") ...
+                || isa(c, "phasecont.Point"), items));
+            try
+                app.moveTo(name, value, u, orbit);
+            catch err
+                app.Items = items;
+                rethrow(err);
+            end
             app.Items = items;
             moved = ~isequal(was, app.Params);
+            if ~moved
+                % Nothing to compute: runs that are being computed, with
+                % these values, go on (rerunItems).
+                app.Generation = generation;
+            end
             app.redrawItems();
         end
 

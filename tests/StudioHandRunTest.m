@@ -227,6 +227,74 @@ classdef StudioHandRunTest < matlab.unittest.TestCase
             testCase.verifyNumElements(testCase.trajectories(p), numel(new));
         end
 
+        function aClickDuringTheRecomputeLeavesNoOldRun(testCase)
+            % A second click on the same point comes in while the runs are
+            % computed again: every run still gets the new values.
+            st = testCase.hopfDiagram();
+            r = st.Runner;
+            p = st.Plane;
+            p.addTrajectory(0.5, 0.5);
+            p.addTrajectory(-0.5, 0.2);
+            old = testCase.trajectories(p);
+            [b, j] = testCase.special(r, "H");
+            again = true;
+            p.RerunHook = @clickAgain;
+            r.pickSpecial(b, j);
+            p.RerunHook = [];
+            testCase.assertFalse(again, "the second click came in");
+            new = testCase.trajectories(p);
+            testCase.assertNumElements(new, numel(old));
+            for k = 1:numel(new)
+                testCase.verifyNotEqual(new{k}.X(end, :), old{k}.X(end, :), "run " + k);
+            end
+            testCase.verifySubstring(st.Status, "again.");
+
+            function clickAgain()
+                if again
+                    again = false;
+                    r.pickSpecial(b, j);
+                end
+            end
+        end
+
+        function aMessageThatCameDuringTheRecomputeStays(testCase)
+            st = testCase.hopfDiagram();
+            r = st.Runner;
+            p = st.Plane;
+            p.addTrajectory(0.5, 0.5);
+            [b, j] = testCase.special(r, "H");
+            p.RerunHook = @() st.setStatus("A later message.");
+            r.pickSpecial(b, j);
+            p.RerunHook = [];
+            testCase.verifyTrue(startsWith(st.Status, "A later message."), st.Status);
+            testCase.verifySubstring(st.Status, "Computed 1 trajectory again.");
+        end
+
+        function theClickRemovesNoRunAndSaysSo(testCase)
+            % The line of the plane, beside the plot, says what the window
+            % says: nothing was removed.
+            st = testCase.hopfDiagram();
+            r = st.Runner;
+            p = st.Plane;
+            p.addTrajectory(0.5, 0.5);
+            [b, j] = testCase.special(r, "H");
+            r.pickSpecial(b, j);
+            testCase.verifyFalse(contains(p.Status, "Removed"), p.Status);
+            testCase.verifyFalse(contains(st.Status, "Removed"), st.Status);
+        end
+
+        function aPointOfTheDiagramStaysTheSeedAfterTheRecompute(testCase)
+            st = testCase.hopfDiagram();
+            r = st.Runner;
+            p = st.Plane;
+            p.findEquilibrium(0, 0);
+            p.selectPoint(1);
+            [b, j] = testCase.special(r, "H");
+            r.pickSpecial(b, j);
+            testCase.verifyEqual(r.Seed.Label, "H");
+            testCase.verifyEqual(r.Type, "LC");
+        end
+
         function aBranchWithoutSpecialPointsSaysWhereToLook(testCase)
             st = testCase.open(testCase.Pitchfork);
             r = st.Runner;

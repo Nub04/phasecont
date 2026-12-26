@@ -4053,10 +4053,11 @@ classdef RunPanel < handle
             obj.setStatus(msg);
             if moved
                 % After the status: a run polls, so a later click can come
-                % in meanwhile, and its status stays.
+                % in meanwhile, and its message stays; the note goes behind
+                % it.
                 note = plane.computeAgain();
                 if note ~= "" && isvalid(obj)
-                    obj.setStatus(msg + note);
+                    obj.setStatus(obj.Studio.Status + note);
                 end
             end
         end
