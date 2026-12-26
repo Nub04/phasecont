@@ -69,7 +69,7 @@ classdef EaseEnsemblePlotTest < matlab.unittest.TestCase
             testCase.verifyEqual(dots.XData(:), r.Final(1, :).');
             testCase.verifyEqual(dots.YData(:), r.Final(2, :).');
             testCase.verifyEqual(string(dots.LineStyle), "none");
-            testCase.verifySubstring(string(ax.Title.String), "t = 1");
+            testCase.verifySubstring(strjoin(string(ax.Title.String), " "), "t = 1");
             ax = axes(figure);
             plot(r, Var = "y", Parent = ax);
             dots = findobj(ax, "Tag", "pc-member-end");
@@ -95,12 +95,12 @@ classdef EaseEnsemblePlotTest < matlab.unittest.TestCase
             plot(r, Parent = ax);
             line = findobj(ax, "Tag", "pc-member");
             testCase.verifyEqual(nnz(isnan(line.XData)), 200);
-            testCase.verifySubstring(string(ax.Title.String), "200 of 1000 members drawn");
+            testCase.verifySubstring(strjoin(string(ax.Title.String), " "), "200 of 1000 members drawn");
             % Members that are asked for are all drawn.
             plot(r, Members = 1:300, Parent = cla(ax));
             line = findobj(ax, "Tag", "pc-member");
             testCase.verifyEqual(nnz(isnan(line.XData)), 300);
-            testCase.verifySubstring(string(ax.Title.String), "300 of 1000 members drawn");
+            testCase.verifySubstring(strjoin(string(ax.Title.String), " "), "300 of 1000 members drawn");
         end
 
         function aHundredThousandMembersStayQuick(testCase)
@@ -113,7 +113,7 @@ classdef EaseEnsemblePlotTest < matlab.unittest.TestCase
             dots = findobj(ax, "Tag", "pc-member-end");
             testCase.verifyEqual(numel(dots.XData), 10000);
             testCase.verifyEqual(dots.XData([1 end]), r.Final(1, [1 end]));
-            testCase.verifySubstring(string(ax.Title.String), "10000 of 100000 members drawn");
+            testCase.verifySubstring(strjoin(string(ax.Title.String), " "), "10000 of 100000 members drawn");
         end
 
         function stoppedMembersAreMarkedAndCounted(testCase)
@@ -125,7 +125,7 @@ classdef EaseEnsemblePlotTest < matlab.unittest.TestCase
             testCase.assertEqual(r.Status, ["bounds"; "ok"]);
             ax = axes(figure);
             plot(r, Parent = ax);
-            testCase.verifySubstring(string(ax.Title.String), "1 stopped early (x)");
+            testCase.verifySubstring(strjoin(string(ax.Title.String), " "), "1 stopped early (x)");
             mark = findobj(ax, "Tag", "pc-member-stopped-end");
             testCase.assertNumElements(mark, 1);
             testCase.verifyEqual(string(mark.Marker), "x");
@@ -142,7 +142,7 @@ classdef EaseEnsemblePlotTest < matlab.unittest.TestCase
             mark = findobj(ax, "Tag", "pc-member-stopped-end");
             testCase.verifyEqual(mark.XData, 1);
             testCase.verifyEqual(mark.YData, 1);
-            testCase.verifySubstring(string(ax.Title.String), "x: the start of a stopped member");
+            testCase.verifySubstring(strjoin(string(ax.Title.String), " "), "x: the start of a stopped member");
         end
 
         function singlePrecisionIsSaid(testCase)
@@ -151,7 +151,7 @@ classdef EaseEnsemblePlotTest < matlab.unittest.TestCase
                 Precision = "single", Dt = 0.1);
             ax = axes(figure);
             plot(r, Parent = ax);
-            testCase.verifySubstring(string(ax.Title.String), "single precision");
+            testCase.verifySubstring(strjoin(string(ax.Title.String), " "), "single precision");
         end
 
         function aMapIsDotsAgainstN(testCase)
