@@ -1239,11 +1239,19 @@ classdef RunPanel < handle
     end
 
     methods (Static, Hidden)
-        function text = plainError(err, inRunTab)
+        function text = plainError(err, inRunTab, type)
             % The message of the MException ERR in plain words, with the
             % engine's own text after it, for the failures of the engine that
             % say nothing to act on; any other message is left as it is. With
-            % INRUNTAB true the advice names the boxes of the Run tab.
+            % INRUNTAB true the advice names the boxes of the Run tab. TYPE is
+            % the Type of the run; without it the start is that of an
+            % equilibrium.
+            what = "";
+            if nargin > 2 && type == "LC"
+                what = "cycle";
+            elseif nargin > 2 && phasecont.app.RunPanel.isCurveType(type)
+                what = "curve";
+            end
             said = string(err.message);
             text = "";
             option = regexp(said, "^Invalid argument name '(\w+)'", "tokens", "once");
@@ -1269,6 +1277,13 @@ classdef RunPanel < handle
                             + "was not found: |; )if the states are far from 1 in size[^\n]*", "");
                     elseif contains(said, "likely causes") || contains(said, newline)
                         % The engine or continuation names the cause itself.
+                    elseif contains(said, "singular matrix") && what ~= ""
+                        text = "No " + what + " was found from this start: Newton's method met a " ...
+                            + "singular matrix. Try another start point or other free parameters.";
+                    elseif contains(said, "Newton failed") && what ~= ""
+                        text = "Newton's method did not converge from this start: no " + what ...
+                            + " was found near it. Try another start, or raise MaxNewton " ...
+                            + "under More.";
                     elseif contains(said, "singular matrix")
                         % The engine gave no cause, so none is named here.
                         text = "No equilibrium was found from this start: Newton's method met a " ...
@@ -2304,7 +2319,7 @@ classdef RunPanel < handle
                 action();
             catch err
                 if isvalid(obj) && ~isempty(obj.Studio) && isvalid(obj.Studio)
-                    obj.setStatus(phasecont.app.RunPanel.plainError(err, true));
+                    obj.setStatus(phasecont.app.RunPanel.plainError(err, true, obj.Type));
                     obj.refreshControls();
                 end
             end
@@ -2553,7 +2568,7 @@ classdef RunPanel < handle
             if ~isempty(obj.Studio) && isvalid(obj.Studio)
                 obj.Studio.setBusy(false);
                 obj.refreshControls();
-                obj.setStatus("The run failed: " + phasecont.app.RunPanel.plainError(err, true));
+                obj.setStatus("The run failed: " + phasecont.app.RunPanel.plainError(err, true, obj.Type));
             end
         end
 

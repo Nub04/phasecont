@@ -247,6 +247,26 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "failed"), st.Status);
         end
 
+        % ---- a singular matrix in a run of cycles or of a curve ----
+
+        function aSingularMatrixSentenceFitsTheKindOfRun(testCase)
+            say = @(type) phasecont.app.RunPanel.plainError(MException( ...
+                "phasecont:engine:numeric", "%s", ...
+                "singular matrix: matrix is singular to working precision"), true, type);
+            for type = ["LC" "LP" "H" "PD" "NS" "LPC" "HOM"]
+                said = say(type);
+                testCase.verifyFalse(contains(said, "No equilibrium was found"), type + ": " + said);
+                testCase.verifySubstring(said, "singular matrix");
+                testCase.verifySubstring(said, "(Engine:");
+            end
+            testCase.verifySubstring(say("LC"), "cycle");
+            testCase.verifySubstring(say("LP"), "curve");
+            testCase.verifySubstring(say("EP"), "No equilibrium was found from this start");
+            said = phasecont.app.RunPanel.plainError(MException("phasecont:engine:numeric", ...
+                "%s", "Newton failed after 8 iterations, residual 1e0"), true, "LC");
+            testCase.verifyFalse(contains(said, "equilibrium"), said);
+        end
+
     end
 
     methods
