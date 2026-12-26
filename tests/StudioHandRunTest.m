@@ -259,6 +259,39 @@ classdef StudioHandRunTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "old model"), st.Status);
             testCase.verifySubstring(st.Status, "took the place of 2 diagram branches");
         end
+
+        function closingDuringARunAsksOnce(testCase)
+            st = testCase.open(testCase.Hopf, "on");
+            r = st.Runner;
+            st.Plane.selectPoint(1);
+            r.setBounds([-1e6 1e6]);
+            r.setMore("Hmax = 0.001, H0 = 0.001");
+            r.setSteps(5000000);
+            asked = strings(0, 1);
+            st.Confirm = @answerNo;
+            r.start();
+            testCase.assertTrue(st.Busy);
+            st.Figure.CloseRequestFcn(st.Figure, struct());
+            testCase.assertTrue(isvalid(st) && isvalid(st.Figure), "the window stays");
+            testCase.assertNumElements(asked, 1);
+            testCase.verifySubstring(asked, "EP run in mu");
+            testCase.verifyTrue(st.Busy, "the run goes on");
+            st.Confirm = @answerYes;
+            st.Figure.CloseRequestFcn(st.Figure, struct());
+            testCase.verifyNumElements(asked, 2);
+            testCase.verifyFalse(isvalid(st));
+            testCase.verifyEmpty(timerfindall("Tag", "pc-run-timer"));
+
+            function tf = answerNo(~, message)
+                asked(end+1, 1) = string(message);
+                tf = false;
+            end
+
+            function tf = answerYes(~, message)
+                asked(end+1, 1) = string(message);
+                tf = true;
+            end
+        end
     end
 
     methods

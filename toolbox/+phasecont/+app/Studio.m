@@ -1700,7 +1700,21 @@ classdef Studio < handle
         function onClose(app)
             % The close button of the window. delete(app) never asks.
             try
-                if ~app.mayDiscard("The diagram has branches that are not in a saved session. " ...
+                going = "";
+                if ~isempty(app.Runner) && isvalid(app.Runner) && logical(app.Figure.Visible)
+                    going = app.Runner.runGoing();
+                end
+                if going ~= ""
+                    % One question, for the run and the branches together.
+                    text = going + " is still going. Close the window and discard it?";
+                    if app.Runner.unsaved()
+                        text = going + " is still going, and the diagram has branches that " ...
+                            + "are not in a saved session. Close the window and discard them all?";
+                    end
+                    if ~app.askDiscard("A run is going", text)
+                        return
+                    end
+                elseif ~app.mayDiscard("The diagram has branches that are not in a saved session. " ...
                         + "Close the window and discard them?")
                     return
                 end

@@ -1119,6 +1119,25 @@ classdef RunPanel < handle
             end
         end
 
+        function text = runGoing(obj)
+            % The name of the continuation run that goes, as "The EP run in
+            % mu", or "".
+            text = "";
+            if ~obj.Busy || isempty(obj.Current)
+                return
+            end
+            call = obj.Current.Call;
+            type = lastValue(call(3:end), "Type");
+            if isempty(type)
+                type = "EP";
+            end
+            free = lastValue(call(3:end), "Free");
+            if isempty(free)
+                free = obj.Free;
+            end
+            text = "The " + string(type) + " run in " + strjoin(string(free), " and ");
+        end
+
         function why = noStart(obj)
             % Why no run can start on this model, or "": the text of the
             % Start button's tooltip and of the status line.
