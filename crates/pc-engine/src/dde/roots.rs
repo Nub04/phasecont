@@ -40,6 +40,10 @@ const CIRCLE_LEAST: usize = 17;
 /// Rounding that the bound `|lambda| <= |A_0| + sum_j |A_j| exp(-Re lambda tau_j)` of a root
 /// is given, relative.
 const BOUND_SLACK: f64 = 1e-6;
+/// An entry of a sum of products of the matrices counts as 0 when its modulus is at most this
+/// part of the sum of the moduli of its terms (SPEC section 8c, "Roots that no delayed term
+/// reads").
+const ROUNDINGS: f64 = 16.0 * f64::EPSILON;
 /// Below this value of `rho(B) tau_max` the starts are the eigenvalues of the equation
 /// without delays.
 const NO_DELAY: f64 = 1e-8;
@@ -869,9 +873,427 @@ fn count_multiple(p: &LinearDde, kept: &mut [Kept], floor: f64, tau_max: f64) {
     }
 }
 
+/// Rows in reduced echelon form: row `k` has 1 in column `pivot[k]`, where every other row
+/// has 0. With each entry goes the sum of the moduli of the terms that made it.
+struct Echelon {
+    d: usize,
+    rows: Vec<(Vec<f64>, Vec<f64>)>,
+    pivot: Vec<usize>,
+}
+
+/// Whether a sum whose terms have the moduli `terms` in all is 0 to rounding (SPEC section 8c,
+/// "Roots that no delayed term reads").
+fn is_rounding(value: f64, terms: f64) -> bool {
+    value.abs() <= ROUNDINGS * terms
+}
+
+impl Echelon {
+    /// Adds the row, unless it lies in the span of those that are there, up to rounding.
+    /// `None` when an entry is not finite.
+    fn add(&mut self, mut v: Vec<f64>, mut s: Vec<f64>) -> Option<()> {
+        for ((row, size), &p) in self.rows.iter().zip(&self.pivot) {
+            let f = v[p];
+            if f != 0.0 {
+                for k in 0..self.d {
+                    v[k] -= f * row[k];
+                    s[k] += f.abs() * size[k];
+                }
+                v[p] = 0.0;
+            }
+        }
+        let mut pivot: Option<usize> = None;
+        for k in 0..self.d {
+            if !v[k].is_finite() || !s[k].is_finite() {
+                return None;
+            }
+            if is_rounding(v[k], s[k]) {
+                v[k] = 0.0;
+            } else if pivot.is_none_or(|p| v[k].abs() > v[p].abs()) {
+                pivot = Some(k);
+            }
+        }
+        let Some(p) = pivot else {
+            return Some(());
+        };
+        let top = v[p];
+        for k in 0..self.d {
+            v[k] /= top;
+            s[k] /= top.abs();
+        }
+        for (row, size) in &mut self.rows {
+            let f = row[p];
+            if f != 0.0 {
+                for k in 0..self.d {
+                    row[k] -= f * v[k];
+                    size[k] += f.abs() * s[k];
+                    if is_rounding(row[k], size[k]) {
+                        row[k] = 0.0;
+                    }
+                }
+                row[p] = 0.0;
+            }
+        }
+        self.rows.push((v, s));
+        self.pivot.push(p);
+        Some(())
+    }
+}
+
+/// The smallest space of rows that holds every row of every delay matrix and that
+/// `r -> r A_0` maps into itself, up to rounding. `None` when that is every row, the case of
+/// a model in which every state is read with a delay, directly or through other states.
+fn read_rows(p: &LinearDde) -> Option<Echelon> {
+    let d = p.dim;
+    let mut found = Echelon {
+        d,
+        rows: Vec::new(),
+        pivot: Vec::new(),
+    };
+    for (_, a) in &p.delays {
+        for row in a.chunks(d) {
+            if row.iter().any(|v| *v != 0.0) {
+                found.add(row.to_vec(), row.iter().map(|v| v.abs()).collect())?;
+                if found.pivot.len() == d {
+                    return None;
+                }
+            }
+        }
+    }
+    let mut next = 0;
+    while next < found.pivot.len() {
+        let (mut v, mut s) = (vec![0.0; d], vec![0.0; d]);
+        let (row, size) = &found.rows[next];
+        for (l, line) in p.a0.chunks(d).enumerate() {
+            if row[l] != 0.0 || size[l] != 0.0 {
+                for k in 0..d {
+                    v[k] += row[l] * line[k];
+                    s[k] += size[l] * line[k].abs();
+                }
+            }
+        }
+        found.add(v, s)?;
+        if found.pivot.len() == d {
+            return None;
+        }
+        next += 1;
+    }
+    Some(found)
+}
+
+/// The largest subspace `V` that `A_0` maps into itself and on which every delay matrix is 0,
+/// up to rounding.
+struct Unread {
+    /// The states that are read, one for each dimension that `V` lacks.
+    pivot: Vec<usize>,
+    /// The other states, one for each basis vector of `V`.
+    free: Vec<usize>,
+    /// The basis vectors: vector `i` is 1 at state `free[i]` and 0 at the other free states.
+    basis: Vec<Vec<f64>>,
+    /// The matrix of `A_0` on `V`, row-major.
+    block: Vec<f64>,
+}
+
+/// `sum_k a_k x_k` and the sum of the moduli of its terms.
+fn dot_terms(a: &[f64], x: &[f64]) -> (f64, f64) {
+    a.iter().zip(x).fold((0.0, 0.0), |(v, s), (a, x)| {
+        let t = a * x;
+        (v + t, s + t.abs())
+    })
+}
+
+/// `V` of [`Unread`], or `None` when it is only 0. The basis is taken only when every `A_j`
+/// and the part of `A_0` that would leave `V` are 0 to rounding on every vector of it.
+fn unread(p: &LinearDde) -> Option<Unread> {
+    let d = p.dim;
+    let found = read_rows(p)?;
+    let mut read = vec![false; d];
+    for &c in &found.pivot {
+        read[c] = true;
+    }
+    let free: Vec<usize> = (0..d).filter(|&c| !read[c]).collect();
+    let basis: Vec<Vec<f64>> = free
+        .iter()
+        .map(|&f| {
+            let mut v = vec![0.0; d];
+            v[f] = 1.0;
+            for ((row, _), &c) in found.rows.iter().zip(&found.pivot) {
+                v[c] = -row[f];
+            }
+            v
+        })
+        .collect();
+    let mut pivot = found.pivot;
+    pivot.sort_unstable();
+    for (_, a) in &p.delays {
+        for row in a.chunks(d) {
+            for v in &basis {
+                let (value, terms) = dot_terms(row, v);
+                if !is_rounding(value, terms) {
+                    return None;
+                }
+            }
+        }
+    }
+    let k = free.len();
+    let mut block = vec![0.0; k * k];
+    for (j, v) in basis.iter().enumerate() {
+        let (w, t): (Vec<f64>, Vec<f64>) = p.a0.chunks(d).map(|row| dot_terms(row, v)).unzip();
+        for &c in &pivot {
+            let (mut value, mut terms) = (w[c], t[c]);
+            for (i, &f) in free.iter().enumerate() {
+                value -= basis[i][c] * w[f];
+                terms += basis[i][c].abs() * t[f];
+            }
+            if !is_rounding(value, terms) {
+                return None;
+            }
+        }
+        for (i, &f) in free.iter().enumerate() {
+            if !is_rounding(w[f], t[f]) {
+                block[i * k + j] = w[f];
+            }
+        }
+    }
+    Some(Unread {
+        pivot,
+        free,
+        basis,
+        block,
+    })
+}
+
+/// The matrix that `a` induces on the states modulo `V`, in the coordinates of the states of
+/// `u.pivot`.
+fn quotient(a: &[f64], d: usize, u: &Unread) -> Vec<f64> {
+    let mut out = Vec::with_capacity(u.pivot.len() * u.pivot.len());
+    for &r in &u.pivot {
+        for &c in &u.pivot {
+            let (mut value, mut terms) = (a[r * d + c], a[r * d + c].abs());
+            for (v, &f) in u.basis.iter().zip(&u.free) {
+                let t = v[r] * a[f * d + c];
+                value -= t;
+                terms += t.abs();
+            }
+            out.push(if is_rounding(value, terms) {
+                0.0
+            } else {
+                value
+            });
+        }
+    }
+    out
+}
+
+/// The strongly connected parts of the graph with an edge `i -> j` where `a[i][j]` is not 0,
+/// each sorted. `a` is block triangular in this order, so its eigenvalues are those of the
+/// parts.
+fn strong_parts(a: &[f64], n: usize) -> Vec<Vec<usize>> {
+    const NEW: usize = usize::MAX;
+    let (mut index, mut low) = (vec![NEW; n], vec![0; n]);
+    let mut on_stack = vec![false; n];
+    let (mut stack, mut walk, mut parts) = (Vec::new(), Vec::new(), Vec::new());
+    let mut count = 0;
+    for root in 0..n {
+        if index[root] != NEW {
+            continue;
+        }
+        walk.push((root, 0));
+        while let Some(&mut (i, ref mut next)) = walk.last_mut() {
+            if *next == 0 && index[i] == NEW {
+                index[i] = count;
+                low[i] = count;
+                count += 1;
+                stack.push(i);
+                on_stack[i] = true;
+            }
+            if let Some(j) = (*next..n).find(|&j| a[i * n + j] != 0.0) {
+                *next = j + 1;
+                if index[j] == NEW {
+                    walk.push((j, 0));
+                } else if on_stack[j] {
+                    low[i] = low[i].min(index[j]);
+                }
+                continue;
+            }
+            walk.pop();
+            if let Some(&(parent, _)) = walk.last() {
+                low[parent] = low[parent].min(low[i]);
+            }
+            if low[i] == index[i] {
+                let at = stack.iter().rposition(|&s| s == i).unwrap_or(0);
+                let mut part = stack.split_off(at);
+                for &s in &part {
+                    on_stack[s] = false;
+                }
+                part.sort_unstable();
+                parts.push(part);
+            }
+        }
+    }
+    parts
+}
+
+/// `|(B - z) v| / (|v| (|z| + size))` of the eigenvalue `z` of the `m`-square row-major `b`,
+/// with `v` from two steps of inverse iteration; `None` when they give no vector.
+fn block_residual(b: &[f64], m: usize, z: C, size: f64, floor: f64) -> Option<f64> {
+    let mut shifted: Vec<C> = b.iter().map(|&v| C::new(v, 0.0)).collect();
+    let at = C::new(z.re + SHIFT * (floor + z.abs()), z.im);
+    for i in 0..m {
+        shifted[i * m + i] = shifted[i * m + i] - at;
+    }
+    let factor = Factor::new(&embed(&shifted, m), 2 * m)?;
+    let mut v: Vec<C> = (0..m)
+        .map(|i| C::new(1.0 + i as f64 / (m as f64 + 1.0), 0.0))
+        .collect();
+    for _ in 0..2 {
+        let mut rhs: Vec<f64> = v.iter().map(|z| z.re).collect();
+        rhs.extend(v.iter().map(|z| z.im));
+        factor.solve(&mut rhs)?;
+        v = (0..m).map(|i| C::new(rhs[i], rhs[m + i])).collect();
+        let nrm = norm2(&v);
+        if !nrm.is_finite() || nrm == 0.0 {
+            return None;
+        }
+        for x in &mut v {
+            *x = x.scale(1.0 / nrm);
+        }
+    }
+    let mut bv: Vec<C> = (0..m)
+        .map(|r| (0..m).fold(C::ZERO, |s, c| s + v[c].scale(b[r * m + c])))
+        .collect();
+    for (w, x) in bv.iter_mut().zip(&v) {
+        *w = *w - z * *x;
+    }
+    let top = norm2(&bv);
+    Some(if top == 0.0 {
+        0.0
+    } else {
+        top / (norm2(&v) * (z.abs() + size))
+    })
+}
+
+/// The eigenvalues of `u.block`, as roots.
+fn block_roots(u: &Unread, floor: f64) -> Result<Vec<CharRoot>, EngineError> {
+    let k = u.free.len();
+    let mut roots = Vec::with_capacity(k);
+    for part in strong_parts(&u.block, k) {
+        let m = part.len();
+        if m == 1 {
+            let i = part[0];
+            roots.push(CharRoot {
+                re: u.block[i * k + i],
+                im: 0.0,
+                residual: 0.0,
+            });
+            continue;
+        }
+        pc_linalg::room(m, m)?;
+        let b: Vec<f64> = part
+            .iter()
+            .flat_map(|&i| part.iter().map(move |&j| u.block[i * k + j]))
+            .collect();
+        // States in very unlike units are first brought to like ones, as for the whole system
+        // ("Badly scaled states"): the eigenvalue routine does not do that itself.
+        let mut lin = LinearDde {
+            dim: m,
+            a0: b,
+            delays: Vec::new(),
+        };
+        lin.delays = vec![(root_bound(&lin).recip(), vec![0.0; m * m])];
+        let b = scaled_copy(&lin, BADLY_SCALED).map_or(lin.a0, |(scaled, _)| scaled.a0);
+        let size = frobenius(&b);
+        let columns: Vec<f64> = (0..m * m).map(|x| b[(x % m) * m + x / m]).collect();
+        for (re, im) in eigenvalues(&columns, m)? {
+            let z = C::new(re, im.abs());
+            let residual = block_residual(&b, m, z, size, floor).unwrap_or(f64::EPSILON);
+            roots.push(CharRoot { re, im, residual });
+        }
+    }
+    Ok(roots)
+}
+
+/// The transposed matrices, which have the same `det Delta`.
+fn transposed(p: &LinearDde) -> LinearDde {
+    let d = p.dim;
+    let turn = |a: &[f64]| (0..d * d).map(|k| a[(k % d) * d + k / d]).collect();
+    LinearDde {
+        dim: d,
+        a0: turn(&p.a0),
+        delays: p.delays.iter().map(|(t, a)| (*t, turn(a))).collect(),
+    }
+}
+
+/// Splits off the roots that no delayed term reads, from the columns and then from the rows,
+/// until neither has one (SPEC section 8c, "Roots that no delayed term reads"): `det Delta` of
+/// `p` is `prod (lambda - mu)` over these roots `mu` times `det Delta` of the smaller system.
+/// `None` when there is no such root.
+fn split_unread(p: &LinearDde) -> Result<Option<(LinearDde, Vec<CharRoot>)>, EngineError> {
+    pc_linalg::room(p.dim, 2 * p.dim)?;
+    let norms = frobenius_norms(p);
+    let floor = tolerance_floor(&norms);
+    let mut rest: Option<LinearDde> = None;
+    let mut roots = Vec::new();
+    // Passes in a row that found nothing: one for the columns and one for the rows.
+    let (mut rows, mut idle) = (false, 0);
+    while idle < 2 && rest.as_ref().is_none_or(|q| q.dim > 0) {
+        let current = rest.as_ref().unwrap_or(p);
+        let turned = rows.then(|| transposed(current));
+        let q = turned.as_ref().unwrap_or(current);
+        if let Some(u) = unread(q) {
+            roots.extend(block_roots(&u, floor)?);
+            let smaller = LinearDde {
+                dim: u.pivot.len(),
+                a0: quotient(&q.a0, q.dim, &u),
+                delays: q
+                    .delays
+                    .iter()
+                    .map(|(t, a)| (*t, quotient(a, q.dim, &u)))
+                    .collect(),
+            };
+            rest = Some(if rows { transposed(&smaller) } else { smaller });
+            idle = 0;
+        } else {
+            idle += 1;
+        }
+        rows = !rows;
+    }
+    Ok(rest.map(|q| (q, roots)))
+}
+
 /// Finds the characteristic roots of `p` with `Re lambda >= o.re_min` (SPEC section 8c).
 pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, EngineError> {
     let read = validate(p, o)?;
+    let Some((rest, unread)) = split_unread(p)? else {
+        return search_roots(p, &read, o, 0);
+    };
+    let mut set = if rest.dim == 0 {
+        RootSet {
+            n: o.n,
+            roots: Vec::new(),
+            unrefined: Vec::new(),
+        }
+    } else {
+        // The pseudospectral matrix of `p` has the eigenvalues of that of the smaller system, those
+        // of the subspace and those of the node matrix once for each dimension of the subspace.
+        // These stay starts, so that the smaller system is searched with the same ones.
+        search_roots(&rest, &delayed_states(&rest), o, p.dim - rest.dim)?
+    };
+    set.roots
+        .extend(unread.into_iter().filter(|r| r.re >= o.re_min));
+    set.roots
+        .sort_by(|x, y| y.re.total_cmp(&x.re).then(y.im.total_cmp(&x.im)));
+    Ok(set)
+}
+
+/// The roots that the pseudospectral matrix and Newton's method find, for a system that
+/// [`split_unread`] has nothing more to take from. `read` are its [`delayed_states`], `split` the
+/// number of dimensions that [`split_unread`] took from the model (0 when it took none).
+fn search_roots(
+    p: &LinearDde,
+    read: &[usize],
+    o: &RootOptions,
+    split: usize,
+) -> Result<RootSet, EngineError> {
     let order = p.dim + read.len() * o.n;
     let zero = |a: &[f64]| a.iter().all(|v| *v == 0.0);
     if zero(&p.a0) && p.delays.iter().all(|(_, a)| zero(a)) {
@@ -895,7 +1317,7 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
     let floor = tolerance_floor(&norms);
     // The starts are the eigenvalues of `A_n`, the matrix with nodes for every state: those of
     // `ev` once and those of `rest` `copies` times.
-    let copies = p.dim - read.len();
+    let copies = p.dim - read.len() + split;
     let (ev, rest) = if root_bound(p) * tau_max < NO_DELAY {
         // The rounding of the pseudospectral matrix, of size 1/tau_max, would hide the
         // roots, which are those of the equation without delays.
@@ -907,7 +1329,7 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
         pc_linalg::room(o.n + 1, o.n + 1)?;
         let nodes = Nodes::chebyshev(o.n, tau_max);
         pc_linalg::room(order, order)?;
-        let ev = eigenvalues(&assemble(p, &read, &nodes, o.n), order)?;
+        let ev = eigenvalues(&assemble(p, read, &nodes, o.n), order)?;
         let rest = if copies == 0 {
             Vec::new()
         } else {
