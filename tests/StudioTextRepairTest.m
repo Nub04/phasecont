@@ -398,6 +398,41 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(tabs.SelectedTab.Title), "Workspace");
         end
 
+        % ---- a .mat data file with more than one variable ----
+
+        function theFitStatusNamesTheVariableItRead(testCase)
+            st = testCase.open(testCase.Decay);
+            f = st.Fitter;
+            t = (0.5:0.5:3).';
+            D = [t exp(-0.5 * t) exp(-2 * t)];
+            T = table(t, t);
+            d = testCase.folder();
+            file = d + "/data.mat";
+            save(file, "D", "T");
+            f.setData(file);
+            f.setFit(["a" "c"]);
+            f.setObserve(["x" "y"]);
+            f.setX0([1 1]);
+            f.setOptions("T0 = 0, Dt = 0.01, FdStep = 1e-7, FdScale = 1, Tau = 1e-3, " ...
+                + "GradTol = 1e-10, StepTol = 1e-10, MaxIter = 100");
+            r = f.run();
+            testCase.verifyEqual(r.Estimate, [0.5; 2], AbsTol = 1e-6);
+            testCase.verifySubstring(st.Status, "the variable D of data.mat");
+            testCase.verifySubstring(st.Status, "left out");
+            save(file, "D");
+            f.run();
+            testCase.verifySubstring(st.Status, "the variable D of data.mat");
+            testCase.verifyFalse(contains(st.Status, "left out"), st.Status);
+            f.setObserve("x");
+            save(file, "D", "T");
+            testCase.verifyError(@() f.run(), "phasecont:fit:badData");
+            try
+                f.run();
+            catch err
+                testCase.verifySubstring(err.message, "left out");
+            end
+        end
+
     end
 
     methods
