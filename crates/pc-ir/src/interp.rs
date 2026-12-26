@@ -516,9 +516,21 @@ impl<T: Scalar> Scalar for Dual<T> {
         } else {
             Some(self.eps)
         };
+        // The quotient is constant between two jumps, so it has no derivative of its own:
+        // differentiating `(a - m) / b` again gives rounding noise times 1/b, which is inf
+        // for a tiny divisor. So is one that overflows; its value stays inf. Where it is
+        // NaN (a divisor of 0) it stays as it is, derivatives and all.
+        let quotient = || {
+            let q = (self.re - m) / y.re;
+            if q.value().is_nan() {
+                q
+            } else {
+                T::from_f64(q.value())
+            }
+        };
         Dual {
             re: m,
-            eps: Self::sum(tx, Self::term(y.eps, || -((self.re - m) / y.re))),
+            eps: Self::sum(tx, Self::term(y.eps, || -quotient())),
         }
     }
     fn besselj(self, x: Self) -> Self {
