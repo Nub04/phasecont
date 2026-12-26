@@ -302,9 +302,63 @@ pub fn hover(a: &Analysis, file: FileId, pos: Position) -> Option<Hover> {
     })
 }
 
+/// The words that start a statement PhaseCont reads.
+const STATEMENT_WORDS: [&str; 12] = [
+    "par", "init", "number", "aux", "table", "global", "markov", "wiener", "set", "only", "done",
+    "#include",
+];
+
+/// The words that only a formula has.
+const FORMULA_WORDS: [&str; 5] = ["pi", "t", "if", "then", "else"];
+
+/// True when a formula can stand after `head`, the text of a line before the
+/// word at the cursor, without its indentation. A line that starts with a
+/// keyword and a blank is read by its first letter, as the parser reads it.
+fn in_formula(head: &str) -> bool {
+    // A comment, and the value of `x(0)=`, which is a number.
+    if head.contains(['#', '"']) || head.contains("(0)=") {
+        return false;
+    }
+    let word = head
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(head.len());
+    let (first, rest) = head.split_at(word);
+    let keyword = rest.starts_with([' ', '\t']) && !rest.trim_start().starts_with(['=', '(']);
+    match first.bytes().next().map(|b| b.to_ascii_lowercase()) {
+        // Lists of names and values.
+        Some(b'p' | b'n' | b'i' | b'w' | b'o' | b's') if keyword => false,
+        Some(b'a') if keyword => head.contains('='),
+        Some(b't' | b'g' | b'm') if keyword => true,
+        _ => head.contains([
+            '=', '{', '(', '+', '-', '*', '/', '^', '<', '>', '&', '|', ',',
+        ]),
+    }
+}
+
+/// The keywords that can stand after `head`: the words that start a statement
+/// at the start of a line, and in a formula the ones only a formula has.
+fn keyword_items(head: &str) -> Vec<CompletionItem> {
+    let (words, detail): (&[&str], &str) = match head {
+        "" => (&STATEMENT_WORDS, "starts a line"),
+        // The `#` is typed already.
+        "#" => (&["include"], "starts a line"),
+        _ if in_formula(head) => (&FORMULA_WORDS, "word of a formula"),
+        _ => (&[], ""),
+    };
+    words
+        .iter()
+        .map(|&word| CompletionItem {
+            label: word.to_string(),
+            kind: Some(CompletionItemKind::KEYWORD),
+            detail: Some(detail.to_string()),
+            ..CompletionItem::default()
+        })
+        .collect()
+}
+
 /// Completion items at `pos`. On a line that starts with `@` they are the
-/// option names. Elsewhere they are the builtins and the declared names. The
-/// client filters them by the prefix it has.
+/// option names. Elsewhere they are the builtins, the declared names and the
+/// keywords that can stand there. The client filters them by the prefix it has.
 pub fn completion(a: &Analysis, file: FileId, pos: Position) -> Vec<CompletionItem> {
     if file.0 as usize >= a.map.file_count() {
         return Vec::new();
@@ -348,6 +402,7 @@ pub fn completion(a: &Analysis, file: FileId, pos: Position) -> Vec<CompletionIt
         detail: Some(describe(a, s.kind)),
         ..CompletionItem::default()
     }));
+    items.extend(keyword_items(head));
     items
 }
 
