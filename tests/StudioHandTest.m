@@ -494,6 +494,76 @@ classdef StudioHandTest < matlab.unittest.TestCase
             testCase.verifyEqual(testCase.drawn(p), testCase.drawn(other.Plane), AbsTol = 1e-9);
         end
 
+        function aCheckPressedUnderTheDiscardQuestionWritesNothing(testCase)
+            st = testCase.freshStudio();
+            ed = st.Editor;
+            ed.setEquations("x' = r*x - x^3");
+            ed.setParameters("r = 1");
+            ed.setInitial("x = 0");
+            testCase.assertTrue(ed.check(), ed.Status);
+            st.Plane.selectPoint(1);
+            st.Runner.setBounds([0 2]);
+            st.Runner.start();
+            st.Runner.waitRun(60);
+            testCase.assertTrue(st.Runner.unsaved());
+            seen = containers.Map({'n', 'said'}, {0, ''});
+            st.Confirm = @(~, ~) testCase.pressUnder(st, ed, seen);
+            st.Figure.Visible = "on";
+            testCase.typeBox(st, "pc-editor-eq", "x' = r*x - x^5");
+            testCase.verifyEqual(seen('n'), 1);
+            testCase.verifyFalse(contains(string(seen('said')), "Not in use yet"), string(seen('said')));
+            st.Confirm = @(~, ~) true;
+        end
+
+        function theBottomLineSaysThatAModelWasNotTaken(testCase)
+            st = testCase.typedStudio();
+            p = st.Plane;
+            testCase.typeBox(st, "pc-editor-eq", ["x' = y"; "y' = a*x - q*y"]);
+            testCase.verifySubstring(st.Status, "The model was not taken");
+            testCase.typeBox(st, "pc-editor-eq", ["x' = y"; "y' = a*x - b*y - x^3"]);
+            testCase.verifySameHandle(st.Plane, p);
+            testCase.verifyFalse(contains(st.Status, "not taken"), st.Status);
+        end
+
+        % ---- what the editor says ----
+
+        function aForgottenPrimeSaysHowToWriteIt(testCase)
+            st = testCase.freshStudio();
+            ed = st.Editor;
+            ed.setEquations("x = r*x - x^3");
+            ed.setParameters("r = 1");
+            ed.setInitial("x = 0.5");
+            testCase.verifyFalse(ed.check());
+            testCase.verifySubstring(ed.Diagnostics(1).Message, "write x' = ... (or dx/dt = ...)");
+        end
+
+        function saveAsOdeWithNoModelAsksForNoFileName(testCase)
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+            seen = containers.Map({'n', 'said'}, {0, ''});
+            st.PutFile = @(varargin) testCase.noFile(seen);
+            b = findobj(st.Figure, "Type", "uibutton", "Text", "Save as .ode");
+            b.ButtonPushedFcn(b, struct());
+            testCase.verifyEqual(seen('n'), 0);
+            testCase.verifyEqual(st.Editor.Status, "There is no model to save. Click Check first.");
+        end
+
+        function anotherFileClearsTheProblemsOfTheLast(testCase)
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+            d = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture).Folder;
+            empty = fullfile(d, "empty.ode");
+            fclose(fopen(empty, "w"));
+            text = fullfile(d, "notes.txt");
+            writelines("hello", text);
+            st.Editor.openAsked(empty);
+            list = findobj(st.Panels.Model, "Type", "uilistbox");
+            testCase.verifySubstring(strjoin(string(list.Items), " "), "empty.ode is empty");
+            st.Editor.openAsked(text);
+            testCase.verifySubstring(st.Editor.Status, ".txt");
+            testCase.verifyEmpty(list.Items);
+        end
+
         % ---- a narrow window ----
 
         function halfAScreenKeepsTheSliderAndTheButtons(testCase)

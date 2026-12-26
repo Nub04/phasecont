@@ -277,6 +277,13 @@ classdef ModelEditor < handle
                 options.Params = struct()
                 options.StateNames string = strings(0, 1)
             end
+            % Another file: the problems listed for the one before go. The
+            % warnings of the model in use stay until another one builds.
+            d0 = app.Diagnostics;
+            if ~isempty(d0) && any(string({d0.Id}) ~= "phasecont:model:parseWarning")
+                app.Diagnostics = emptyDiagnostics();
+                app.showDiagnostics();
+            end
             options.Params = phasecont.internal.scalarStruct(options.Params, "Params");
             [~, stem, ext] = fileparts(file);
             ext = lower(string(ext));
@@ -479,6 +486,9 @@ classdef ModelEditor < handle
                     keep = "The last good model is kept.";
                 end
                 app.setStatus(sprintf("%d problem(s). %s", n, keep));
+                if byUser
+                    app.notTaken(sprintf("%d problem(s), see the list under Check.", n));
+                end
                 ok = false;
                 return
             end
@@ -497,6 +507,7 @@ classdef ModelEditor < handle
                         + "branches. Save the session, then press Check.", "Id", "");
                     app.showDiagnostics();
                     app.setStatus("The last good model is kept.");
+                    app.notTaken("the diagram holds unsaved branches.");
                     ok = false;
                     return
                 end
@@ -553,6 +564,9 @@ classdef ModelEditor < handle
             end
             status = status + caseNote(app.formulaNames(), [m.Variables m.Parameters]);
             app.setStatus(status);
+            if byUser && ~shared
+                app.takenAgain();
+            end
             if shared
                 app.shareModel(m, byUser);
             end
@@ -602,8 +616,12 @@ classdef ModelEditor < handle
                 otherwise
                     lines = app.lines(app.Ui.Src);
                     if all(strtrim(lines) == "")
-                        error("phasecont:app:empty", ...
-                            "Nothing to check. Enter .ode text or open a file.");
+                        said = "Nothing to check. Enter .ode text or open a file.";
+                        if app.FilePending
+                            % The file that was opened holds no text.
+                            said = "The file " + app.SourceName + " is empty.";
+                        end
+                        error("phasecont:app:empty", "%s", said);
                     end
                     % A text area keeps the empty line after a final newline,
                     % so the text already ends in one. Add a newline only when
@@ -922,8 +940,7 @@ classdef ModelEditor < handle
             app.Ui.List.Tooltip = strjoin(string(items), newline);
             % One problem with no hint is shown whole in place of its list
             % line: that line does not wrap, and what to type is at its end.
-            whole = hint == "" && isscalar(d) ...
-                && d(1).Id ~= "phasecont:model:parseWarning";
+            whole = hint == "" && isscalar(d);
             if whole
                 hint = string(items{1});
             end
@@ -1129,6 +1146,28 @@ classdef ModelEditor < handle
             ui.Status.Layout.Row = 4;
 
             app.Ui = ui;
+        end
+
+        function notTaken(app, why)
+            % The status line of the window says that the model of the
+            % boxes is not the one in use.
+            st = app.Studio;
+            if isempty(st) || ~isvalid(st)
+                return
+            end
+            keep = "The last good model is kept.";
+            if isempty(app.Model)
+                keep = "No model yet.";
+            end
+            st.setStatus("The model was not taken: " + why + " " + keep);
+        end
+
+        function takenAgain(app)
+            % A check that keeps the plane takes back what notTaken said.
+            st = app.Studio;
+            if ~isempty(st) && isvalid(st) && startsWith(st.Status, "The model was not taken")
+                st.setStatus("This model is the one in use. The plane is kept.");
+            end
         end
 
         function m = standing(app, source)
@@ -1487,6 +1526,13 @@ classdef ModelEditor < handle
         end
 
         function onSave(app)
+            app.forgetDeleted();
+            if isempty(app.Model)
+                % Say it before a name is asked for.
+                app.guard(@() error("phasecont:app:noModel", ...
+                    "There is no model to save. Click Check first."));
+                return
+            end
             [f, d] = app.Studio.PutFile("*.ode", "Save model", "model.ode");
             app.toFront();
             if isequal(f, 0)
@@ -1643,6 +1689,18 @@ hint = "";
 line = "";
 if d.Line >= 1 && d.Line <= numel(lines)
     line = lines(d.Line);
+end
+selfdef = regexp(d.Message, '^`(\w+)` is defined in terms of itself', "tokens", "once");
+if ~isempty(selfdef) && ~isempty(regexpi(line, "^\s*" + selfdef{1} + "\s*=", "once"))
+    % x = ... names x itself: the equation of x needs its prime.
+    name = string(selfdef{1});
+    left = name + "' = ... (or d" + name + "/dt = ...)";
+    index = mapIndex(lines);
+    if index ~= ""
+        left = name + "(" + index + "+1) = ...";
+    end
+    hint = "For the equation of " + name + " write " + left + ".";
+    return
 end
 if twoEquations(lines, d)
     hint = "Put each equation on a line of its own.";
