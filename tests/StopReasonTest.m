@@ -46,6 +46,18 @@ classdef StopReasonTest < matlab.unittest.TestCase
             testCase.verifyEqual(nnz(startsWith(br.Warnings, "the run stopped: ")), 1);
         end
 
+        function aSingularStopSaysAMatrixBecameSingular(testCase)
+            % The branch x = |a| has a corner at a = 0.
+            m = testCase.model("par a=1" + newline + "x'=a-abs(x)", 1);
+            lastwarn("");
+            br = [];
+            [~] = evalc("br = phasecont.continuation(m, 1, Free = ""a"", " ...
+                + "Bounds = [-1 3], Hmax = 0.1, Direction = -1);");
+            msg = lastwarn;
+            testCase.verifyEqual(br.Stop, "Singular");
+            testCase.verifySubstring(string(msg), "a matrix became singular");
+        end
+
         function anotherStopGivesNoReason(testCase)
             m = testCase.model("x'=-x", 1);
             lastwarn("");
