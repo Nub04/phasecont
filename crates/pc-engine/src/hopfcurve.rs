@@ -352,7 +352,8 @@ pub(crate) fn settle_gh(
         if found > 0 && !one && !said {
             said = true;
             branch.warnings.push(format!(
-                "GH is zero to rounding between points {lo} and {hi}: the GH points placed there \
+                "the first Lyapunov coefficient cannot be told from rounding between points {lo} and \
+                 {hi}: the GH points placed there \
                  can be rounding noise"
             ));
         }

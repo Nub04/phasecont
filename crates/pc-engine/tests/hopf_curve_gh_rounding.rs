@@ -96,8 +96,9 @@ fn a_stretch_that_reaches_the_end_of_the_curve_is_placed_and_said() {
         panic!("{:?}", br.warnings);
     };
     assert!(
-        warning.starts_with("GH is zero to rounding between points 0 and ")
-            && warning.ends_with("can be rounding noise"),
+        warning.starts_with(
+            "the first Lyapunov coefficient cannot be told from rounding between points 0 and "
+        ) && warning.ends_with("can be rounding noise"),
         "{warning}"
     );
 }
@@ -164,8 +165,9 @@ fn gh_points_that_share_a_stretch_of_small_values_are_all_placed() {
             panic!("{at}: {:?}", br.warnings);
         };
         assert!(
-            warning.starts_with("GH is zero to rounding between points ")
-                && warning.ends_with("can be rounding noise"),
+            warning.starts_with(
+                "the first Lyapunov coefficient cannot be told from rounding between points "
+            ) && warning.ends_with("can be rounding noise"),
             "{at}: {warning}"
         );
     }
