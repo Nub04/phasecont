@@ -118,9 +118,9 @@ function r = fit(m, x0, P, t, Y, options)
 %   switch or a corner (heav, sign, if, mod, flr, ceil, abs, max, min or a
 %   comparison) is solved once
 %   more at the estimates with tighter tolerances, one more ensemble call.
-%   When that solution still moves a parameter by more than a hundredth, the
-%   fit warns phasecont:fit:inaccurate and gives the Rtol and Atol to fit
-%   again with.
+%   When that solution moves a parameter by more than a hundredth and the
+%   fit's own solution does not, the fit warns phasecont:fit:inaccurate and
+%   gives the Rtol and Atol to fit again with.
 %
 %   See also phasecont.ensemble, phasecont.FitResult, phasecont.simulate.
 arguments
@@ -563,8 +563,10 @@ function [coarse, finer] = coarseEstimates(ctx, results, dead, weak)
 % tolerances, and the forward difference of the fit can be noise of its step
 % sizes; both can end a fit away from the best estimates, with a small cost.
 % So the solution and the Jacobian are taken once more, one ensemble call for
-% all starts, only for a model with a switch in t. FINER holds the Jacobian of
-% that solution for each start that was checked.
+% all starts, only for a model with a switch in t. COARSE are the parameters
+% that the check moves and the solution of the fit does not: a move that the
+% fit's own solution shows as well is an early stop, not the solver. FINER
+% holds the Jacobian of that solution for each start that was checked.
 difference = 1e-3;    % relative step of the forward difference of the check
 part = 0.01;          % of abs(q): a larger move is reported
 least = 1e-4;         % of FdScale: an estimate near 0 is no size
@@ -618,7 +620,12 @@ for k = find(use)
     finer{k} = ev.J;
     move = gaussNewton(ev.J, ev.resid);
     if ~isempty(move)
-        coarse{k} = abs(move) > part * abs(results{k}.Estimate) & abs(move) > least * ctx.fdScale;
+        mine = gaussNewton(results{k}.Jacobian, results{k}.Residual(:));
+        if isempty(mine)
+            mine = 0;
+        end
+        big = max(part * abs(results{k}.Estimate), least * ctx.fdScale);
+        coarse{k} = abs(move) > big & abs(move - mine) > big;
     end
 end
 end

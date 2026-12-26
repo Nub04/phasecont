@@ -250,6 +250,28 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
             end
         end
 
+        function anEarlyStopOfARightSolutionIsNotBlamedOnTheSolver(testCase)
+            % The solver is accurate here: a fit that stops early because of
+            % MaxIter, GradTol or StepTol must not ask for tighter tolerances.
+            m = testCase.model("par a=1, c=2" + newline + "x'=-a*x+c*heav(t-1)" + newline ...
+                + "init x=1" + newline + "done" + newline);
+            t = (0.25:0.25:6).';
+            Y = (t <= 1) .* exp(-t) + (t > 1) .* (2 + (exp(-1) - 2) * exp(-(t - 1)));
+            fit = @(gradTol, stepTol, maxIter) phasecont.fit(m, 1, struct(a = 1.6, c = 1), t, Y, ...
+                Fit = ["a" "c"], Observe = "x", T0 = 0, Rtol = 1e-8, Atol = 1e-11, FdStep = 1e-7, ...
+                FdScale = 1, Tau = 1e-3, GradTol = gradTol, StepTol = stepTol, MaxIter = maxIter);
+            for maxIter = [1 3]
+                r = testCase.verifyWarningFree(@() fit(1e-8, 1e-8, maxIter), "MaxIter " + maxIter);
+                testCase.verifyEqual(r.Stop, "maxIter");
+            end
+            for tols = [1 1e-8; 1e-8 0.01].'
+                r = testCase.verifyWarning(@() fit(tols(1), tols(2), 100), ...
+                    "phasecont:fit:stoppedShort", mat2str(tols.'));
+                testCase.verifyFalse(contains(strjoin(r.Warnings), "far from the best ones for"), ...
+                    mat2str(tols.'));
+            end
+        end
+
         function goodFitsOfModelsWithASwitchStaySilent(testCase)
             t = (0.25:0.25:6).';
             switches = ["heav(t-1)", "heav(sin(2*t))", "heav(t-1)*heav(1.5-t)", ...
