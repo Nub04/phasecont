@@ -160,7 +160,10 @@ classdef Point
             %   theory). Newton's method converges only linearly at a singular
             %   equilibrium, so the point it stops at has a Jacobian entry of
             %   about 1e-10 (x' = x^2, y' = -y stops at x of about 7e-11, a zero
-            %   eigenvalue and not a saddle). The step is skipped, and the
+            %   eigenvalue and not a saddle). With two variables a complex
+            %   pair is read as zero too when the step moves it that much and
+            %   leaves the matrix in place (x' = y, y' = x^2, a Bogdanov-Takens
+            %   or a cusp point, not a spiral). The step is skipped, and the
             %   matrix decides alone, for a map, when J is singular to working
             %   precision, when the step is above 1e-3 max(1, max|U|), and for
             %   a Point that is not an equilibrium of its model. A linear model

@@ -244,6 +244,11 @@ classdef TimeView < handle
                 msg = "The plane has no time plot for a delay model.";
             elseif isempty(runs)
                 msg = "Press Run, or click in the 2D tab";
+                bare = m.Variables(isnan(m.Init));
+                if ~isempty(bare)
+                    msg = "Give a start value for " + strjoin(bare, ", ") ...
+                        + " and press Run, or click in the 2D tab";
+                end
             end
             if msg ~= ""
                 % Over the middle of the axes, whatever their limits.

@@ -90,6 +90,49 @@ classdef StudioFitTest < matlab.unittest.TestCase
             testCase.verifyEmpty(findobj(ax, "-regexp", "Tag", "^pc-fit-"));
         end
 
+        function aNarrowWindowSaysWhereTheFitIsDrawn(testCase)
+            % There the plane is behind the Workspace tab.
+            [st, f] = testCase.makeStudio(testCase.Hidden);
+            assignin("base", "pcFitData", testCase.data());
+            testCase.addTeardown(@() evalin("base", "clear pcFitData"));
+            f.setData("pcFitData");
+            testCase.fill(f);
+            for sz = [1100 1900; 700 950]
+                st.Figure.Position(3:4) = sz;
+                st.applyLayout();
+                drawnow
+                f.run();
+                testCase.verifyEqual(contains(st.Status, "See the plane in the Workspace tab."), ...
+                    st.LayoutMode == "narrow", st.LayoutMode + ": " + st.Status);
+                st.Ensembler.start();
+                testCase.assertTrue(st.Ensembler.waitRun(60));
+                testCase.verifyEqual(contains(st.Status, "See the plane in the Workspace tab."), ...
+                    st.LayoutMode == "narrow", st.LayoutMode + ": " + st.Status);
+            end
+        end
+
+        function aFailedFitLeavesNoOldEstimates(testCase)
+            % x alone says nothing about c, so the second fit is refused: the
+            % estimates and the curve of the first one do not stay beside it.
+            [st, f] = testCase.makeStudio(testCase.Hidden);
+            D = testCase.data();
+            assignin("base", "pcFitData", D);
+            assignin("base", "pcFitShort", D(:, 1:2));
+            testCase.addTeardown(@() evalin("base", "clear pcFitData pcFitShort"));
+            f.setData("pcFitData");
+            testCase.fill(f);
+            f.run();
+            table = findobj(st.Figure, "Tag", "pc-fit-table");
+            testCase.assertSize(table.Data, [2 2]);
+            f.setData("pcFitShort");
+            f.setObserve("x");
+            testCase.verifyError(@() f.run(), "phasecont:fit:unidentifiable");
+            testCase.verifyEmpty(f.Result);
+            testCase.verifyEmpty(table.Data);
+            testCase.verifyEmpty(findobj(st.Plane.Axes, "-regexp", "Tag", "^pc-fit-"));
+            testCase.verifyFalse(st.Busy);
+        end
+
         function dataFromAFileAndStarts(testCase)
             [st, f, m] = testCase.makeStudio(testCase.Hidden);
             D = testCase.data();

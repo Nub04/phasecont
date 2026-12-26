@@ -18,6 +18,9 @@ function c = classifyJacobian(J, isMap, tol, J2)
 %   Jacobian one Newton step from the point of J (see lookaheadJacobian),
 %   and a real eigenvalue of J is read as zero when that step moves it by at
 %   least a quarter of its size, |lambda| <= kappa |dlambda| with kappa = 4.
+%   For n = 2 a complex pair is read as two zero eigenvalues when the step
+%   moves the pair by at least a quarter of its modulus and leaves the matrix
+%   in place (a Bogdanov-Takens or a cusp point).
 %   An empty J2, a J2 equal to J and a map give the matrix rule alone.
 arguments
     J (:,:) double
@@ -109,6 +112,10 @@ else
     zl = false(0, 1);
     if ~isempty(J2)
         [ev, zl] = lookaheadZero(B, Tb\J2*Tb, kappa);
+        if n == 2 && mergingPair(J, J2, B, Tb\J2*Tb, kappa)
+            ev = eig(B);
+            zl = true(2, 1);
+        end
     end
     if n == 2
         % B = [p q; r t]. Each quantity is tested against a band built from
@@ -220,7 +227,8 @@ else
         elseif any(zl)
             % The matrix alone does not see a zero eigenvalue, but a Newton
             % step would move a real one by a quarter of its size or more
-            % (x' = x^2, y' = -y at the point Newton stops at). Its test is
+            % (x' = x^2, y' = -y at the point Newton stops at), or move a
+            % complex pair that merges at zero (x' = y, y' = x^2). Its test is
             % zeroD. The eigenvalue that stays is counted by its own sign: T
             % is not that eigenvalue, because the one read as zero is not
             % zero (1.4e-10 beside a rate of -1e-10).
@@ -455,6 +463,27 @@ if any(z)
     mu(o1) = ev2(o2);
     z = z & abs(ev) <= kappa*abs(ev - mu);
 end
+end
+
+function tf = mergingPair(J, J2, B, B2, kappa)
+%MERGINGPAIR True when a step from J to J2 reads a complex pair as zero.
+%   J is 2-by-2, B its balanced form and B2 = J2 in the coordinates of B. At
+%   a Bogdanov-Takens or a cusp point J tends to a nilpotent matrix that is
+%   not zero and the pair is the square root of det J. So the matrix stays,
+%   ||J2 - J|| <= ||J||/KAPPA, and the pair lambda moves: |lambda| <=
+%   KAPPA |lambda - mu|, with mu the eigenvalue of B2 nearest to lambda
+%   (SPEC section 8ac, "A complex pair at a double zero eigenvalue"). J is
+%   compared as it is: balancing turns both off-diagonal entries of such a
+%   point into ones that halve.
+tf = false;
+if norm(J2 - J, "fro") > norm(J, "fro")/kappa
+    return
+end
+lam = eig(B);
+if imag(lam(1)) == 0
+    return
+end
+tf = abs(lam(1)) <= kappa*min(abs(eig(B2) - lam(1)));
 end
 
 function idx = nearestPairs(a, b)

@@ -430,6 +430,16 @@ pub fn equilibrium(
     newton_equilibrium(model, setup, opts, false, None)
 }
 
+/// A root has settled when the last step moved no component by more than this part of the
+/// largest state, or by more than `tol_x` times it where the caller asked for less, so only
+/// states far below 1 take more steps. It has settled as well when the new state is at most
+/// this part of that step, as at a root where every state is zero.
+const SETTLED: f64 = 1e-6;
+
+/// Most Newton steps a search takes after the tolerances accepted a point that has not
+/// settled: a degenerate root at zero never settles.
+const EXTRA_STEPS: usize = 8;
+
 /// Largest ratio of the last Newton step to the one before at which the degenerate accept
 /// takes a point. Newton reaches a root of order m with steps that shrink by (m - 1) / m,
 /// so the orders up to 10 pass. On a tail where the right-hand side only decays towards
@@ -450,24 +460,17 @@ const TAIL_RATIO: f64 = 0.9;
 /// accepted about 1e-8 away), and the rule closes the known probes only. `equilibrium`
 /// keeps the error, since a branch must not start at a singular point without a start
 /// tangent.
+///
+/// `tol_x` is absolute, so it can accept a point where a step is still as large as the state,
+/// as for a root far below 1. The search then goes on while the steps shrink, for at most
+/// `EXTRA_STEPS` more and within `max_newton`, until the root has settled (see `SETTLED`);
+/// where that does not happen, as at a degenerate root, the accepted point stays.
 pub fn equilibrium_degenerate(
     model: &mut dyn ModelEval,
     setup: &EpSetup,
     opts: &Options,
 ) -> Result<Vec<f64>, EngineError> {
     newton_equilibrium(model, setup, opts, true, None)
-}
-
-/// What Newton's method does at a Jacobian that the plain pivot test calls singular.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OnSingular {
-    /// The error.
-    Fail,
-    /// The degenerate accept of [`equilibrium_degenerate`].
-    Accept,
-    /// The scaled retry of [`Lu::new`], and the error only where that finds the matrix singular
-    /// too (SPEC section 5): the delay equilibria.
-    Rescale,
 }
 
 /// The equilibrium that a run starts from: [`equilibrium`] with the cap of the start (see
@@ -477,7 +480,6 @@ pub(crate) fn start_equilibrium(
     model: &mut dyn ModelEval,
     setup: &EpSetup,
     opts: &Options,
-    on_singular: OnSingular,
     cancel: &AtomicBool,
 ) -> Result<Vec<f64>, EngineError> {
     let changed = opts.max_newton != Options::default().max_newton;
@@ -490,7 +492,7 @@ pub(crate) fn start_equilibrium(
         max_newton: cap,
         ..opts.clone()
     };
-    newton(model, setup, &opts, on_singular, Some(cancel)).map_err(|e| match e {
+    newton_equilibrium(model, setup, &opts, false, Some(cancel)).map_err(|e| match e {
         EngineError::Singular(_) => EngineError::Singular(
             "the Jacobian is singular in the Newton iteration for the first point; likely \
              causes are a start value where the equations are flat, so that Newton cannot \
@@ -510,22 +512,6 @@ pub(crate) fn newton_equilibrium(
     accept_degenerate: bool,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<f64>, EngineError> {
-    let on_singular = if accept_degenerate {
-        OnSingular::Accept
-    } else {
-        OnSingular::Fail
-    };
-    newton(model, setup, opts, on_singular, cancel)
-}
-
-/// The iteration of [`newton_equilibrium`].
-pub(crate) fn newton(
-    model: &mut dyn ModelEval,
-    setup: &EpSetup,
-    opts: &Options,
-    on_singular: OnSingular,
-    cancel: Option<&AtomicBool>,
-) -> Result<Vec<f64>, EngineError> {
     check_setup(model, setup, false)?;
     let n = model.n();
     room(n, n)?;
@@ -542,22 +528,36 @@ pub(crate) fn newton(
     // Largest |dx| of the last completed step and of the one before it; infinite before a step.
     let mut last_step = f64::INFINITY;
     let mut prev_step = f64::INFINITY;
+    // The point that the tolerances accepted, while the search goes on for its digits.
+    let mut accepted: Option<Vec<f64>> = None;
+    // The steps since then, the accepting one included.
+    let mut since = 0;
     // `steps` is the number of completed Newton steps: every earlier iteration took one.
     for steps in 0..opts.max_newton {
         if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
             return Err(EngineError::Cancelled);
         }
-        model.eval(&EntryKind::F, &u, &p, &[], &mut f)?;
-        model.eval(&EntryKind::JacU, &u, &p, &[], &mut jac)?;
+        let evaluated = model
+            .eval(&EntryKind::F, &u, &p, &[], &mut f)
+            .and_then(|()| model.eval(&EntryKind::JacU, &u, &p, &[], &mut jac));
+        if let Err(e) = evaluated {
+            return accepted.map_or(Err(e), finite_state);
+        }
         let finite = f.iter().all(|v| v.is_finite());
         let fmax = f.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
-        // The search keeps the plain pivot test: its rule for a singular Jacobian is
-        // stated on it (SPEC 8ai-2). A delay model has no such search and tries once more.
-        let lu = match Lu::new_unscaled(&jac, n) {
+        // A solve that starts a run takes the scaled retry, so that rates of very different
+        // size are no singular matrix. The search that a front end labels keeps the plain
+        // pivot test: its accept rule below is stated on it (SPEC 8ai-2).
+        let factored = if accept_degenerate {
+            Lu::new_unscaled(&jac, n)
+        } else {
+            Lu::new(&jac, n)
+        };
+        let lu = match factored {
             Ok(lu) => lu,
             // See `equilibrium_degenerate` for the rule.
             Err(LinalgError::Singular)
-                if on_singular == OnSingular::Accept
+                if accept_degenerate
                     && finite
                     && (f.iter().all(|v| *v == 0.0)
                         || (steps >= 2
@@ -565,16 +565,17 @@ pub(crate) fn newton(
                             && fmax < before
                             && last_step <= TAIL_RATIO * prev_step)) =>
             {
-                return finite_state(u);
+                return finite_state(accepted.unwrap_or(u));
             }
-            Err(LinalgError::Singular) if on_singular == OnSingular::Rescale => Lu::new(&jac, n)?,
-            Err(e) => return Err(e.into()),
+            Err(e) => return accepted.map_or(Err(e.into()), finite_state),
         };
         before = fmax;
         for fi in f.iter_mut() {
             *fi = -*fi;
         }
-        lu.solve(&mut f)?;
+        if let Err(e) = lu.solve(&mut f) {
+            return accepted.map_or(Err(e.into()), finite_state);
+        }
         let mut dxn = 0.0_f64;
         for (ui, d) in u.iter_mut().zip(&f) {
             *ui += d;
@@ -583,11 +584,31 @@ pub(crate) fn newton(
         prev_step = last_step;
         last_step = dxn;
         small = step_at_floor(&f, &u, opts.tol_x);
-        model.eval(&EntryKind::F, &u, &p, &[], &mut f)?;
+        let size = u.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        let settled =
+            !accept_degenerate || dxn <= SETTLED.max(opts.tol_x) * size || size <= SETTLED * dxn;
+        if accepted.is_some() && dxn >= prev_step {
+            break;
+        }
+        if let Err(e) = model.eval(&EntryKind::F, &u, &p, &[], &mut f) {
+            return accepted.map_or(Err(e), finite_state);
+        }
         res = f.iter().fold(0.0, |m, v| m.max(v.abs()));
         if dxn <= opts.tol_x && res <= opts.tol_f {
-            return finite_state(u);
+            if settled {
+                return finite_state(u);
+            }
+            if accepted.is_none() {
+                accepted = Some(u.clone());
+            }
         }
+        since += usize::from(accepted.is_some());
+        if since > EXTRA_STEPS {
+            break;
+        }
+    }
+    if let Some(u) = accepted {
+        return finite_state(u);
     }
     // At a large state rounding error alone can fail both tests (SPEC section 5).
     if small && residual_at_floor(&f, &jac, &u, opts.tol_f) {
@@ -635,7 +656,7 @@ pub fn continue_ep(
         check_setup(model, setup, true)?;
         setup.u0.clone()
     } else {
-        start_equilibrium(model, setup, opts, OnSingular::Fail, cancel)?
+        start_equilibrium(model, setup, opts, cancel)?
     };
     let mut start = setup.clone();
     start.u0 = u.clone();
@@ -764,15 +785,64 @@ fn lost_kind(map: bool, opts: &Options) -> Option<Spectrum> {
     (opts.detect_lp && opts.detect_bp && third).then_some(kind)
 }
 
+/// A step on which a state changed by more than this part of its own size, and `JUMP_MISS`
+/// times more than the tangents at both ends give for the change of the parameter, may have
+/// landed on another part of the curve. That is so with states far below 1, where the
+/// arclength is that of the parameter alone.
+const JUMP_SIZE: f64 = 0.5;
+const JUMP_MISS: f64 = 10.0;
+
+/// The first such step of the branch, as the index of its first point. A change within 100
+/// `tol_x` counts as none, and a step across a fold is not judged.
+fn state_jump(points: &[Point], tol_x: f64) -> Option<usize> {
+    points.windows(2).position(|w| {
+        let (a, b) = (&w[0], &w[1]);
+        let n = a.u.len();
+        let (va, vb) = (a.tangent[n], b.tangent[n]);
+        let da = b.alpha - a.alpha;
+        va * vb > 0.0
+            && (0..n).any(|i| {
+                let (x0, x1) = (a.u[i], b.u[i]);
+                let moved = (x1 - x0).abs();
+                moved > JUMP_SIZE * x0.abs().max(x1.abs())
+                    && moved > 100.0 * tol_x
+                    && moved * va.abs() > JUMP_MISS * (a.tangent[i] * da).abs()
+                    && moved * vb.abs() > JUMP_MISS * (b.tangent[i] * da).abs()
+            })
+    })
+}
+
 /// Adds the warnings of `lost::lost_points` to an equilibrium or fixed point branch.
 fn lost_warnings(branch: &mut Branch, map: bool, opts: &Options, skip_first: bool) {
+    if let Some(k) = state_jump(&branch.points, opts.tol_x) {
+        branch.warnings.push(format!(
+            "a state changed far more than the curve gives between points {k} and {}, so the \
+             run may have jumped to another part of the curve; check the points there with a \
+             smaller Hmax, or with the states in larger units",
+            k + 1
+        ));
+    }
     let Some(kind) = lost_kind(map, opts) else {
         return;
+    };
+    // The unit of the band: 1, or for a flow that stays below it everywhere, as in slow units
+    // of time, the largest part of an eigenvalue on the branch. One unit for all points, so that
+    // rounding noise at a point where all values vanish stays on neither side.
+    // The larger of the two parts stands for the modulus, which needs no square root.
+    let unit = if kind == Spectrum::Flow {
+        branch
+            .points
+            .iter()
+            .flat_map(|p| &p.eigenvalues)
+            .fold(0.0_f64, |m, z| m.max(z.0.abs()).max(z.1.abs()))
+            .min(1.0)
+    } else {
+        1.0
     };
     let points: Vec<_> = branch
         .points
         .iter()
-        .map(|p| (p.alpha, lost::count(kind, &p.eigenvalues)))
+        .map(|p| (p.alpha, lost::count_in(kind, &p.eigenvalues, unit)))
         .collect();
     let specials = branch.specials.iter().map(|s| (s.index, s.label.as_str()));
     let found = lost::lost_points(kind, &points, specials, skip_first, &[]);

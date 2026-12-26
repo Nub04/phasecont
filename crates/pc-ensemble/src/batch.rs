@@ -383,8 +383,10 @@ impl EnsembleResult {
         let merge = |what: String| Err(bad(format!("multi-device merge: {what}")));
         if range.start > range.end || range.end > self.members {
             return merge(format!(
-                "the range {}..{} is outside the {} members of the result",
-                range.start, range.end, self.members
+                "members {} to {} are not a range of the {} members of the result",
+                range.start + 1,
+                range.end,
+                self.members
             ));
         }
         let len = range.len();

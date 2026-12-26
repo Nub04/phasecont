@@ -334,12 +334,17 @@ impl Coverage {
     pub fn mark(&mut self, range: Range<usize>) -> Result<(), EnsembleError> {
         if range.end > self.0.len || range.start > range.end {
             return Err(EnsembleError::BadJob(format!(
-                "multi-device merge: the range {}..{} is outside the {} members",
-                range.start, range.end, self.0.len
+                "multi-device merge: members {} to {} are not a range of the {} members",
+                range.start + 1,
+                range.end,
+                self.0.len
             )));
         }
         self.0.set_range(range).map_err(|at| {
-            EnsembleError::BadJob(format!("multi-device merge: member {at} was written twice"))
+            EnsembleError::BadJob(format!(
+                "multi-device merge: member {} was written twice",
+                at + 1
+            ))
         })
     }
 

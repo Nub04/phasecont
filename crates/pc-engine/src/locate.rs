@@ -17,11 +17,13 @@
 use crate::branch::{Extras, Options, Point, SpecialPoint, StopReason};
 use crate::cycle::times_two_500;
 use crate::error::EngineError;
+use crate::normal::zero_to_rounding;
 use crate::palc::{
     Corrected, classify, correct, det_is_noise, tangent_or_kernel, unless_cancelled,
 };
 use crate::problem::Problem;
 use crate::tests_fn::{self, BP, H, HopfZero, LP, Pair, classify_h_zero_without, value_at};
+use pc_linalg::singular_values;
 use std::sync::atomic::AtomicBool;
 
 /// A located zero of a codim-2 test counts only if its value is at most this fraction of the
@@ -217,6 +219,126 @@ fn label(p: &dyn Problem, t: usize, eigs: &[(f64, f64)], left: Without) -> Optio
         },
         _ => p.codim2_label_without(t - 3, eigs, left.factors),
     }
+}
+
+/// What `label_at` finds at a zero of a test.
+enum Zero {
+    Named(&'static str),
+    /// No pair is behind the zero of psi_H, or the problem drops its codim-2 zero.
+    Nameless,
+    /// Two eigenvalues are zero at once: no point, and the warning is given.
+    TwoZeros,
+}
+
+/// Two critical eigenvalues are zero together where their modulus is at most this part of the
+/// largest at the other points of the step, and the second smallest singular value of the
+/// Jacobian at most this part of the smallest one there.
+const ZERO_PAIR: f64 = 1e-8;
+
+/// Whether the two critical eigenvalues `a`, `b` at `pt` are zero at once with two independent
+/// null vectors, as where several branches meet. One Jordan block, as at a Bogdanov-Takens
+/// point, has one null vector: its second smallest singular value does not fall on the step.
+/// An exact conjugate pair whose imaginary part is above the rounding of the Jacobian is a
+/// pair off the real axis, however slow, and no two zeros.
+fn two_zeros(
+    p: &mut dyn Problem,
+    pt: &Point,
+    ends: &[&Point],
+    [a, b]: Pair,
+) -> Result<bool, StopReason> {
+    let modulus = |z: &(f64, f64)| z.0.hypot(z.1);
+    let size = ends
+        .iter()
+        .flat_map(|e| &e.eigenvalues)
+        .fold(0.0_f64, |m, z| m.max(modulus(z)));
+    if modulus(&a).max(modulus(&b)) > ZERO_PAIR * size {
+        return Ok(false);
+    }
+    let mut beside = 0.0_f64;
+    for e in ends {
+        if let Some(s) = singular_at(p, e)? {
+            beside = beside.max(s[s.len() - 1]);
+        }
+    }
+    Ok(singular_at(p, pt)?.is_some_and(|s| {
+        let slow_pair = a.0 == b.0 && a.1 == -b.1 && !zero_to_rounding(a.1, s[0]);
+        !slow_pair && s[s.len() - 2] <= ZERO_PAIR * beside
+    }))
+}
+
+/// [`label`] of a zero of test `t` at the point `pt`, `ends` the other points of its step. A
+/// zero of psi_H is judged with the Jacobian there too (`two_zeros`, `hopf_pair`). Two zero
+/// eigenvalues at once add a warning that names `near`, the point of the branch.
+fn label_at(
+    p: &mut dyn Problem,
+    t: usize,
+    pt: &Point,
+    ends: &[&Point],
+    left: Without,
+    near: usize,
+    warnings: &mut Vec<String>,
+) -> Result<Zero, StopReason> {
+    let named = |l: Option<&'static str>| l.map_or(Zero::Nameless, Zero::Named);
+    if t != H {
+        return Ok(named(label(&*p, t, &pt.eigenvalues, left)));
+    }
+    let Some(pair) = tests_fn::critical_values(&pt.eigenvalues, left.pairs) else {
+        return Ok(Zero::Nameless);
+    };
+    if two_zeros(p, pt, ends, pair)? {
+        warnings.push(format!(
+            "two eigenvalues are zero at once near point {near}, so a branch point where \
+             several branches meet is possible; to look for them, start a run from an \
+             equilibrium beside it, or add a small coupling to the model"
+        ));
+        return Ok(Zero::TwoZeros);
+    }
+    Ok(Zero::Named(if hopf_pair(p, pt, ends, pair)? {
+        "H"
+    } else {
+        "NSA"
+    }))
+}
+
+/// A pair of another point of the step whose imaginary part is within this factor of that of
+/// the critical pair counts as the same pair there.
+const SAME_PAIR: f64 = 4.0;
+
+/// The singular values of the Jacobian at `pt`, `None` for a problem without one.
+fn singular_at(p: &mut dyn Problem, pt: &Point) -> Result<Option<Vec<f64>>, StopReason> {
+    let Some(a) = p.state_jacobian(&unknown(pt)).map_err(classify)? else {
+        return Ok(None);
+    };
+    let n = a.len().isqrt();
+    Ok(singular_values(&a, n, n).ok())
+}
+
+/// Whether the critical pair `a`, `b` of psi_H at `pt` is a pair off the real axis (SPEC
+/// section 5). A pair above the floor of `conjugate_pair` is one. Below it, as in slow units
+/// of time, the pair has to be told from rounding noise: it is there at the other points of
+/// the step too, and the Jacobian is farther than rounding from a singular one, or is singular
+/// for a separate zero eigenvalue beside the pair, as at a zero-Hopf point.
+fn hopf_pair(
+    p: &mut dyn Problem,
+    pt: &Point,
+    ends: &[&Point],
+    [a, b]: Pair,
+) -> Result<bool, StopReason> {
+    if tests_fn::conjugate_pair(a, b) {
+        return Ok(true);
+    }
+    let w = a.1.abs();
+    let same = |z: &(f64, f64)| z.1 > 0.0 && z.1 <= SAME_PAIR * w && w <= SAME_PAIR * z.1;
+    if !(a.0 == b.0 && a.1 == -b.1 && w > 0.0)
+        || !ends.iter().all(|e| e.eigenvalues.iter().any(same))
+    {
+        return Ok(false);
+    }
+    let apart = pt
+        .eigenvalues
+        .iter()
+        .any(|z| z.0.hypot(z.1) <= ZERO_PAIR * w);
+    Ok(singular_at(p, pt)?.is_some_and(|s| apart || !zero_to_rounding(s[s.len() - 1], s[0])))
 }
 
 fn special(label: &str, index: usize, point: Point) -> SpecialPoint {
@@ -698,7 +820,7 @@ fn detect_inner(
             && a != 0.0
             && b != 0.0
             && a.abs() <= ROUND_END * b.abs()
-            && let Some(l) = label(&*p, t, &pk.eigenvalues, without)
+            && let Zero::Named(l) = label_at(p, t, pk, &[pk1], without, k, warnings)?
         {
             found.push((0.0, special(l, 0, pk.clone())));
             continue;
@@ -707,7 +829,7 @@ fn detect_inner(
             && a == 0.0
             && !b.is_nan()
             && b != 0.0
-            && let Some(l) = label(&*p, t, &pk.eigenvalues, without)
+            && let Zero::Named(l) = label_at(p, t, pk, &[pk1], without, k, warnings)?
         {
             found.push((0.0, special(l, 0, pk.clone())));
         }
@@ -716,7 +838,7 @@ fn detect_inner(
             continue;
         }
         if b == 0.0 {
-            if let Some(l) = label(&*p, t, &pk1.eigenvalues, without) {
+            if let Zero::Named(l) = label_at(p, t, pk1, &[pk], without, k + 1, warnings)? {
                 found.push((1.0, special(l, k + 1, pk1.clone())));
             }
         } else if opposite(a, b) {
@@ -740,14 +862,21 @@ fn detect_inner(
             // The bisection may have gone to another zero of the step than the one that the
             // earlier trials closed in on. A Hopf point that the defining system reaches
             // from the trial it left is one more point of this step. It is not sought where
-            // the search found an H and one pair of eigenvalues crossed the axis.
+            // the search found an H and one pair of eigenvalues crossed the axis, or two zero
+            // eigenvalues.
             let unstable = |pt: &Point| pt.eigenvalues.iter().filter(|e| e.0 > 0.0).count();
+            // What the located point is; both places below ask.
+            let name = match &located {
+                Some((_, pt, _)) => label_at(p, t, pt, &[pk, pk1], without, k + 1, warnings)?,
+                None => Zero::Nameless,
+            };
             if t == H
                 && let Some(from) = left
-                && !(unstable(pk).abs_diff(unstable(pk1)) == 2
-                    && located.as_ref().is_some_and(|(_, pt, _)| {
-                        label(&*p, t, &pt.eigenvalues, without) == Some("H")
-                    }))
+                && match name {
+                    Zero::TwoZeros => false,
+                    Zero::Named("H") => unstable(pk).abs_diff(unstable(pk1)) != 2,
+                    _ => true,
+                }
                 && let Some(x) = p
                     .hopf_from(&from, sitting, opts, cancel)
                     .map_err(classify)?
@@ -756,8 +885,8 @@ fn detect_inner(
                 found.push((s, special("H", k + 1, from)));
             }
             match located {
-                Some((s, pt, unfinished)) => match label(&*p, t, &pt.eigenvalues, without) {
-                    Some(l) => {
+                Some((s, pt, unfinished)) => match name {
+                    Zero::Named(l) => {
                         // A codim-2 point is polished unless that changes what it is.
                         let polished = if t >= 3 {
                             refine_zero(p, &st, t, how, &pt, opts, cancel, scratch)?
@@ -781,8 +910,10 @@ fn detect_inner(
                     }
                     // A codim-2 zero that its problem drops is no bifurcation, and the
                     // search did not fail.
-                    None if t >= 3 => {}
-                    None => warn(warnings, &*p, t, &pt.eigenvalues, k, without),
+                    Zero::Nameless if t >= 3 => {}
+                    Zero::Nameless => warn(warnings, &*p, t, &pt.eigenvalues, k, without),
+                    // The warning is given.
+                    Zero::TwoZeros => {}
                 },
                 // A step that lands on a zero, or starts on one, leaves a value at rounding
                 // level there, and no trial can pass the pole guard against it. That end of

@@ -1149,13 +1149,17 @@ classdef Studio < handle
             if ~isnumeric(g.RowHeight{1})
                 return
             end
-            % The rows other than that of the axes are given in pixels.
-            rows = g.RowHeight([1, 3:end]);
-            want = [gp(3) - g.Padding(1) - g.Padding(3), ...
+            % The rows other than that of the axes are given in pixels. A
+            % row of height 0 (the key while the diagram has no solid or
+            % dashed line) gets no spacing in R2026b. That is not
+            % documented, so a height with its spacing counts as settled too.
+            rows = [g.RowHeight{[1, 3:end]}];
+            most = [gp(3) - g.Padding(1) - g.Padding(3), ...
                 gp(4) - g.Padding(2) - g.Padding(4) ...
-                - (numel(g.RowHeight) - 1) * g.RowSpacing - sum([rows{:}])];
+                - nnz(rows) * g.RowSpacing - sum(rows)];
+            least = most - [0, nnz(rows == 0) * g.RowSpacing];
             have = ax.Position(3:4);
-            tf = all(want < 2 | abs(have - want) <= 2);
+            tf = all(most < 2 | (have >= least - 2 & have <= most + 2));
         end
 
         function h = controlRoom(app)
@@ -1254,7 +1258,7 @@ classdef Studio < handle
         function note = planeChanged(app, kind)
             % NOTE = planeChanged(app, KIND) tells the Ensemble, Fit and Run
             % panels that the plane changed: KIND is "coordinates" (the plane takes another coordinate system), "view" (axes or z
-            % axis), "slice", "T" (the length of the runs: the marks do not
+            % axis), "slice", "values" (T or a start value: the marks do not
             % depend on it, so the panels only bring their boxes up to
             % date), "params" (a parameter value), "drag" (the
             % parameter value of a step of a slider drag) or "clear". The

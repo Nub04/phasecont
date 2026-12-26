@@ -333,6 +333,9 @@ arguments
     options.NCOL = []
     options.Index = []
     options.MaxSteps = []
+    options.MaxS = []
+    options.MaxSt = []
+    options.MaxSte = []
     options.MaxStep = []   % refused with a hint
     options.Direction = []
     options.Bounds = []
@@ -381,6 +384,7 @@ if ~isempty(options.MaxStep)
         "MaxStep is not an option of continuation. Hmax is the largest " + ...
         "step length and MaxSteps the number of steps.");
 end
+options = phasecont.internal.maxStepsAlias(options, "phasecont:model:badOption");
 type = upper(string(options.Type));
 if ~isscalar(type) || ~ismember(type, ["EP" "LP" "H" "LC" "LPC" "PD" "NS" "HOM"])
     error("phasecont:model:badOption", ...

@@ -165,8 +165,11 @@ fn a_planar_canard_reports_no_noise_points() {
         "{:?}",
         b.warnings
     );
+    // The fold on the flat part, where the parameter is flat to rounding, is placed
+    // from the multiplier and gets no coefficient.
+    assert_eq!(lpc.len(), 1, "{:?}", b.warnings);
     assert!(
-        b.warnings.iter().any(|w| w.contains("fold of cycles")),
+        !b.warnings.iter().any(|w| w.contains("fold of cycles")),
         "{:?}",
         b.warnings
     );

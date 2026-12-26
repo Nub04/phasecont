@@ -7,7 +7,7 @@
 
 use super::roots::{LinearDde, RootOptions, RootSet, characteristic_roots};
 use crate::branch::Options;
-use crate::ep::{EpSetup, OnSingular, newton};
+use crate::ep::{EpSetup, newton_equilibrium};
 use crate::error::EngineError;
 use crate::model::{DdeModel, ModelEval};
 use pc_ir::{DelaySlot, DelayTime, EntryKind};
@@ -185,7 +185,7 @@ pub fn equilibrium(
 ) -> Result<Vec<f64>, EngineError> {
     check_params(m, &setup.params)?;
     let mut collapsed = Collapsed { m };
-    newton(&mut collapsed, setup, opts, OnSingular::Rescale, None)
+    newton_equilibrium(&mut collapsed, setup, opts, false, None)
 }
 
 /// `G(x) = f(x, x, p)` as a vector, with `p` the declared parameters.

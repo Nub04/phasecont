@@ -259,12 +259,19 @@ pub fn classify_h_zero(eigs: &[(f64, f64)]) -> HopfZero {
     classify_h_zero_without(eigs, &[])
 }
 
+/// The two eigenvalues that a zero of `psi_H` is about, without the `sitting` pairs; `None`
+/// where there are fewer than two.
+pub(crate) fn critical_values(eigs: &[(f64, f64)], sitting: &[Pair]) -> Option<Pair> {
+    let (i, j) = critical_pair_without(eigs, &leave_out(eigs, sitting))?;
+    Some([eigs[i], eigs[j]])
+}
+
 /// [`classify_h_zero`] without the `sitting` pairs.
 pub(crate) fn classify_h_zero_without(eigs: &[(f64, f64)], sitting: &[Pair]) -> HopfZero {
-    let Some((i, j)) = critical_pair_without(eigs, &leave_out(eigs, sitting)) else {
+    let Some([a, b]) = critical_values(eigs, sitting) else {
         return HopfZero::NoPair;
     };
-    if conjugate_pair(eigs[i], eigs[j]) {
+    if conjugate_pair(a, b) {
         HopfZero::Hopf
     } else {
         HopfZero::NeutralSaddle

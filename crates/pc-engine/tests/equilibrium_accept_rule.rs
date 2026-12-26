@@ -38,10 +38,12 @@ fn a_badly_scaled_start_with_a_small_residual_is_not_accepted() {
             matches!(r, Err(EngineError::Singular(_))),
             "{which:?}: {r:?}"
         );
-        let r = equilibrium(m.as_mut(), &setup, &opts());
+        // `equilibrium` factors a matrix that fails the pivot test once more, scaled, so the
+        // badly scaled Jacobian is solved and the answer is the equilibrium (1, 1).
+        let u = equilibrium(m.as_mut(), &setup, &opts()).unwrap();
         assert!(
-            matches!(r, Err(EngineError::Singular(_))),
-            "{which:?}: {r:?}"
+            (u[0] - 1.0).abs() < 1e-9 && (u[1] - 1.0).abs() < 1e-9,
+            "{which:?}: {u:?}"
         );
     }
 }
