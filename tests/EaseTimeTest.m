@@ -95,7 +95,7 @@ classdef EaseTimeTest < matlab.unittest.TestCase
             testCase.showTime(st);
             text = testCase.periodText(st);
             testCase.verifySubstring(text, "Period of the last run: T = ");
-            value = str2double(extractBefore(extractAfter(text, "T = "), " "));
+            value = str2double(extractAfter(text, "T = "));
             testCase.verifyEqual(value, 2 * pi, AbsTol = 1e-4);
         end
 

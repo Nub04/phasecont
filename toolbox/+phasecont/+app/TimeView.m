@@ -463,7 +463,8 @@ classdef TimeView < handle
                     if several
                         color = own;
                     end
-                    h = line(ax, tr.T, tr.X(:, i), Color = color, Tag = "pc-time-series", ...
+                    % plot, not line: only its curves take data tips with names.
+                    h = plot(ax, tr.T, tr.X(:, i), Color = color, Tag = "pc-time-series", ...
                         UserData = vars(i));
                     if tips
                         obj.nameTips(h, vars(i));
