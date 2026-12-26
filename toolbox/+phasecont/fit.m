@@ -587,7 +587,7 @@ function [coarse, finer, unseen] = coarseEstimates(ctx, results, dead, weak)
 % it can step over a short pulse as the fit can. Then that start is checked
 % again with steps of at most (T(end) - T0)/20000, and UNSEEN are the
 % parameters that this run moves, or on which it does not depend either.
-difference = 1e-3;    % relative step of the forward difference of the check
+difference = 1e-3;    % step of the check's difference, as a part of the parameter
 part = 0.01;          % of abs(q): a larger move is reported
 least = 1e-4;         % of FdScale: an estimate near 0 is no size
 shortSteps = 20000;   % of the second check, from T0 to the last time
@@ -611,7 +611,12 @@ etas = cell(1, K);
 for k = 1:K
     v = results{k};
     if v.Stop ~= "failed" && ~isempty(v.Jacobian) && ~any(dead{k}) && ~any(weak{k})
-        [blocks{k}, etas{k}] = perturb(own, v.Estimate);
+        % As in sameEffect, a parameter far below FdScale moves by a part of
+        % its own size: a difference of FdScale's size is no derivative there.
+        each = own;
+        small = abs(v.Estimate) < ctx.fdScale & abs(v.Estimate) > sqrt(eps) * ctx.fdScale;
+        each.fdScale(small) = abs(v.Estimate(small));
+        [blocks{k}, etas{k}] = perturb(each, v.Estimate);
         use(k) = true;
     end
 end

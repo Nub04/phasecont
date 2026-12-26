@@ -315,6 +315,25 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
             end
         end
 
+        function aRightFitOfAParameterFarBelowFdScaleStaysSilent(testCase)
+            % The check moved k by 1e-3 of FdScale, ten times its value, so
+            % its column was no derivative and the best fit of noisy data was
+            % named as stopped short.
+            m = testCase.model("par k=1e-4" + newline + "x'=-10000*k*x+heav(t-1)" + newline ...
+                + "init x=1" + newline + "done" + newline);
+            t = (0.1:0.1:6).';
+            curve = @(a) (t <= 1) .* exp(-a * t) ...
+                + (t > 1) .* (1 / a + (exp(-a) - 1 / a) * exp(-a * (t - 1)));
+            for c = [0.05 2; 0.2 2; 0.2 3].'          % noise, seed
+                rng(c(2));
+                Y = curve(1) + c(1) * randn(size(t));
+                best = fminbnd(@(a) sum((curve(a) - Y) .^ 2), 0.5, 2, optimset("TolX", 1e-10));
+                r = testCase.verifyWarningFree(@() testCase.fitOf(m, 1, struct(k = 1.5e-4), t, Y, ...
+                    "k", "Observe", "x", "Rtol", 1e-8, "Atol", 1e-11), mat2str(c.'));
+                testCase.verifyEqual(r.Estimate * 1e4, best, "RelTol", 1e-4, mat2str(c.'));
+            end
+        end
+
         function goodFitsOfModelsWithASwitchStaySilent(testCase)
             t = (0.25:0.25:6).';
             switches = ["heav(t-1)", "heav(sin(2*t))", "heav(t-1)*heav(1.5-t)", ...
