@@ -702,6 +702,7 @@ classdef PhasePlane < handle
                 % of the window.
                 app.takeSessionRows();
                 app.takeCases(appFields);
+                app.takeSessionRange(appFields);
             end
             app.openTimeTab();
             app.keepOpened();
@@ -1349,6 +1350,7 @@ classdef PhasePlane < handle
             app.updateEquilibria(false);
             app.takeSessionRows();
             app.takeCases(phasecont.internal.sessionCodec.readApp(file));
+            app.takeSessionRange(phasecont.internal.sessionCodec.readApp(file));
             app.checkOrbits(false);
             app.openTimeTab();
             app.keepOpened();
@@ -3914,6 +3916,13 @@ classdef PhasePlane < handle
                 given = ~isnan(app.Slice(:).');
                 f.slice = struct("names", {cellstr(vars(given))}, ...
                     "values", reshape(app.Slice(given), 1, []), "missing", {cellstr(vars(~given))});
+            end
+            % A y range of the phase line that the app computed stays one it
+            % computes after the file is opened, also when the parameters of
+            % the file give another range.
+            if app.View == "line" && bitand(app.Marks, app.YGivenBit) == 0 ...
+                    && any(isfield(f, ["window" "parameters"]))
+                f.yComputed = true;
             end
         end
 
@@ -7152,6 +7161,14 @@ classdef PhasePlane < handle
                     color = h.Color;
                     return
                 end
+            end
+        end
+
+        function takeSessionRange(app, f)
+            % The y range of the phase line in the session file F was one
+            % the app computed: it computes it again after a zoom.
+            if isfield(f, "yComputed") && isequal(f.yComputed, true)
+                app.Marks = bitand(app.Marks, bitcmp(app.YGivenBit));
             end
         end
 

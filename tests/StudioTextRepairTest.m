@@ -474,6 +474,36 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(testCase.runColors(p), opening);
         end
 
+        function aComputedYRangeOfThePhaseLineStaysComputedInASession(testCase)
+            text = "par a=1" + newline + "x'=a-x^2" + newline + "init x=0.5";
+            st = testCase.open(text);
+            p = st.Plane;
+            d = testCase.folder();
+            usual = d + "/usual.pcsession.json";
+            st.saveSession(usual);
+            testCase.verifyFalse(contains(string(fileread(usual)), "yComputed"));
+            p.setParameter("a", 4);
+            w = p.Window;
+            file = d + "/edited.pcsession.json";
+            st.saveSession(file);
+            testCase.zoomLine(p);
+            z = p.Window;
+            testCase.assertNotEqual(z(3:4), w(3:4), "the y range follows the zoom");
+            st2 = testCase.open(text);
+            st2.openSession(file);
+            testCase.verifyEqual(st2.Plane.Window, w);
+            testCase.zoomLine(st2.Plane);
+            testCase.verifyEqual(st2.Plane.Window, z, "as without the session");
+            % A y range that the user gave stays given.
+            st2.openSession(usual);
+            st2.Plane.setWindow([-1 1 -7 7]);
+            given = d + "/given.pcsession.json";
+            st2.saveSession(given);
+            st2.openSession(given);
+            testCase.zoomLine(st2.Plane);
+            testCase.verifyEqual(st2.Plane.Window(3:4), [-7 7]);
+        end
+
     end
 
     methods
