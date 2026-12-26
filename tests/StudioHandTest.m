@@ -387,6 +387,21 @@ classdef StudioHandTest < matlab.unittest.TestCase
                 join(low, ", ") + " then " + join(high, ", "));
         end
 
+        function anEmptyNarrowWindowShowsTheBoxesForAModel(testCase)
+            % Half a screen with nothing typed yet: what the user needs are
+            % the boxes, not an empty plane.
+            st = testCase.freshStudio();
+            tabs = testCase.one(st, "pc-view-tabs");
+            testCase.resize(st, 720, 780);
+            testCase.verifyEqual(string(tabs.SelectedTab.Tag), "pc-view-model");
+            testCase.resize(st, 1400, 850);
+            testCase.verifyEqual(string(tabs.SelectedTab.Tag), "pc-view-workspace");
+            with = testCase.open(testCase.Duffing);
+            testCase.resize(with, 720, 780);
+            testCase.verifyEqual(string(testCase.one(with, "pc-view-tabs").SelectedTab.Tag), ...
+                "pc-view-workspace");
+        end
+
         function aPointThatIsAloneStaysP1(testCase)
             [st, p] = testCase.open("par a=2" + newline + "x'=y" + newline ...
                 + "y'=a-x-y" + newline + "done" + newline);

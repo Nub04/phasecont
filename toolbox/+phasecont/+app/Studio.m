@@ -1530,6 +1530,12 @@ classdef Studio < handle
                 selected = ui.WorkTab;
                 ui.ViewTabs.SelectedTab = selected;
             end
+            % With no model yet the plane is empty, and the boxes that a
+            % model is typed into must not go out of sight.
+            if out(1) && cols{1}.Parent ~= tabs(1) && selected == ui.WorkTab ...
+                    && isempty(app.Model) && ismember("Model", app.Live)
+                selected = tabs(1);
+            end
             for k = 1:3
                 if out(k) && cols{k}.Parent ~= tabs(k)
                     tabs(k).Parent = ui.ViewTabs;
