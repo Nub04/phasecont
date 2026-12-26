@@ -181,6 +181,25 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
             testCase.verifyEqual(st.Plane.Window, w);
         end
 
+        function aSessionWindowStaysWhenItsStartValuesAreEdited(testCase)
+            st = testCase.typedInOrder(testCase.boxes(["x' = y"; "y' = -x"], "", ...
+                ["x = 1"; "y = 0"]), "ei", false);
+            st.Plane.clear();
+            st.Plane.setWindow([-7 7 -8 8]);
+            file = testCase.Temp + "/own.pcsession.json";
+            st.saveSession(file);
+            % The window that opens it held a typed model without its run.
+            m = phasecont.Model.fromSource("x(t+1) = r*x" + newline + "par r=0.5" + newline ...
+                + "init x=1" + newline + "done" + newline);
+            testCase.addTeardown(@() delete(m));
+            st = testCase.window();
+            st.openEdited(m, true);
+            st.openSession(file);
+            testCase.assertEqual(st.Plane.Window, [-7 7 -8 8]);
+            testCase.typeBox(st, "i", ["x = 0.5"; "y = 0"]);
+            testCase.verifyEqual(st.Plane.Window, [-7 7 -8 8]);
+        end
+
         % ---- 2: the sentence fits the window of the end ----
 
         function theSentenceFitsTheWindowAtTheEndOfTheOpening(testCase)

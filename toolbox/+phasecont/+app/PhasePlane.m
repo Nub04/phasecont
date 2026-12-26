@@ -1473,7 +1473,7 @@ classdef PhasePlane < handle
             app.Opened = struct("Params", app.Params, "Slice", app.Slice, "T", app.T, ...
                 "Direction", app.Direction, "Window", app.Window, ...
                 "Pair", [app.XIndex app.YIndex], "Coordinates", app.Coordinates, ...
-                "MaxSteps", app.MaxSteps);
+                "MaxSteps", app.MaxSteps, "Portrait", false);
         end
 
         function init = modelStart(app)
@@ -6100,6 +6100,9 @@ classdef PhasePlane < handle
             % EquilibriumReach times as long. An axis on which everything
             % lies inside NarrowFraction of it, zero counted, narrows to that.
             % A window that the model sets stays.
+            % An opening picture: openWindowAgain may set this window anew,
+            % but never that of a session or of openModel.
+            app.Opened.Portrait = true;
             o = app.Model.Options;
             keys = windowKeys(o);
             none = strings(0, 1);
@@ -6180,6 +6183,7 @@ classdef PhasePlane < handle
             s.Opened = app.Opened.Window;
             s.OpenedPair = app.Opened.Pair;
             s.OpenedCoordinates = app.Opened.Coordinates;
+            s.Portrait = app.Opened.Portrait;
             could = m.Autonomous && ~m.IsDelay;
             if app.FieldOn || ~could || app.View ~= "ode"
                 bits = bitor(bits, app.FieldBit);
@@ -6305,6 +6309,7 @@ classdef PhasePlane < handle
             app.updateThreeDNote();
             app.dropWrongGrid();
             app.RerunHook = s.RerunHook;
+            app.Opened.Portrait = s.Portrait;
             app.refreshControls();
             % The panels of the new model opened with the T of the model.
             app.tellPanels("values");
@@ -6363,7 +6368,7 @@ classdef PhasePlane < handle
             % its window to than the model now gives. A delay model opens
             % without one. A window, axes or coordinates that the user set
             % are not those of the opening.
-            unrun = isempty(s.Items) && (m.IsDelay || bitand(app.Marks, ...
+            unrun = s.Portrait && isempty(s.Items) && (m.IsDelay || bitand(app.Marks, ...
                 bitor(app.PendingBit, app.DroppedBit)) == app.PendingBit);
             untouched = sameAxes && isequal(s.Window, s.Opened) ...
                 && isequal([s.XIndex s.YIndex], s.OpenedPair) && s.Coordinates == s.OpenedCoordinates;
