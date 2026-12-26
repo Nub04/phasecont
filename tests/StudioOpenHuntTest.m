@@ -59,7 +59,7 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
         end
 
         function pressCheck(testCase, st)
-            % The LaTeX tab has a button Check of its own.
+            % The Closed orbits tab has a button Check of its own.
             b = findobj(st.Figure, "Type", "uibutton", "Text", "Check");
             mine = arrayfun(@(h) contains(func2str(h.ButtonPushedFcn), "onCheck"), b);
             testCase.assertEqual(nnz(mine), 1);
