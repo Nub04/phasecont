@@ -71,6 +71,16 @@ classdef EaseEditorHintsTest < matlab.unittest.TestCase
             testCase.verifySubstring(ed.Status, "fixed constant");
         end
 
+        function theSecondDerivativeAdviceStandsOnce(testCase)
+            st = testCase.window();
+            ed = st.Editor;
+            ed.setEquations("x'' = -x");
+            testCase.assertFalse(ed.check());
+            said = ed.Diagnostics(1).Message;
+            testCase.verifyNumElements(strfind(lower(said), "second derivative"), 1, said);
+            testCase.verifySubstring(said, "two equations: x' = v and v' = ");
+        end
+
         function oneErrorIsCountedAsOne(testCase)
             stub = testCase.stubWithOneError();
             app = phasecont.app.LatexStudio(Visible = "off", Executable = stub);

@@ -878,6 +878,12 @@ classdef ModelEditor < handle
                 end
                 if other ~= ""
                     hint = other;
+                    % The hint says what the engine said of a second
+                    % derivative: once is enough.
+                    if startsWith(hint, "Write a second derivative")
+                        d(k).Message = regexprep(d(k).Message, ...
+                            "; for a second derivative write .*?`v'=\.\.\.`", "");
+                    end
                     d(k).Message = d(k).Message + ". " + hint;
                     continue
                 end
