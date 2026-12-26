@@ -91,7 +91,8 @@ fn a_state_in_small_units_leaves_the_multipliers_beside_a_large_one() {
 /// Why the switch to the intervals does not look at the entries in balanced units: on this
 /// Hindmarsh-Rose branch, with x in units of 1e6, the balanced entries of the monodromy
 /// matrix are small, but its product is lost on the way, and the trivial multiplier of the
-/// product is off by up to 1. The values from the intervals keep it.
+/// product is off by up to 1. The values from the intervals keep it, which this run gets
+/// because the unit lifts an entry over 2^26.
 #[test]
 fn a_product_that_is_lost_on_the_way_comes_from_the_intervals() {
     let src = "par I=1.3120278739074616\n\
@@ -135,6 +136,68 @@ fn a_product_that_is_lost_on_the_way_comes_from_the_intervals() {
         assert!(
             p.eigenvalues.is_empty() || trivial < 0.02,
             "point {i}: {:?}",
+            p.eigenvalues
+        );
+    }
+}
+
+/// A forced oscillator beside the Hopf normal form that drives it, with u in units of 1e-6.
+/// Its monodromy matrix is block triangular, so the multipliers are known from Liouville's
+/// formula: 1 and exp(-2 al T) for the normal form, and two with the product exp(-d T) for
+/// the oscillator with damping d. The entries stay below 2^26, so the values are those of
+/// the product, which only holds them in units that belong to the matrix.
+#[test]
+fn the_units_of_a_state_leave_the_multipliers_of_the_product() {
+    const D: f64 = 0.104_746_191_108_813_75;
+    let src = format!(
+        "par al=0\n\
+         u'=1e-6*(al*(u/1e-6)-1.7918105275782958*v-(u/1e-6)*((u/1e-6)^2+v^2))\n\
+         v'=1.7918105275782958*(u/1e-6)+al*v-v*((u/1e-6)^2+v^2)\n\
+         x'=y\ny'=-{D}*y-x-x^3+1.9861365864826925*(u/1e-6)\ndone\n"
+    );
+    let mut map = SourceMap::new();
+    let top = map.add("forced.ode", src);
+    let l = load(top, &mut map, &mut MapLoader::new());
+    assert!(l.diagnostics.is_empty(), "{:?}", l.diagnostics);
+    let mut m = build(&l.expanded, &l.info, Evaluator::Jit).expect("builds");
+    let start = CycleStart::Hopf(HopfStart {
+        free: 0,
+        params: vec![0.0],
+        u0: vec![0.0; 4],
+        ntst: 100,
+        ncol: 4,
+    });
+    let opts = Options {
+        hmax: 0.4,
+        bounds: (-1.0, 3.165_045_505_749_493_5),
+        max_steps: 40,
+        ..Options::default()
+    };
+    let b = continue_cycle(
+        m.as_mut(),
+        &start,
+        &opts,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )
+    .expect("the start is found");
+    assert!(b.points.len() > 20, "{}", b.points.len());
+    for (i, p) in b.points.iter().enumerate() {
+        let period = p.u[p.u.len() - 1];
+        let has = |value: f64| {
+            let near = |m: &(f64, f64)| (m.0 - value).hypot(m.1) < 1e-4;
+            p.eigenvalues.iter().any(near)
+        };
+        // The product of the two that are left after 1 and exp(-2 al T).
+        let drive = pc_ir::hostmath::exp(-2.0 * p.alpha * period);
+        let product = p.eigenvalues.iter().fold((1.0, 0.0), |a, b| {
+            (a.0 * b.0 - a.1 * b.1, a.0 * b.1 + a.1 * b.0)
+        });
+        let want = drive * pc_ir::hostmath::exp(-D * period);
+        assert!(
+            has(1.0) && has(drive) && (product.0 - want).abs() < 1e-4,
+            "point {i}, al = {}: {:?}",
+            p.alpha,
             p.eigenvalues
         );
     }

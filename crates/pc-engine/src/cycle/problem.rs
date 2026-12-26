@@ -33,7 +33,7 @@ use crate::model::ModelEval;
 use crate::problem::Problem;
 use pc_ir::{EntryKind, Slot};
 use pc_linalg::{
-    BlockSystem, CondenseShape, Condenser, LinalgError, Lu, eigenvalues, eigvec,
+    BlockSystem, CondenseShape, Condenser, LinalgError, Lu, balanced, eigenvalues, eigvec,
     product_eigenvalues,
 };
 use std::f64::consts::SQRT_2;
@@ -229,6 +229,18 @@ const PD_END: f64 = 1e-3;
 
 pub(super) fn large_entry(mono: &[f64]) -> bool {
     mono.iter().any(|v| v.abs() >= LARGE_ENTRY)
+}
+
+/// `mono` in the units that belong to it (`balanced`), where the eigenvalues of the two differ
+/// by more than [`AGREE`]: a state in other units must not cost the product its digits.
+/// `None` anywhere else, so that such a run keeps its numbers.
+fn own_units(mono: &[f64], n: usize) -> Option<Vec<f64>> {
+    let own = balanced(mono, n);
+    if own == mono {
+        return None;
+    }
+    let (as_is, new) = (eigenvalues(mono, n).ok()?, eigenvalues(&own, n).ok()?);
+    (!agrees(&as_is, &new)).then_some(own)
 }
 
 /// Whether `product` has every value of `intervals`, each to [`AGREE`].
@@ -1048,7 +1060,8 @@ impl<'a> CycleProblem<'a> {
     ) -> Result<Option<Vec<f64>>, EngineError> {
         self.refined = None;
         let n = self.model.n();
-        let Ok(product) = eigenvalues(&mono, n) else {
+        let own = own_units(&mono, n);
+        let Ok(product) = eigenvalues(own.as_deref().unwrap_or(&mono), n) else {
             return Ok(Some(mono));
         };
         if product.is_empty() {
@@ -1096,7 +1109,7 @@ impl<'a> CycleProblem<'a> {
                 self.doubted.insert(key, mu);
             }
             self.refined = intervals.filter(|v| !agrees(&product, v));
-            return Ok(Some(mono));
+            return Ok(Some(own.unwrap_or(mono)));
         }
         self.gated.insert(key, spread);
         if det.is_finite() {
@@ -1116,11 +1129,22 @@ impl<'a> CycleProblem<'a> {
     /// The multipliers from the intervals where `mono` is too large to hold them and its own
     /// eigenvalues differ. `mono` is the last matrix of `monodromy`.
     pub(super) fn replacement(&self, mono: &[f64]) -> Option<Vec<(f64, f64)>> {
-        if !large_entry(mono) {
+        let n = self.model.n();
+        let own = own_units(mono, n);
+        let large = large_entry(mono);
+        if !large && own.is_none() {
             return None;
         }
-        let product = eigenvalues(mono, self.model.n()).ok()?;
-        self.interval_multipliers().filter(|v| !agrees(&product, v))
+        let product = eigenvalues(own.as_deref().unwrap_or(mono), n).ok()?;
+        if !large {
+            return Some(product);
+        }
+        let intervals = self.interval_multipliers()?;
+        if !agrees(&product, &intervals) {
+            Some(intervals)
+        } else {
+            own.is_some().then_some(product)
+        }
     }
 
     /// The orbit on its mesh, with the Jacobians of the last `fill_evals`.

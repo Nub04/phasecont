@@ -98,6 +98,18 @@ fn balance(a: &mut [f64], n: usize, w: &mut Vec<f64>, d: &mut Vec<i32>) {
     }
 }
 
+/// `a`, n by n, column-major, in the units that belong to it: `D^-1 a D` with a diagonal D of
+/// powers of 2 by the rule of EISPACK's balanc, or `a` as it is where those powers differ by
+/// less than 2^8. The eigenvalues are the same, and an eigen solver keeps the small ones
+/// better when no state is in units far from those of the others.
+pub fn balanced(a: &[f64], n: usize) -> Vec<f64> {
+    let mut out = a.to_vec();
+    if n > 0 && out.len() == n * n {
+        balance(&mut out, n, &mut Vec::new(), &mut Vec::new());
+    }
+    out
+}
+
 /// The eigenvalues of `F_{N-1} ... F_0` as (re, im), sorted by re descending and then im
 /// descending, complex pairs as exact conjugates. `factors` holds the n by n column-major
 /// matrices F_0, F_1, ... one after another. `NotFinite` when a factor or an eigenvalue is

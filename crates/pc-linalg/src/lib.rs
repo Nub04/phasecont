@@ -21,4 +21,4 @@ pub use invariant::{
     sign_function,
 };
 pub use null::{SvdNull, null_left, null_right, singular_values, svd_null};
-pub use periodic::product_eigenvalues;
+pub use periodic::{balanced, product_eigenvalues};
