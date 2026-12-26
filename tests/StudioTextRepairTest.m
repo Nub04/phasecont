@@ -299,6 +299,13 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             end
         end
 
+        % ---- the help of H0 ----
+
+        function theHelpOfH0SaysWhatIsTriedWithoutIt(testCase)
+            text = string(help("phasecont.continuation"));
+            testCase.verifySubstring(text, "When H0 is not given and no cycle");
+        end
+
     end
 
     methods

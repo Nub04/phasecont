@@ -219,7 +219,9 @@ function br = continuation(m, start, options)
 %                they bound the second free parameter
 %     H0 Hmin Hmax   first, smallest and largest step length; H0 is also
 %                the size of the first cycle of a run from an H point of an
-%                ODE, in the units of the states
+%                ODE, in the units of the states.
+%                When H0 is not given and no cycle is found, a hundredth of
+%                the size of the states is tried
 %     TolX TolF  Newton tolerances on the step and the residual. Where
 %                rounding error alone keeps a large state above them, a
 %                point is accepted within 16*eps times its size.
