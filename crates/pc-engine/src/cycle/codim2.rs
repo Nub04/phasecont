@@ -61,7 +61,17 @@ pub(crate) fn shifted_product_scaled(mu: &[(f64, f64)], s: f64) -> (f64, i32) {
     let mut prod = (1.0, 0.0);
     let mut k: i32 = 0;
     for m in mu {
-        prod = cmul(prod, (m.0 + s, m.1));
+        let mut f = (m.0 + s, m.1);
+        // A factor above 2^500 would take the product out of range in one multiplication.
+        // Two scalings are enough for any finite factor.
+        for _ in 0..2 {
+            if f.0.abs().max(f.1.abs()) <= UP {
+                break;
+            }
+            f = (f.0 * DOWN, f.1 * DOWN);
+            k += 1;
+        }
+        prod = cmul(prod, f);
         rescale(&mut prod, &mut k);
     }
     (prod.0, k)

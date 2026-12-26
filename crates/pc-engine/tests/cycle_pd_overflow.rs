@@ -25,14 +25,19 @@ fn growing(count: usize, rate: f64) -> String {
 #[test]
 fn a_cycle_pd_is_found_when_the_flip_product_overflows() {
     let model = include_str!("models/cyc_pd.ode");
-    for count in [0, 30] {
-        // The multipliers are exp(8 pi) = 8e10; 30 factors give 1e327.
-        let src = model.replace("done", &(growing(count, 8.0) + "done"));
+    // Thirty multipliers exp(8 pi) = 8e10 give 1e327; two of 1e250 each are above the
+    // range on their own, and need a finer mesh to be computed.
+    for (count, rate, ntst) in [
+        (0, 8.0, 20),
+        (30, 8.0, 20),
+        (2, 250.0 * std::f64::consts::LN_10 / PI, 200),
+    ] {
+        let src = model.replace("done", &(growing(count, rate) + "done"));
         let mut map = SourceMap::new();
         let top = map.add("t.ode", &src);
         let l = load(top, &mut map, &mut MapLoader::new());
         let mut m = build(&l.expanded, &l.info, Evaluator::Jit).expect("builds");
-        let (n, ntst, ncol) = (m.n(), 20, 4);
+        let (n, ncol) = (m.n(), 4);
         let nm = ntst * ncol;
         let beta = 0.2_f64;
         let mut orbit = vec![0.0; n * (nm + 1)];
