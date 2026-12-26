@@ -4,7 +4,7 @@
 
 use pc_engine::{
     Branch, CurveSetup, EngineError, Evaluator, ModelEval, Options, build, continue_hopf_curve,
-    continue_map_ns_curve, continue_map_pd_curve,
+    continue_lp_curve, continue_map_ns_curve, continue_map_pd_curve,
 };
 use pc_ode::{MapLoader, SourceMap, load as load_source};
 use std::sync::atomic::AtomicBool;
@@ -403,4 +403,476 @@ fn a_curve_that_stops_at_its_first_point_is_said_in_the_singular() {
         "{:?}",
         br.warnings
     );
+}
+
+/// The largest relative error of the points of the predator-prey Hopf curve
+/// `m = (K - 1) / (K + 1)` of Rosenzweig and MacArthur, states in units `s`, time divided by `t`.
+fn predator_prey(s: f64, t: f64) -> Result<(Branch, f64), EngineError> {
+    let src = format!(
+        "par K=3, m=0.5\nx'={t:e}*((x/{s:e})*(1-(x/{s:e})/K)-(x/{s:e})*(y/{s:e})/(1+x/{s:e}))*{s:e}\n\
+         y'={t:e}*((y/{s:e})*((x/{s:e})/(1+x/{s:e})-m))*{s:e}\ndone\n"
+    );
+    let y = (1.0 - 1.0 / 3.0) * 2.0;
+    let setup = CurveSetup::new([0, 1], vec![3.0, 0.5], vec![s, y * s]);
+    let br = hopf(&src, &setup, &options_for(s))?;
+    let mut err = 0.0_f64;
+    for p in &br.points {
+        let (x, y, k, kappa, m) = (p.u[0] / s, p.u[1] / s, p.u[2], p.u[3], p.alpha);
+        err = err
+            .max(((k - 1.0) / (k + 1.0) / m - 1.0).abs())
+            .max((x - m / (1.0 - m)).abs())
+            .max((y - (1.0 - m / (1.0 - m) / k) * (1.0 + m / (1.0 - m))).abs())
+            .max((kappa / (t * t * m * y / ((1.0 + x) * (1.0 + x))) - 1.0).abs());
+    }
+    Ok((br, err))
+}
+
+/// The fold curve `a = b^2 / 4` of `x' = a + b x + x^2`, `x` in units `s`, time divided by `t`.
+fn fold_curve(s: f64, t: f64, opts: &Options) -> Result<(Branch, f64), EngineError> {
+    let mut m = model(&format!(
+        "par a=-0.25, b=1\nx'={t:e}*(a+b*(x/{s:e})+(x/{s:e})^2)*{s:e}\ny'=-{t:e}*(y-x)\ndone\n"
+    ));
+    let setup = CurveSetup::new([0, 1], vec![0.25, 1.0], vec![-0.5 * s, -0.5 * s]);
+    let cancel = AtomicBool::new(false);
+    let br = continue_lp_curve(&mut *m, &setup, opts, &cancel, &mut |_| {})?;
+    let mut err = 0.0_f64;
+    for p in &br.points {
+        let (x, a, b) = (p.u[0] / s, p.u[2], p.alpha);
+        err = err.max((a - b * b / 4.0).abs()).max((x + b / 2.0).abs());
+    }
+    Ok((br, err))
+}
+
+fn units_warnings(br: &Branch) -> usize {
+    br.warnings.iter().filter(|w| w.contains("units")).count()
+}
+
+/// The plain rank test takes these starts, and `tol_x` and `tol_f` are too coarse for them
+/// all the same: the curve is wrong, so it says so, once.
+#[test]
+fn a_wrong_curve_from_a_plain_start_in_far_units_names_the_units() {
+    for (name, run) in [
+        ("predator-prey s=1e-12 t=1e-6", predator_prey(1e-12, 1e-6)),
+        ("Brusselator s=1e-9 t=1e-6", brusselator_apart(1e-9, 1e-6)),
+        (
+            "fold s=1e-12 t=1e-9",
+            fold_curve(1e-12, 1e-9, &options_for(1e-12)),
+        ),
+        (
+            "fold s=1e-9 t=1e-9",
+            fold_curve(1e-9, 1e-9, &options_for(1e-9)),
+        ),
+        (
+            "fold s=1e-12 t=1e-12",
+            fold_curve(1e-12, 1e-12, &options_for(1e-12)),
+        ),
+        (
+            "fold s=1e-12 t=1e-6",
+            fold_curve(1e-12, 1e-6, &options_for(1e-12)),
+        ),
+        (
+            "fold s=1e-12 t=1e-3",
+            fold_curve(1e-12, 1e-3, &options_for(1e-12)),
+        ),
+        (
+            "fold s=1e-9 t=1e-12",
+            fold_curve(1e-9, 1e-12, &options_for(1e-9)),
+        ),
+        (
+            "fold s=1e-9 t=1e-6",
+            fold_curve(1e-9, 1e-6, &options_for(1e-9)),
+        ),
+    ] {
+        // Rounding drives these runs, so one may end in an error or come out right elsewhere.
+        if let Ok((br, err)) = run {
+            let right = br.points.len() == 21 && err < 1e-6;
+            assert!(
+                right || units_warnings(&br) == 1,
+                "{name}: error {err:e}, {:?}",
+                br.warnings
+            );
+        }
+    }
+}
+
+/// Curves that are right say nothing: in other units, on a model with one state, whose fold
+/// function has nothing but rounding in its matrix, and at tolerances that a caller has made
+/// coarse for a model in units near 1.
+#[test]
+fn a_right_curve_says_nothing_about_units() {
+    for s in [1.0, 1e3, 1e6] {
+        for t in [1e-3, 1.0, 1e3] {
+            let (br, err) = fold_curve(s, t, &options_for(s)).unwrap_or_else(|e| panic!("{e}"));
+            assert!(err < 1e-8, "fold s={s:e} t={t:e}: error {err:e}");
+            assert_eq!(br.warnings, Vec::<String>::new(), "fold s={s:e} t={t:e}");
+        }
+    }
+    let (br, err) = predator_prey(1.0, 1.0).unwrap_or_else(|e| panic!("{e}"));
+    assert!(err < 1e-8, "predator-prey: error {err:e}");
+    assert_eq!(br.warnings, Vec::<String>::new());
+    // One state: the fold curve of the cusp normal form, a = -2 v^3, b = 3 v^2.
+    let cancel = AtomicBool::new(false);
+    for t in [1e-6, 1.0, 1e6] {
+        let mut m = model(&format!("par a=2, b=3\nx'={t:e}*(a+b*x-x^3)\ndone\n"));
+        let setup = CurveSetup::new([0, 1], vec![2.0, 3.0], vec![-1.0]);
+        let opts = Options {
+            bounds: (-1.0, 4.0),
+            max_steps: 200,
+            ..Options::default()
+        };
+        let br = continue_lp_curve(&mut *m, &setup, &opts, &cancel, &mut |_| {})
+            .unwrap_or_else(|e| panic!("cusp t={t:e}: {e}"));
+        assert_eq!(units_warnings(&br), 0, "cusp t={t:e}: {:?}", br.warnings);
+    }
+    let coarse = Options {
+        tol_x: 1e-6,
+        tol_f: 1e-6,
+        ..options_for(1.0)
+    };
+    let (br, _) = fold_curve(1.0, 1.0, &coarse).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        units_warnings(&br),
+        0,
+        "coarse tolerances: {:?}",
+        br.warnings
+    );
+}
+
+/// Every unit from 1e-12 to 1e12: a third state whose equation is zero in exact arithmetic
+/// is refused, also where the rounding of its derivatives, which is that of terms of the size
+/// `t / s`, stands above the rank test.
+#[test]
+fn a_noise_equation_is_refused_from_tiny_states_to_large_rates() {
+    let opts = Options {
+        max_steps: 10,
+        ..Options::default()
+    };
+    let units = [1e-12, 1e-9, 1e-6, 1e-3, 1.0, 1e3, 1e6, 1e9, 1e12];
+    let mut taken = Vec::new();
+    for s in units {
+        for t in units {
+            let (x, y) = (format!("(x/{s:e})"), format!("(y/{s:e})"));
+            for z0 in [0.0, 1e-30, 0.7] {
+                for z in [
+                    format!("{x}*{y}/{y}-{x}"),
+                    format!("({x}+{y})^2-{x}^2-2*{x}*{y}-{y}^2"),
+                    format!("exp(3*ln({x}+0.3))-({x}+0.3)^3"),
+                    format!("{x}*sin({y})^2+{x}*cos({y})^2-{x}"),
+                ] {
+                    let src = format!(
+                        "par a=1.3, b=2.69\nx'={t:e}*(a-(b+1)*{x}+{x}^2*{y})*{s:e}\n\
+                         y'={t:e}*(b*{x}-{x}^2*{y})*{s:e}\nz'={t:e}*({z})\ndone\n"
+                    );
+                    let u0 = vec![1.3 * s, 2.69 / 1.3 * s, z0];
+                    let setup = CurveSetup::new([1, 0], vec![1.3, 2.69], u0);
+                    if let Ok(br) = hopf(&src, &setup, &opts) {
+                        taken.push(format!(
+                            "s = {s:e}, t = {t:e}, z0 = {z0:e}, z' = {z}: {} points",
+                            br.points.len()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(taken.is_empty(), "{taken:#?}");
+}
+
+/// A kink of the model at the start, where the derivative jumps, is no rounding noise.
+#[test]
+fn a_kink_at_the_start_is_not_taken_for_noise() {
+    let opts = Options {
+        max_steps: 10,
+        bounds: (-1.0, 1.0),
+        ..Options::default()
+    };
+    for z in [
+        "abs(z-1)-3*(z-1)",
+        "heav(z-1)*(z-1)-0.5*(z-1)",
+        "max(z,1)-1-3*(z-1)",
+    ] {
+        let src = format!(
+            "par mu=0, nu=0\nx'=(mu-nu)*x-y-x*(x^2+y^2)\ny'=x+(mu-nu)*y-y*(x^2+y^2)\nz'={z}\ndone\n"
+        );
+        let setup = CurveSetup::new([0, 1], vec![0.0, 0.0], vec![0.0, 0.0, 1.0]);
+        let br = hopf(&src, &setup, &opts).unwrap_or_else(|e| panic!("z' = {z}: {e}"));
+        assert_eq!(br.points.len(), 11, "z' = {z}: {:?}", br.stop);
+    }
+}
+
+/// A derivative that nearly vanishes at the start, beside one that does not, is no noise:
+/// also where the state of the equation is tiny, so that its own derivative counts for
+/// little in the size of the row.
+#[test]
+fn an_equation_with_a_derivative_that_nearly_vanishes_is_not_taken_for_noise() {
+    let opts = Options {
+        max_steps: 10,
+        ..Options::default()
+    };
+    for z in [
+        "-z+(x-1.3)^2",
+        "-z+(x-1.3)*(y-2.69/1.3)",
+        "-2*z+(x-1.3)^3",
+        "(x-1.3)^2+b-2.69-z",
+    ] {
+        for z0 in [0.0, 1e-30, 1e-17, 1e-12] {
+            let src =
+                format!("par a=1.3, b=2.69\nx'=a-(b+1)*x+x^2*y\ny'=b*x-x^2*y\nz'={z}\ndone\n");
+            let setup = CurveSetup::new([1, 0], vec![1.3, 2.69], vec![1.3, 2.69 / 1.3, z0]);
+            let br =
+                hopf(&src, &setup, &opts).unwrap_or_else(|e| panic!("z' = {z}, z0 = {z0:e}: {e}"));
+            assert_eq!(br.points.len(), 11, "z' = {z}, z0 = {z0:e}: {:?}", br.stop);
+        }
+    }
+}
+
+/// An equation whose state derivatives all nearly vanish at the start is still one where
+/// its parameter enters it: a zero-Hopf point, at which `z'` depends on `x` only to second
+/// order. The curve stays at `x = 1.3`, `b = 2.69`, and the second free parameter runs.
+#[test]
+fn an_equation_that_only_its_parameter_holds_at_the_start_is_not_taken_for_noise() {
+    let opts = Options {
+        max_steps: 10,
+        ..Options::default()
+    };
+    let src = "par a=1.3, b=2.69\nx'=a-(b+1)*x+x^2*y+(z-1)\ny'=b*x-x^2*y\n\
+               z'=(b-2.69)+(x-1.3)^2\ndone\n";
+    let setup = CurveSetup::new([1, 0], vec![1.3, 2.69], vec![1.3, 2.69 / 1.3, 1.0]);
+    let br = hopf(src, &setup, &opts).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(br.points.len(), 11, "{:?}", br.stop);
+}
+
+/// The states of `fold_curve` in units of their own: `x` in units `sx`, `y` in units `sy`.
+fn fold_apart(sx: f64, sy: f64, t: f64) -> Result<(Branch, f64), EngineError> {
+    let mut m = model(&format!(
+        "par a=0.25, b=1\nx'={t:e}*(a+b*(x/{sx:e})+(x/{sx:e})^2)*{sx:e}\n\
+         y'=-{t:e}*((y/{sy:e})-(x/{sx:e}))*{sy:e}\ndone\n"
+    ));
+    let setup = CurveSetup::new([0, 1], vec![0.25, 1.0], vec![-0.5 * sx, -0.5 * sy]);
+    let big = sx.max(sy).max(1.0);
+    let opts = Options {
+        bounds: (-50.0, 50.0),
+        hmax: 0.1 * big,
+        h0: 0.01 * big,
+        max_steps: 20,
+        ..Options::default()
+    };
+    let cancel = AtomicBool::new(false);
+    let br = continue_lp_curve(&mut *m, &setup, &opts, &cancel, &mut |_| {})?;
+    let mut err = 0.0_f64;
+    for p in &br.points {
+        let (x, a, b) = (p.u[0] / sx, p.u[2], p.alpha);
+        err = err
+            .max((a - b * b / 4.0).abs() / (b * b / 4.0).max(1.0))
+            .max((x + b / 2.0).abs() / (b / 2.0).abs().max(1.0));
+    }
+    Ok((br, err))
+}
+
+/// The Brusselator with two linear states behind it, `z = x` and `w = z y`, each state in a
+/// unit of its own and the time divided by `t`. The curve is `b = 1 + a^2`, `kappa = t^2 a^2`.
+fn brusselator_chain(s: [f64; 4], t: f64) -> Result<(Branch, f64), EngineError> {
+    let [sx, sy, sz, sw] = s;
+    let src = format!(
+        "par a=1.3, b=2.69\n\
+         x'={t:e}*(a-(b+1)*(x/{sx:e})+(x/{sx:e})^2*(y/{sy:e}))*{sx:e}\n\
+         y'={t:e}*(b*(x/{sx:e})-(x/{sx:e})^2*(y/{sy:e}))*{sy:e}\n\
+         z'={t:e}*((x/{sx:e})-(z/{sz:e}))*{sz:e}\n\
+         w'={t:e}*(2*((z/{sz:e})*(y/{sy:e})-(w/{sw:e})))*{sw:e}\ndone\n"
+    );
+    let u0 = vec![1.3 * sx, 2.69 / 1.3 * sy, 1.3 * sz, 2.69 * sw];
+    let setup = CurveSetup::new([1, 0], vec![1.3, 2.69], u0);
+    let big = s.iter().fold(1.0_f64, |big, s| big.max(*s));
+    let opts = Options {
+        bounds: (-50.0, 50.0),
+        hmax: 0.1 * big,
+        h0: 0.01 * big,
+        max_steps: 20,
+        ..Options::default()
+    };
+    let br = hopf(&src, &setup, &opts)?;
+    let mut err = 0.0_f64;
+    for p in &br.points {
+        let (b, kappa, a) = (p.u[4], p.u[5], p.alpha);
+        err = err
+            .max((b - 1.0 - a * a).abs() / (1.0 + a * a))
+            .max((p.u[0] / sx - a).abs() / a.abs().max(1.0))
+            .max((kappa / (t * a).powi(2) - 1.0).abs());
+    }
+    Ok((br, err))
+}
+
+/// Two singular values are zero to rounding at the start, so their order is an accident, and
+/// here the first of the two border vectors gives equations that are dependent to rounding.
+#[test]
+fn a_start_that_one_border_vector_refuses_is_taken_with_the_other() {
+    for (s, t) in [
+        ([1e-2, 1e2, 1.0, 1.0], 1e-2),
+        ([1e-2, 1e2, 1.0, 1.0], 1e-3),
+        ([1e-3, 1e3, 1.0, 1.0], 1.0),
+    ] {
+        let (br, err) = brusselator_chain(s, t).unwrap_or_else(|e| panic!("{s:?}, t={t:e}: {e}"));
+        assert_eq!(br.points.len(), 21, "{s:?}, t={t:e}: {:?}", br.stop);
+        assert!(err < 1e-8, "{s:?}, t={t:e}: error {err:e}");
+    }
+    // The NS curve a = 2 of the delayed logistic map, with a third state behind it.
+    let mut m = model(
+        "par a=2, d=0\n\
+         x(t+1)=(a*(x/1e4)*(1-y/1e-2)+d*(y/1e-2))*1e4\n\
+         y(t+1)=(x/1e4)*1e-2\n\
+         z(t+1)=((x/1e4)+0.5*(z/1e2))*1e2\ndone\n",
+    );
+    let setup = CurveSetup::new([0, 1], vec![2.0, 0.0], vec![0.5e4, 0.5e-2, 1e2]);
+    let opts = Options {
+        bounds: (-5.0, 5.0),
+        hmax: 0.05,
+        max_steps: 20,
+        ..Options::default()
+    };
+    let br = continue_map_ns_curve(&mut *m, &setup, &opts, &AtomicBool::new(false), &mut |_| {})
+        .expect("NS");
+    assert_eq!(br.points.len(), 21);
+    for p in &br.points {
+        assert!((p.u[3] - 2.0).abs() < 1e-8, "a = {}", p.u[3]);
+        assert!((p.u[4] - 0.5 * (1.0 - p.alpha)).abs() < 1e-8);
+    }
+}
+
+/// With states in units of their own a coupling of two states is far larger than any rate, so
+/// it must not count as one in the sizes by which the points are judged.
+#[test]
+fn a_wrong_curve_with_states_in_units_of_their_own_names_the_units() {
+    for (name, run) in [
+        ("fold x 1e-12, y 1e3, t=1e-6", fold_apart(1e-12, 1e3, 1e-6)),
+        (
+            "fold x 1e-12, y 1e-3, t=1e-3",
+            fold_apart(1e-12, 1e-3, 1e-3),
+        ),
+        ("fold x 1e-6, y 1e3, t=1e-12", fold_apart(1e-6, 1e3, 1e-12)),
+        (
+            "chain 1e3 1e-3 1e-3 1e3, t=1e-6",
+            brusselator_chain([1e3, 1e-3, 1e-3, 1e3], 1e-6),
+        ),
+        (
+            "chain 1e-6 1e6 1e-3 1e-3, t=1e-3",
+            brusselator_chain([1e-6, 1e6, 1e-3, 1e-3], 1e-3),
+        ),
+        (
+            "chain 1e4 1e-3 1e5 1e-3, t=1e-1",
+            brusselator_chain([1e4, 1e-3, 1e5, 1e-3], 1e-1),
+        ),
+    ] {
+        // Rounding drives these runs, so one may end in an error or come out right elsewhere.
+        if let Ok((br, err)) = run {
+            let right = br.points.len() == 21 && err < 1e-6;
+            assert!(
+                right || units_warnings(&br) == 1,
+                "{name}: error {err:e}, {:?}",
+                br.warnings
+            );
+        }
+    }
+    // The same runs in units near 1 are right and say nothing.
+    for (br, err) in [
+        fold_apart(1.0, 1.0, 1.0),
+        fold_apart(1e-2, 1e2, 1.0),
+        brusselator_chain([1.0, 1.0, 1.0, 1.0], 1.0),
+        brusselator_chain([1e-2, 1e2, 1.0, 1.0], 1e-2),
+    ]
+    .map(|run| run.unwrap_or_else(|e| panic!("{e}")))
+    {
+        assert!(err < 1e-8, "error {err:e}");
+        assert_eq!(br.warnings, Vec::<String>::new());
+    }
+}
+
+/// A fold curve with `x` in units `sx`, `y` in units `sy` and the time divided by `t`. With
+/// `rest` not 0 the state rests at `rest` and the curve is `a = b^2 / 2`, else it is
+/// `a = b^2 / 4` through the origin.
+fn fold_below_tol_x(sx: f64, sy: f64, t: f64, rest: f64) -> Result<(Branch, f64), EngineError> {
+    let z = format!("((x/{sx:e})-{rest:e})");
+    let shift = if rest == 0.0 { "" } else { "-b^2/4" };
+    let mut m = model(&format!(
+        "par a=0, b=0\nx'={t:e}*(a{shift}+b*{z}+{z}^2)*{sx:e}\n\
+         y'=-{t:e}*((y/{sy:e})-{z})*{sy:e}\ndone\n"
+    ));
+    let (a, b, div) = if rest == 0.0 {
+        (0.0, 0.0, 4.0)
+    } else {
+        (0.5, 1.0, 2.0)
+    };
+    let u0 = vec![(rest - b / 2.0) * sx, -b / 2.0 * sy];
+    let setup = CurveSetup::new([0, 1], vec![a, b], u0);
+    let big = sx.max(sy).max(1.0);
+    let opts = Options {
+        bounds: (-50.0, 50.0),
+        hmax: 0.1 * big,
+        h0: 0.01 * big,
+        max_steps: 20,
+        ..Options::default()
+    };
+    let cancel = AtomicBool::new(false);
+    let br = continue_lp_curve(&mut *m, &setup, &opts, &cancel, &mut |_| {})?;
+    let mut err = 0.0_f64;
+    for p in &br.points {
+        let (a, b) = (p.u[2], p.alpha);
+        err = err
+            .max((a - b * b / div).abs() / (b * b / div).max(1.0))
+            .max((p.u[0] / sx - rest + b / 2.0).abs() / (b / 2.0).abs().max(1.0));
+    }
+    Ok((br, err))
+}
+
+/// A state smaller than `tol_x` leaves the curve free to run off in a parameter, without a
+/// miss that stands out against the terms of an equation.
+#[test]
+fn a_curve_off_in_a_parameter_names_the_units() {
+    for (name, run) in [
+        (
+            "cusp in the origin",
+            fold_below_tol_x(1e-12, 1e6, 1e-3, 0.0),
+        ),
+        ("x rests at 1e6", fold_below_tol_x(1e-12, 1.0, 1e-3, 1e6)),
+        (
+            "x rests at 1e6, both small",
+            fold_below_tol_x(1e-12, 1e-12, 1e-3, 1e6),
+        ),
+    ] {
+        if let Ok((br, err)) = run {
+            let right = br.points.len() == 21 && err < 1e-6;
+            assert!(
+                right || units_warnings(&br) == 1,
+                "{name}: error {err:e}, {:?}",
+                br.warnings
+            );
+        }
+    }
+    // The same runs in units near 1 are right and say nothing.
+    for (br, err) in [
+        fold_below_tol_x(1.0, 1.0, 1.0, 0.0),
+        fold_below_tol_x(1e-2, 1e2, 1.0, 0.0),
+    ]
+    .map(|run| run.unwrap_or_else(|e| panic!("{e}")))
+    {
+        assert!(err < 1e-8, "error {err:e}");
+        assert_eq!(br.warnings, Vec::<String>::new());
+    }
+}
+
+/// With looser tolerances a point may be that much further off its curve, which says nothing
+/// about the units of the model.
+#[test]
+fn a_start_within_loose_tolerances_is_not_said_to_be_off() {
+    let src = "par a=1.3, b=2.69\nx'=a-(b+1)*x+x^2*y\ny'=b*x-x^2*y\ndone\n";
+    for tol in [1e-6, 1e-4] {
+        let opts = Options {
+            max_steps: 10,
+            tol_x: tol,
+            tol_f: tol,
+            ..Options::default()
+        };
+        let setup = CurveSetup::new([1, 0], vec![1.3, 2.69], vec![1.3 + 3e-7, 2.69 / 1.3]);
+        let br = hopf(src, &setup, &opts).unwrap_or_else(|e| panic!("tol = {tol:e}: {e}"));
+        assert_eq!(br.warnings, Vec::<String>::new(), "tol = {tol:e}");
+    }
 }

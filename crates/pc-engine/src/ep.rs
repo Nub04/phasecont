@@ -81,7 +81,7 @@ const FIRST_STEP_FACTOR: f64 = 1e-4;
 /// `psi_PD`, the product of mu_i + 1. Where the plain product leaves the range of f64 it is
 /// NaN, which reads as "not defined here", so it is then taken from the scaled product, which
 /// saturates to a signed infinity. The plain value keeps its bits wherever it is finite.
-fn pd_test(eigs: &[(f64, f64)]) -> f64 {
+pub(crate) fn pd_test(eigs: &[(f64, f64)]) -> f64 {
     let plain = shifted_product(eigs, 1.0);
     if plain.is_finite() || !eigs.iter().all(|e| e.0.is_finite() && e.1.is_finite()) {
         return plain;
@@ -794,7 +794,7 @@ const JUMP_MISS: f64 = 10.0;
 
 /// The first such step of the branch, as the index of its first point. A change within 100
 /// `tol_x` counts as none, and a step across a fold is not judged.
-fn state_jump(points: &[Point], tol_x: f64) -> Option<usize> {
+pub(crate) fn state_jump(points: &[Point], tol_x: f64) -> Option<usize> {
     points.windows(2).position(|w| {
         let (a, b) = (&w[0], &w[1]);
         let n = a.u.len();

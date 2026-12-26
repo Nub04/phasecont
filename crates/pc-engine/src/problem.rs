@@ -28,6 +28,22 @@ pub trait Problem {
         n.saturating_sub(1) * n
     }
 
+    /// For a dense problem, how many blocks of `dim` by `dim` numbers one step holds at most,
+    /// as measured: the Jacobians, their factors and the eigenvalues of the point. The run asks
+    /// for the memory of them before it takes a step (`palc::dense_step`).
+    #[doc(hidden)]
+    fn step_blocks(&self) -> usize {
+        3
+    }
+
+    /// Exchanges the two border vectors `V` of a curve whose bordered matrix has a null space
+    /// of dimension 2, so that its two equations are the other column of `G`. False for a
+    /// problem without such a pair. See `curve2::start_tangent_in_any_units`.
+    #[doc(hidden)]
+    fn swap_start_basis(&mut self) -> bool {
+        false
+    }
+
     /// A square state matrix at `x`, column-major, whose eigenvalues the engine reports
     /// with the point: the (dim-1) by (dim-1) state Jacobian A = F_u on equilibrium
     /// branches, where the eigenvalues feed the Hopf test function, and the n by n

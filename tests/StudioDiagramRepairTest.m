@@ -230,8 +230,8 @@ classdef StudioDiagramRepairTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "Period 6.283");
             testCase.verifySubstring(st.Status, ", stable.");
             testCase.verifySubstring(st.Status, "x from -0.");
-            testCase.verifySubstring(st.Status, ...
-                sprintf("Point %d of the cycle branch: the start of a HOM run (give Free 2).", i));
+            % One parameter: the point starts no HOM run.
+            testCase.verifyFalse(contains(st.Status, "HOM"), st.Status);
             testCase.log(st.Status + " | exact radius gives " + said);
         end
         function theDiagramHintIsNotCut(testCase)

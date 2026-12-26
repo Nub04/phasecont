@@ -61,7 +61,8 @@ function tr = simulate(m, x0, tspan, options)
 %   TR.Stop is "End" when the run reached T1. When it stops for another
 %   reason ("MaxSteps", "StepTooSmall" or "Error", for example because the
 %   solution blows up), simulate warns with the ID
-%   phasecont:simulate:stoppedEarly and TR holds the steps up to then. A
+%   phasecont:simulate:stoppedEarly and TR holds the steps up to then. For
+%   "Error" the warning gives the reason, which TR.Warnings holds too. A
 %   trial step on which the right-hand side is NaN or infinite is repeated
 %   with a shorter step, and the run stops with "Error" when no shorter
 %   step avoids it. A map run stops with "Error" at the first iterate that
@@ -152,18 +153,29 @@ tr = phasecont.Trajectory(struct( ...
 tr.attachAux(rows(n+2:end, :));
 tr.attachRecord(record);
 if stop ~= "End"
+    why = reasonOf(warn);
     if isempty(tr.T)
         warning("phasecont:simulate:stoppedEarly", ...
-            "The run stopped with reason ""%s"" before it wrote any row.", stop);
+            "The run stopped with reason ""%s"" before it wrote any row.%s", stop, why);
     elseif m.IsMap
         warning("phasecont:simulate:stoppedEarly", ...
-            "The run stopped at n = %d with reason ""%s"" before n = %d.", ...
-            tr.T(end), stop, tspan(2));
+            "The run stopped at n = %d with reason ""%s"" before n = %d.%s", ...
+            tr.T(end), stop, tspan(2), why);
     else
         warning("phasecont:simulate:stoppedEarly", ...
             "The run stopped at t = %.6g with reason ""%s"" before t = %.6g.%s", ...
-            tr.T(end), stop, tspan(2), tooTight(stop, options) + usedUp(stop, options));
+            tr.T(end), stop, tspan(2), why + tooTight(stop, options) + usedUp(stop, options));
     end
+end
+end
+
+function text = reasonOf(warnings)
+% The engine's reason of an "Error" stop, as a sentence for the warning, or "".
+stopped = "the run stopped: ";
+why = warnings(startsWith(warnings, stopped));
+text = "";
+if ~isempty(why)
+    text = " The reason: " + erase(extractAfter(why(1), stopped), "bad problem: ") + ".";
 end
 end
 

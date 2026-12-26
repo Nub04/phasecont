@@ -22,7 +22,7 @@ pub(crate) fn times_pow2(x: f64, e: i32) -> f64 {
 }
 
 /// The exponent e with `m * 2^-e` in [0.5, 1), for a normal `m > 0`.
-fn exponent(m: f64) -> i32 {
+pub(crate) fn exponent(m: f64) -> i32 {
     ((m.to_bits() >> 52) & 0x7ff) as i32 - 1022
 }
 

@@ -87,7 +87,11 @@ classdef RunPanel < handle
     %   start there (LP: LP; H: LC and H;
     %   LPC: LPC; PD: PD and LC; NS: NS; a map PD: PD and EP). A BP or a BPC
     %   is not a start: the run that made the branch is loaded and repeated
-    %   with the Switch. A point of a cycle branch offers HOM.
+    %   with the Switch. On the switched branch of such a run the new run
+    %   starts at a point of that branch before the BP instead, goes towards
+    %   it and switches there; a run that switches elsewhere is not kept and
+    %   the status says so. A BP of a delay model offers no switch. A point
+    %   of a cycle branch offers HOM.
     %   The codim-2 labels of a curve start nothing.
     %   A dotted line marks the present value of the parameter on the x axis,
     %   a marker the present values of both parameters in a parameter plane
@@ -230,6 +234,13 @@ classdef RunPanel < handle
         % The run to repeat with a Switch, a struct with Call (the cell of a
         % branch of BranchCalls), Switch and Branch, or [].
         Pending = []
+        % The View and DiagramFree from before the curve run that goes, or
+        % [] for another run.
+        Before = []
+        % The branch point that the run that goes has to switch at, when it
+        % does not start where the run of the clicked branch did (see
+        % switchCall), or [].
+        Reach = []
         % The parameter values of the plane when the seed was last set or
         % looked at: a change from these is what clears or solves it.
         SeedParams (:,1) double = zeros(0, 1)
@@ -447,6 +458,7 @@ classdef RunPanel < handle
             % setSwitch(obj, "BP1") sets the Switch option; "" takes it back.
             obj.requireIdle();
             obj.Ui.Switch.Value = char(string(text));
+            obj.showSeed();
         end
 
         function setIndex(obj, k)
@@ -547,7 +559,8 @@ classdef RunPanel < handle
             % has no default and an empty one is phasecont:app:badOption).
             % The mesh goes with the LC type only, Roots with EP and H of a
             % delay model when N and ReMin are both given, Index with HOM and
-            % Switch when it is not empty.
+            % Switch, when it is not empty, with EP, or with LC of a delay
+            % model.
             type = obj.Type;
             curve = phasecont.app.RunPanel.isCurveType(type);
             args = {"Type", char(type)};
@@ -594,7 +607,8 @@ classdef RunPanel < handle
                 args = [args, {"Index", obj.number(index, "Index")}];
             end
             sw = strtrim(string(obj.Ui.Switch.Value));
-            if sw ~= ""
+            % The box keeps its text for another type, which is not sent it.
+            if sw ~= "" && takesSwitch(obj.Model, type)
                 args = [args, {"Switch", char(sw)}];
             end
             args = [args, phasecont.app.RunPanel.parseMore(string(obj.Ui.More.Value)), obj.RowMore];
@@ -616,6 +630,9 @@ classdef RunPanel < handle
             obj.Studio.requireIdle("run");
             origin = obj.startOrigin();
             [m, startArg, args] = obj.startCall();
+            if isempty(obj.Pending) && phasecont.app.RunPanel.isCurveType(obj.Type)
+                checkCurveStart(m, startArg, args, obj.Free2);
+            end
             if m.IsDelay && isempty(obj.Pending)
                 % Said here with the names of the boxes; the function names
                 % its options.
@@ -629,8 +646,22 @@ classdef RunPanel < handle
                         + "needs the size of its first cycle. Type Eps = 0.1 in More, " ...
                         + "or another size.");
                 end
+                if obj.Type == "LC" && isnumeric(startArg) && ~any(strcmpi(names, "Omega"))
+                    error("phasecont:model:badOption", "A cycle run of a delay model " ...
+                        + "starts at a Hopf point: click the H point in the diagram, then " ...
+                        + "press Start. To start from a typed state, type Omega, the " ...
+                        + "frequency of the Hopf point, in More.");
+                end
+            end
+            reach = [];
+            if ~isempty(obj.Pending) && ~isempty(obj.Pending.Reach) ...
+                    && strtrim(string(obj.Ui.Switch.Value)) == obj.Pending.Switch
+                reach = obj.Pending.Reach;
+                reach.Changed = any(obj.boxTexts() ~= obj.Pending.Boxes) ...
+                    || string(obj.Ui.More.Value) ~= obj.Pending.More;
             end
             run = phasecont.Run.continuation(m, startArg, args{:});
+            obj.Reach = reach;
             if any(obj.LastPress.Runs == origin)
                 % Something was started from the last Diagram: it stays.
                 obj.LastPress.Used = true;
@@ -639,7 +670,9 @@ classdef RunPanel < handle
             obj.Current = run;
             obj.LastCall = run.Call;
             obj.Progress = 0;
+            obj.Before = [];
             if phasecont.app.RunPanel.isCurveType(obj.Type)
+                obj.Before = struct("View", obj.View, "Free", obj.DiagramFree);
                 obj.View = obj.viewKeyFor([obj.Free obj.Free2]);
                 obj.drawAll();
             else
@@ -729,7 +762,8 @@ classdef RunPanel < handle
             % HIT = clickDiagram(obj, X, Y) is a click at the data point
             % (X, Y) of the diagram. It finds the nearest drawn point and
             % moves the plane there. A labeled point also becomes the seed
-            % (an H point sets Type to "LC"). HIT is a struct with Branch
+            % (an H point sets Type to "LC", on a delay model to "H", with
+            % "LC" offered beside it). HIT is a struct with Branch
             % (index into Branches), Index (point of the branch) and Special
             % (index into its Specials, 0 for an ordinary point), or empty
             % when no point is near.
@@ -741,6 +775,14 @@ classdef RunPanel < handle
             hit = [];
             if obj.Busy
                 obj.setStatus("A run is going. Cancel it or wait before clicking the diagram.");
+                return
+            end
+            try
+                obj.Studio.requireIdle("run");
+            catch err
+                % An ensemble, a fit or a replay goes: the click changes
+                % nothing.
+                obj.setStatus(err.message);
                 return
             end
             hit = obj.nearest(x, y);
@@ -1319,7 +1361,8 @@ classdef RunPanel < handle
             % its curve (a PD point also the cycles of twice the period), an
             % ordinary point of a cycle branch a HOM curve, and a BP or BPC
             % point repeats the run of its branch with a Switch (type EP or
-            % LC). The codim-2 points of a curve start nothing, and neither
+            % LC; a BP of a delay model has none). The codim-2 points of a
+            % curve start nothing, and neither
             % do points the engine of that kind of model has no run for.
             m = m(1);
             branchType = string(branchType);
@@ -1350,7 +1393,10 @@ classdef RunPanel < handle
                         types = ["LC" "H"];
                     end
                 case "BP"
-                    types = "EP";
+                    % A delay equilibrium run takes no Switch.
+                    if ~m.IsDelay
+                        types = "EP";
+                    end
                 case "BPC"
                     types = "LC";
                 case "LPC"
@@ -1578,8 +1624,19 @@ classdef RunPanel < handle
             % the click filled is emptied with it; a Switch typed with no
             % such run stays.
             if ~isempty(obj.Pending)
+                obj.dirBack();
                 obj.Ui.Switch.Value = '';
                 obj.Pending = [];
+            end
+        end
+
+        function dirBack(obj)
+            % A click on a BP wrote the direction of its run into Dir. When
+            % the switch is dropped, the box gets its value from before the
+            % click back, unless it was changed since. While Start still
+            % repeats the switch, Dir shows the direction that it takes.
+            if string(obj.Ui.Direction.Value) == obj.Pending.DirSet
+                obj.Ui.Direction.Value = char(obj.Pending.DirWas);
             end
         end
 
@@ -1641,11 +1698,18 @@ classdef RunPanel < handle
                 call = obj.Pending.Call;
                 m = call{1};
                 startArg = call{2};
-                extra = [{"Switch", char(obj.Pending.Switch)}, ...
-                    phasecont.app.RunPanel.parseMore(string(obj.Ui.More.Value))];
+                more = phasecont.app.RunPanel.parseMore(string(obj.Ui.More.Value));
                 % From, To, Direction and Steps show the values of the call;
-                % what was typed there since then goes into it.
+                % what was typed there since then goes into it. The Switch
+                % box counts as it is now; empty, the run switches nowhere.
                 args = call(3:end);
+                sw = strtrim(string(obj.Ui.Switch.Value));
+                if sw == ""
+                    args = dropPair(dropPair(args, "Switch"), "SwitchDirection");
+                    extra = dropPair(more, "SwitchDirection");
+                else
+                    extra = [{"Switch", char(sw)}, more];
+                end
                 now = obj.boxTexts();
                 was = obj.Pending.Boxes;
                 if any(now(1:2) ~= was(1:2))
@@ -1671,7 +1735,7 @@ classdef RunPanel < handle
                     % is left out of the run. A box with only other options,
                     % such as SwitchDirection, adds them to those of the run.
                     old = phasecont.app.RunPanel.parseMore(obj.Pending.More);
-                    names = lower(string(extra(3:2:end)));
+                    names = lower(string(more(1:2:end)));
                     had = lower(string(old(1:2:end)));
                     if isempty(names) || any(ismember(setdiff(had, "switchdirection"), names))
                         for k = 1:2:numel(old)
@@ -2125,7 +2189,8 @@ classdef RunPanel < handle
             ui.Ncol.Layout.Column = 6;
             lbl(g, 5, 1, "Switch");
             ui.Switch = uieditfield(g, "text", Tag = "pc-run-switch", Placeholder = "BP1", ...
-                Tooltip = "Switch at a special point, like BP1 (a map PD1, a delay cycle BPC1)");
+                Tooltip = "Switch at a special point, like BP1 (a map PD1, a delay cycle BPC1)", ...
+                ValueChangedFcn = @(~, ~) obj.guard(@() obj.showSeed()));
             ui.Switch.Layout.Row = 5;
             ui.Switch.Layout.Column = 2;
             lbl(g, 5, 3, "Index");
@@ -2227,7 +2292,7 @@ classdef RunPanel < handle
             ui.Ncol.Enable = flag(type == "LC");
             ui.Free2.Enable = flag(phasecont.app.RunPanel.isCurveType(type));
             ui.Index.Enable = flag(type == "HOM");
-            ui.Switch.Enable = flag(type == "EP" || (type == "LC" && m.IsDelay));
+            ui.Switch.Enable = flag(takesSwitch(m, type));
             ui.RootsN.Enable = flag(m.IsDelay && any(type == ["EP" "H"]));
             ui.ReMin.Enable = flag(m.IsDelay && any(type == ["EP" "H"]));
             why = obj.noStart();
@@ -2253,7 +2318,18 @@ classdef RunPanel < handle
                 if isa(call{2}, "phasecont.Point")
                     from = "the " + call{2}.Label + " point";
                 end
-                text = sprintf('repeat the run from %s, switch at %s', from, obj.Pending.Switch);
+                sw = strtrim(string(obj.Ui.Switch.Value));
+                if sw == ""
+                    at = "no switch";
+                else
+                    at = "switch at " + sw;
+                end
+                if isempty(obj.Pending.Reach)
+                    text = char("repeat the run from " + from + ", " + at);
+                else
+                    text = char(sprintf("run from a point of branch %d before the BP, ", ...
+                        obj.Pending.Reach.Branch) + at);
+                end
             elseif obj.SeedBranch > 0
                 text = sprintf('point %d of cycle branch %d', obj.SeedIndex, obj.SeedBranch);
             elseif strtrim(string(obj.Ui.State.Value)) ~= ""
@@ -2329,6 +2405,15 @@ classdef RunPanel < handle
             % A run that was cancelled before its first point (a delay run
             % can be) has nothing to draw, save or export.
             br = br(arrayfun(@(b) ~isempty(b.Alpha), br));
+            missed = "";
+            reach = obj.Reach;
+            obj.Reach = [];
+            if ~isempty(reach) && state ~= "cancelled" ...
+                    && ~(numel(br) == 2 && startsAt(br(2), reach))
+                % The run switched somewhere else: neither branch is kept.
+                br = br([]);
+                missed = unreached(reach);
+            end
             obj.stopTimer();
             obj.Current = [];
             delete(run);
@@ -2370,6 +2455,10 @@ classdef RunPanel < handle
             obj.Busy = false;
             obj.Studio.setBusy(false);
             obj.Studio.diagramChanged();
+            if isempty(br)
+                obj.viewBack();
+            end
+            obj.Before = [];
             % Without a new branch the diagram goes back to one that it has.
             names = obj.branchParameters();
             if isempty(br) && ~isempty(names) && ~any(names == obj.DiagramFree)
@@ -2378,7 +2467,12 @@ classdef RunPanel < handle
             obj.refreshViews();
             obj.refreshControls();
             obj.drawAll();
-            said = obj.summary(br, state, call);
+            if missed == ""
+                said = obj.summary(br, state, call);
+            else
+                said = missed;
+                obj.Progress = 0;
+            end
             if ~isempty(press)
                 said = obj.halfToSay(said, br, call, press.Halves, first);
             end
@@ -2544,8 +2638,28 @@ classdef RunPanel < handle
             end
             if ~isempty(obj.Studio) && isvalid(obj.Studio)
                 obj.Studio.setBusy(false);
+                if ~isempty(obj.Before)
+                    obj.viewBack();
+                    obj.refreshViews();
+                    obj.drawAll();
+                end
                 obj.refreshControls();
-                obj.setStatus("The run failed: " + phasecont.app.RunPanel.plainError(err, true));
+                text = "The run failed: " + phasecont.app.RunPanel.plainError(err, true);
+                if ~isempty(obj.Reach)
+                    % In front: the line is cut where the window ends.
+                    text = unreached(obj.Reach) + " " + text;
+                end
+                obj.setStatus(text);
+            end
+            obj.Reach = [];
+            obj.Before = [];
+        end
+
+        function viewBack(obj)
+            % The view from before a curve run that brought no point.
+            if ~isempty(obj.Before)
+                obj.View = obj.Before.View;
+                obj.DiagramFree = obj.Before.Free;
             end
         end
 
@@ -2617,8 +2731,12 @@ classdef RunPanel < handle
                     parts(end+1) = sprintf("%s: %s, %s, stopped after %d steps; %s", what, ...
                         countPoints(size(br(k).Alpha, 1)), spec, size(br(k).Alpha, 1) - 1, hint); %#ok<AGROW>
                 else
+                    stop = br(k).Stop;
+                    if phasecont.app.RunPanel.isCurveType(br(k).Type)
+                        stop = stop + boundMet(br(k), call);
+                    end
                     parts(end+1) = sprintf("%s: %s, stop %s, %s", what, ...
-                        countPoints(size(br(k).Alpha, 1)), br(k).Stop, spec); %#ok<AGROW>
+                        countPoints(size(br(k).Alpha, 1)), stop, spec); %#ok<AGROW>
                     advice(end+1) = stopAdvice(br(k)); %#ok<AGROW>
                 end
                 warnings = [warnings; br(k).Warnings(:)]; %#ok<AGROW>
@@ -3060,47 +3178,82 @@ classdef RunPanel < handle
         end
 
         function nameCurves(obj, curves)
-            % The name of each curve beside it, as far as it can be from
-            % the labels of the special points and from the other names.
+            % The name of each curve beside it, clear of its own line: the
+            % text starts 6 pixels along the normal of the curve there and
+            % reaches into the quarter that the line does not enter. Of some
+            % places along the curve and both sides it takes one whose text
+            % meets no part of the curve and lies in the axes, and then the
+            % one farthest from the labels of the special points and from the
+            % other names.
             ax = obj.Ui.Axes;
             [sx, sy] = obj.pixelScale();
             taken = zeros(0, 2);
             for t = findobj(ax, "Tag", "pc-diagram-label").'
                 taken(end+1, :) = t.UserData(1:2) .* [sx sy]; %#ok<AGROW>
             end
+            low = [ax.XLim(1) * sx, ax.YLim(1) * sy];
+            high = [ax.XLim(2) * sx, ax.YLim(2) * sy];
             for c = curves
                 p = [c.X(:) * sx, c.Y(:) * sy];
                 along = [0; cumsum(hypot(diff(p(:, 1)), diff(p(:, 2))))];
                 along(~isfinite(along)) = 0;
-                best = -1;
-                at = 1;
+                along = cummax(along);
+                % The line at every few pixels.
+                line = p;
+                [s, first] = unique(along);
+                if numel(s) > 1
+                    line = interp1(s, p(first, :), linspace(0, s(end), ...
+                        min(20000, ceil(s(end) / 3) + 1)).');
+                end
+                word = c.Type + " curve";
+                extent = [7 * strlength(word), 16];
+                best = [-1 -1 -1];
+                at = p(1, :);
+                corner = [1 1];
                 for f = [0.5 0.3 0.7 0.15 0.85]
                     i = find(along >= f * max(along), 1);
                     if isempty(i)
                         continue
                     end
+                    t = p(min(i + 1, end), :) - p(max(i - 1, 1), :);
+                    if ~all(isfinite(t)) || ~any(t)
+                        t = [1 0];
+                    end
                     d = Inf;
                     if ~isempty(taken)
                         d = min(hypot(taken(:, 1) - p(i, 1), taken(:, 2) - p(i, 2)));
                     end
-                    if c.X(i) < ax.XLim(1) || c.X(i) > ax.XLim(2) || c.Y(i) < ax.YLim(1) ...
-                            || c.Y(i) > ax.YLim(2)
-                        d = 0;
-                    end
-                    if min(d, 60) > best
-                        best = min(d, 60);
-                        at = i;
+                    for side = [1 -1]
+                        n = side * [-t(2), t(1)] / norm(t);
+                        q = 2 * (n >= 0) - 1;
+                        from = p(i, :) + 6 * n;
+                        lo = min(from, from + q .* extent);
+                        hi = lo + extent;
+                        score = [~any(all(line >= lo - 1 & line <= hi + 1, 2)), ...
+                            all(lo >= low & hi <= high), min(d, 60)];
+                        k = find(score ~= best, 1);
+                        if ~isempty(k) && score(k) > best(k)
+                            best = score;
+                            at = from;
+                            corner = q;
+                            anchor = p(i, :);
+                        end
                     end
                 end
-                side = "left";
-                if c.X(at) > mean(ax.XLim)
-                    side = "right";
+                if best(1) < 0
+                    continue
                 end
-                taken(end+1, :) = p(at, :); %#ok<AGROW>
-                % Six pixels to the side, clear of the line.
-                dx = 6 / sx * (1 - 2 * (side == "right"));
-                text(ax, c.X(at) + dx, c.Y(at), c.Type + " curve", Color = c.Color, ...
-                    HorizontalAlignment = side, VerticalAlignment = "top", ...
+                taken(end+1, :) = anchor; %#ok<AGROW>
+                horizontal = "left";
+                if corner(1) < 0
+                    horizontal = "right";
+                end
+                vertical = "bottom";
+                if corner(2) < 0
+                    vertical = "top";
+                end
+                text(ax, at(1) / sx, at(2) / sy, word, Color = c.Color, ...
+                    HorizontalAlignment = horizontal, VerticalAlignment = vertical, ...
                     Tag = "pc-diagram-name", PickableParts = "none", HitTest = "off");
             end
         end
@@ -3502,18 +3655,29 @@ classdef RunPanel < handle
                 msg = msg + " " + obj.cycleFacts(br, hit.Index, orbit);
             end
             types = phasecont.app.RunPanel.typesFor(obj.Model, br.Type, label);
+            if ~special && br.Type == "LC" && numel(obj.Model.Parameters) < 2
+                % A HOM curve needs two parameters: the point starts nothing.
+                types = strings(1, 0);
+            end
             call = cell(1, 0);
             if hit.Branch <= numel(obj.BranchCalls)
                 call = obj.BranchCalls{hit.Branch};
             end
+            repeat = cell(1, 0);
             if special && any(label == ["BP" "BPC"]) && ~isempty(call) && ~isempty(types)
+                count = sum(string({br.Specials(1:hit.Special).Label}) == label);
+                [repeat, sw, reach] = obj.switchCall(br, hit, call, label + count);
+            end
+            if ~isempty(repeat)
                 % A branch point is not a start: repeat the run that made
                 % the branch and switch at this point.
-                count = sum(string({br.Specials(1:hit.Special).Label}) == label);
+                call = repeat;
                 obj.clearStart();
-                obj.Pending = struct("Call", {call}, "Switch", label + count, ...
+                dirWas = string(obj.Ui.Direction.Value);
+                obj.Pending = struct("Call", {call}, "Switch", sw, ...
                     "Branch", hit.Branch, "Run", obj.BranchRuns(hit.Branch), "Boxes", strings(1, 4), ...
-                    "More", "", "Free", obj.Free);
+                    "More", "", "Free", obj.Free, "Reach", reach, ...
+                    "DirWas", dirWas, "DirSet", "");
                 % While the boxes are filled, no change of Free drops it.
                 waiting = obj.Pending;
                 obj.Pending = [];
@@ -3522,11 +3686,17 @@ classdef RunPanel < handle
                 obj.Pending.Boxes = obj.boxTexts();
                 obj.Pending.More = string(obj.Ui.More.Value);
                 obj.Pending.Free = obj.Free;
-                obj.Ui.Switch.Value = char(label + count);
+                obj.Pending.DirSet = string(obj.Ui.Direction.Value);
+                obj.Ui.Switch.Value = char(sw);
                 obj.offerTypes(types);
                 obj.showSeed();
-                msg = msg + sprintf(" %s point: Start repeats the run of this branch and switches at %s%d.", ...
-                    label, label, count);
+                if isempty(reach)
+                    msg = msg + sprintf(" %s point: Start repeats the run of this branch and switches at %s.", ...
+                        label, sw);
+                else
+                    msg = msg + sprintf(" %s point: Start runs from a point of this branch before it and switches at this %s.", ...
+                        label, label);
+                end
                 if label == "BPC"
                     msg = msg + " Add SwitchDirection = 1 or -1 to More.";
                 end
@@ -3542,14 +3712,31 @@ classdef RunPanel < handle
                 obj.offerTypes([]);
                 obj.fillState();
                 obj.showSeed();
-                msg = msg + " " + label + " point: a session file does not keep how this " ...
-                    + "branch was run, so no switch can start here. Run it again from a " ...
-                    + "point before the " + label + ", then click the new " + label + ".";
+                if isempty(call)
+                    msg = msg + " " + label + " point: a session file does not keep how this " ...
+                        + "branch was run, so no switch can start here. Run it again from a " ...
+                        + "point before the " + label + ", then click the new " + label + ".";
+                elseif label == "BPC"
+                    msg = msg + " BPC point: this branch point cannot be reached this way. " ...
+                        + "A run of cycles starts at an H point, so none can start on this " ...
+                        + "switched branch.";
+                else
+                    msg = msg + " " + label + " point: this branch point cannot be reached " ...
+                        + "this way. Start a run at a point of this branch, then click its " ...
+                        + label + ".";
+                end
             elseif isempty(types)
                 note = "";
                 if special
-                    msg = msg + " " + label + " point: no run starts from it.";
-                    % A codim-2 point changes nothing of what was picked.
+                    if label == "BP" && obj.Model.IsDelay
+                        % No run starts at the value of the point itself.
+                        msg = msg + " BP point: a delay model has no switch here. To follow " ...
+                            + "the other branch, set " + br.Free + " a little above or below this " ...
+                            + "value, type a State near that branch and press Start.";
+                    else
+                        msg = msg + " " + label + " point: no run starts from it.";
+                    end
+                    % Such a point changes nothing of what was picked.
                     obj.noteParams();
                 else
                     if phasecont.app.RunPanel.isCurveType(br.Type)
@@ -3648,7 +3835,14 @@ classdef RunPanel < handle
             text = sprintf("Period %.6g, %s from %.4g to %.4g", br.Period(k), name, min(y), max(y));
             if ~obj.Model.IsDelay
                 words = ["unstable" "stable"];
-                text = text + ", " + words(1 + br.Stable(k));
+                if neutralCycle(br.Eigenvalues(k, :))
+                    % So on a family of cycles, and on a lone cycle that
+                    % attracts very weakly: the words claim neither.
+                    text = text + ", neutral to rounding: a second multiplier is at 1, " ...
+                        + "so stable or unstable cannot be told";
+                else
+                    text = text + ", " + words(1 + br.Stable(k));
+                end
             end
             text = text + ".";
         end
@@ -3675,6 +3869,66 @@ classdef RunPanel < handle
                 names = obj.Model.Parameters(:).';
                 at = [sp.P(find(names == parts(1), 1)), sp.P(find(names == parts(2), 1))];
             end
+        end
+
+        function [call, sw, reach] = switchCall(obj, br, hit, call, label)
+            % The run that a click on the BP or BPC HIT of the branch BR asks
+            % for, from the stored CALL of that branch, and SW, its Switch.
+            % LABEL counts the point on BR, and a call follows the first
+            % branch of its run. So on the switched branch of a run with a
+            % Switch the new run starts at a point of BR before the BP, half
+            % way from the special point before it, goes towards the BP and
+            % switches at the first BP it meets; REACH then holds the point
+            % that it has to switch at, else []. CALL is empty when BR has no
+            % such point.
+            sw = label;
+            reach = [];
+            names = lower(string(call(3:2:end)));
+            if ~any(names == "switch") ...
+                    || find(obj.BranchRuns == obj.BranchRuns(hit.Branch), 1) == hit.Branch
+                return
+            end
+            sp = br.Specials(hit.Special);
+            before = [br.Specials.Index];
+            from = max([1, before(before < sp.Index)]);
+            % A run of cycles starts at no point of a cycle branch.
+            if sp.Label ~= "BP" || sp.Index - from < 4
+                call = cell(1, 0);
+                return
+            end
+            i = round((from + sp.Index) / 2);
+            value = sp.P(br.FreeIndex);
+            way = value - br.Alpha(i);
+            % The width of From and To bounds the measure, so that a small
+            % unit of the parameter does not read as standing still.
+            width = Inf;
+            bounds = lastValue(call(3:end), "Bounds");
+            if numel(bounds) == 2 && bounds(2) > bounds(1)
+                width = bounds(2) - bounds(1);
+            end
+            if abs(way) <= 1e-8 * min(max(1, abs(value)), width)
+                % The parameter stands still: Direction goes by the first
+                % state that moves.
+                du = sp.U(:) - br.U(i, :).';
+                way = du(find(abs(du) > 1e-8 * max(1, max(abs(sp.U))), 1));
+                if isempty(way)
+                    call = cell(1, 0);
+                    return
+                end
+            end
+            p = br.P;
+            p(br.FreeIndex) = br.Alpha(i);
+            start = phasecont.Point("U", br.U(i, :).', "P", p, "Label", "EP", ...
+                "Iterate", br.Iterate, "Model", obj.Model);
+            args = call(3:end);
+            for name = ["Params" "Iterate" "Switch"]
+                args = dropPair(args, name);
+            end
+            args = phasecont.app.RunPanel.mergePairs(args, ...
+                {"Direction", sign(way), "Switch", 'BP1'});
+            call = [{call{1}, start}, args];
+            sw = "BP1";
+            reach = struct("Alpha", value, "U", sp.U(:), "Branch", hit.Branch);
         end
 
         function fillFromCall(obj, call)
@@ -3881,6 +4135,110 @@ switch type
     otherwise
         style = ":";
 end
+end
+
+function tf = takesSwitch(m, type)
+% True when a run of TYPE of the model M takes Switch: equilibria, and of a
+% delay model its cycles only.
+tf = (type == "EP" && ~m.IsDelay) || (type == "LC" && m.IsDelay);
+end
+
+function tf = startsAt(br, point)
+% True when the branch BR starts at POINT, with Alpha and U, within the
+% tolerance of phasecont.session.replay.
+near = @(a, b) numel(a) == numel(b) && all(abs(a(:) - b(:)) <= 1e-8 * max(1, abs(b(:))));
+tf = ~isempty(br.Alpha) && near(br.Alpha(1, :), point.Alpha) && near(br.U(1, :), point.U);
+end
+
+function text = unreached(reach)
+% The status when the run for a BP of a switched branch did not switch at
+% it. REACH is that of switchCall, with Changed: a box of the run was
+% changed after the click, which is then the likely reason.
+text = sprintf("This branch point cannot be reached this way: the run from a point " ...
+    + "of branch %d did not switch at it. ", reach.Branch);
+if reach.Changed
+    text = text + "Dir, From, To, Steps or More changed since the click, so click " ...
+        + "the BP again for the settings of its run.";
+else
+    text = text + "Start a run at a point of this branch, then click its BP.";
+end
+end
+
+function checkCurveStart(m, start, args, name)
+% A curve whose start lies outside From and To of its second parameter NAME
+% would end with that one point: said before the run, and nothing runs.
+bounds = lastValue(args, "Bounds");
+if numel(bounds) ~= 2
+    return
+end
+p = [];
+if isa(start, "phasecont.Branch")
+    i = lastValue(args, "Index");
+    if ~isscalar(i) || i < 1 || i ~= round(i) || i > size(start.Alpha, 1)
+        return
+    end
+    p = start.P(:);
+    p(start.FreeIndex) = start.Alpha(i, :);
+elseif isa(start, "phasecont.Point") && isscalar(start)
+    p = start.P(:);
+end
+k = find(m.Parameters == name, 1);
+given = lastValue(args, "Params");
+if isstruct(given) && isfield(given, name)
+    value = given.(name);
+elseif isnumeric(given) && numel(given) >= k
+    value = given(k);
+elseif numel(p) >= k
+    value = p(k);
+else
+    return
+end
+slack = 1e-6 * (bounds(2) - bounds(1));
+if ~isfinite(slack)
+    slack = 0;
+end
+if value < bounds(1) - slack || value > bounds(2) + slack
+    error("phasecont:app:badOption", ...
+        "The start %s = %.6g lies outside From and To (%.6g to %.6g). Change From or To, then click Start.", ...
+        name, value, bounds(1), bounds(2));
+end
+end
+
+function v = lastValue(args, name)
+% The value of the last Name, Value pair NAME of the cell ARGS, or [].
+v = [];
+at = find(strcmpi(string(args(1:2:end)), name), 1, "last");
+if ~isempty(at)
+    v = args{2 * at};
+end
+end
+
+function text = boundMet(br, call)
+% Which of From and To a curve that stopped at Bounds met, or "".
+text = "";
+bounds = lastValue(call(3:end), "Bounds");
+if br.Stop ~= "Bounds" || numel(bounds) ~= 2 || isempty(br.Alpha)
+    return
+end
+a = br.Alpha(end, end);
+side = "To";
+value = bounds(2);
+if abs(a - bounds(1)) < abs(a - bounds(2))
+    side = "From";
+    value = bounds(1);
+end
+text = sprintf(" (%s reached %s = %.6g)", br.Free(end), side, value);
+end
+
+function tf = neutralCycle(mu)
+% True when a multiplier beside the trivial one (the one closest to 1) is at
+% 1 to rounding and none lies outside the unit circle. To rounding is within
+% the band of the search for special points (SPEC section 5):
+% max(1e-7, 10 |trivial - 1|).
+[~, k] = min(abs(mu - 1));
+band = max(1e-7, 10 * abs(mu(k) - 1));
+rest = mu([1:k-1, k+1:end]);
+tf = all(isfinite(mu)) && any(abs(rest - 1) <= band) && all(abs(rest) <= 1 + band);
 end
 
 function tf = sameDrawing(a, b)

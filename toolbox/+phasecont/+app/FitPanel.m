@@ -599,6 +599,10 @@ classdef FitPanel < handle
         end
 
         function release(obj)
+            if ~isvalid(obj)
+                % The window was closed during the fit.
+                return
+            end
             obj.Busy = false;
             if ~isempty(obj.Studio) && isvalid(obj.Studio)
                 obj.Studio.releaseBusy("fit");
@@ -640,11 +644,14 @@ classdef FitPanel < handle
         end
 
         function text = shortText(obj)
-            % The warning of phasecont.fit that a parameter did not move.
-            late = obj.Result.Warnings(startsWith(obj.Result.Warnings, "The fit stopped"));
+            % The warnings of phasecont.fit that a parameter did not move, or
+            % that the estimates may be far from the best ones.
+            late = obj.Result.Warnings(startsWith(obj.Result.Warnings, ...
+                ["The fit stopped" "The estimates may be far"]));
             text = "";
             if ~isempty(late)
-                text = " " + strjoin(late, " ");
+                text = " " + strjoin(replace(late, "start from these estimates and fit again", ...
+                    "press Use estimates and then Fit"), " ");
             end
         end
 

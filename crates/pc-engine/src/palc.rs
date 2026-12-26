@@ -55,14 +55,39 @@ pub(crate) enum Corrected {
     Stop(StopReason),
 }
 
-/// Numbers of work vectors per unknown that one step may take beside its two Jacobians: the
+/// Numbers of work vectors per unknown that one step may take beside its dense blocks: the
 /// new point twice (kept and handed to the reader) with its state, tangent and mesh, and
 /// the vectors of the corrector, the tangent and the tests.
 const STEP_VECTORS: usize = 64;
 
+/// Numbers of vectors per unknown that a step takes beside its dense blocks. A step measured up
+/// to 600 states takes at most about 20; a part of them is there before the question is asked.
+const BLOCK_VECTORS: usize = 8;
+
+/// Numbers per unknown that one step of a problem with its own storage, a cycle, takes anew
+/// (measured: about 5).
+const MESH_VECTORS: usize = 8;
+
+/// The numbers that one step of a dense problem holds beside the points: its blocks
+/// ([`Problem::step_blocks`]) and its vectors. 0 for a problem that keeps its Jacobian in its
+/// own storage.
+fn dense_step(p: &dyn Problem) -> usize {
+    let n = p.dim();
+    if p.jacobian_len() != n.saturating_sub(1).saturating_mul(n) {
+        return 0;
+    }
+    n.saturating_mul(n)
+        .saturating_mul(p.step_blocks())
+        .saturating_add(n.saturating_mul(BLOCK_VECTORS))
+}
+
 /// What a step says when the memory does not give what it takes.
 const NO_STEP_MEMORY: &str = "not enough memory for another step; ask for fewer steps, fewer \
     states or, for a cycle, a smaller NTST";
+
+/// What a branch says when even its first step does not fit: fewer steps would not help.
+const NO_FIRST_STEP_MEMORY: &str =
+    "not enough memory for a step; ask for fewer states or, for a cycle, a smaller NTST";
 
 /// What a run says when its list of points cannot grow.
 const NO_POINT_MEMORY: &str = "not enough memory to keep more points; the points up to here are \
@@ -79,9 +104,10 @@ const POINT_ROOM_MOST: usize = 256;
 /// memory for what they hold: twice, since a run keeps a copy for the callers that read it
 /// while it runs. It also leaves, for each point so far, half of what a point holds, 192
 /// bytes, which is what is made of the points when the run ends, and a `Point`, which is what
-/// the list of that copy takes when it grows. Gives the number of points
+/// the list of that copy takes when it grows, and 1 MiB; or `step` bytes, what a step takes
+/// beside its point, when that is more. Gives the number of points
 /// up to which no further question is needed, or `None` when the memory does not give it.
-fn point_room(points: &mut Vec<Point>) -> Option<usize> {
+fn point_room(points: &mut Vec<Point>, step: usize) -> Option<usize> {
     let held = points.last().map_or(0, |p| {
         let reals = p.u.len() + p.tangent.len() + p.codim2.len() + p.mesh.len();
         reals * 8 + p.eigenvalues.len() * 16
@@ -90,16 +116,32 @@ fn point_room(points: &mut Vec<Point>) -> Option<usize> {
     let most = (POINT_ROOM_BYTES / held).clamp(1, POINT_ROOM_MOST);
     let more = points.len().min(most);
     points.try_reserve(more).ok()?;
+    // A run either goes on, and takes a step, or it ends, and makes its result: not both.
     let spare = points
         .len()
         .checked_mul(held / 2 + 192 + size_of::<Point>())?
-        .checked_add(1 << 20)?;
+        .checked_add(1 << 20)?
+        .max(step);
     let mut probe: Vec<u8> = Vec::new();
     probe
         .try_reserve_exact(held.checked_mul(2 * more)?.checked_add(spare)?)
         .ok()?;
     std::hint::black_box(probe.as_ptr());
     Some(points.len() + more)
+}
+
+/// Holds `numbers` numbers, for a part of a run that comes after its branch, while the points
+/// of the branch are made; an error when they cannot be had.
+pub(crate) fn keep_room(numbers: usize) -> Result<Vec<f64>, EngineError> {
+    let no = pc_linalg::LinalgError::NoRoom {
+        rows: 1,
+        cols: numbers,
+    };
+    let mut kept: Vec<f64> = Vec::new();
+    kept.try_reserve_exact(numbers).map_err(|_| no)?;
+    // The optimizer may drop an unused allocation and take it as done.
+    std::hint::black_box(kept.as_ptr());
+    Ok(kept)
 }
 
 /// The warning of a run whose step became too small because the model gave no finite value.
@@ -152,7 +194,9 @@ fn correct_noting(
     // A step also takes the memory of the point it gives and of its work vectors, in many
     // blocks that end the process when they are refused, and a long branch fills the memory
     // with its points. So ask for all of it first. `room` does not ask for small problems.
-    let step = (p.jacobian_len().saturating_mul(2)).saturating_add(n.saturating_mul(STEP_VECTORS));
+    let step = (p.jacobian_len().saturating_mul(2))
+        .saturating_add(n.saturating_mul(STEP_VECTORS))
+        .max(dense_step(p));
     if pc_linalg::room(1, step).is_err() {
         let e = EngineError::BadProblem(NO_STEP_MEMORY.into());
         return Corrected::Stop(StopReason::Error(e));
@@ -602,18 +646,92 @@ const TURN_COS: f64 = 0.99;
 /// length, for the step to have stayed on its curve.
 const LEADS_BACK: f64 = 0.05;
 
+/// The points, the present one and those before it, whose changes give the units in which
+/// a turn and a way back are measured too.
+const UNIT_POINTS: usize = 4;
+
+/// A state that changes by less than this part of the largest state is rounding.
+const UNIT_FLOOR: f64 = 1024.0 * f64::EPSILON;
+
+/// A state that changes by at most this many times `tol_x` is one the corrector leaves to
+/// noise, as a resting state is, so it has no unit.
+const UNIT_NOISE: f64 = 100.0;
+
+/// The turn that counts in those units, about 26 degrees. A fold turns by less on most of its
+/// steps, so that few runs without a crossing pay for a step taken back.
+const UNIT_TURN_COS: f64 = 0.9;
+
+/// Unknown `i` of a point: the states, and after them the parameter.
+fn unknown_at(pt: &Point, i: usize) -> f64 {
+    pt.u.get(i).copied().unwrap_or(pt.alpha)
+}
+
+/// The points whose changes give the units on the last step, and the change at or below
+/// which a state has no unit.
+fn unit_window(points: &[Point], tol_x: f64) -> (&[Point], f64) {
+    let last = &points[points.len().saturating_sub(UNIT_POINTS)..];
+    let largest = last.iter().fold(0.0_f64, |m, p| m.max(norm_inf(&p.u)));
+    (last, (UNIT_NOISE * tol_x).max(UNIT_FLOOR * largest))
+}
+
+/// The unit of unknown `i`: how much it changed over the points of `last`. In these units a
+/// step looks the same whatever the states and the parameter are measured in. A state whose
+/// change is noise or rounding has no unit (0) and is not looked at.
+fn unit_of((last, noise): (&[Point], f64), i: usize) -> f64 {
+    let (lo, hi) = last
+        .iter()
+        .map(|p| unknown_at(p, i))
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
+            (lo.min(x), hi.max(x))
+        });
+    let moved = hi - lo;
+    if i < last[0].u.len() && moved <= noise {
+        0.0
+    } else {
+        moved
+    }
+}
+
+/// Whether the tangent turns between the ends of the step by more than [`UNIT_TURN_COS`] allows
+/// in the plane of one state and the parameter, each in its unit. One state that turns is
+/// seen beside any number of states that do not.
+fn turns_in_units(from: &Point, to: &Point, window: (&[Point], f64)) -> bool {
+    let n = from.u.len();
+    let (w_a, a, b) = (unit_of(window, n), from.tangent[n], to.tangent[n]);
+    (0..n).any(|i| {
+        let (s, t) = (from.tangent[i] * w_a, to.tangent[i] * w_a);
+        let w = unit_of(window, i);
+        // The vectors (t_i / w, t_alpha / w_a), times w w_a.
+        let (c, d) = (a * w, b * w);
+        let norms = (s * s + c * c) * (t * t + d * d);
+        w > 0.0 && norms > 0.0 && s * t + c * d < UNIT_TURN_COS * norms.sqrt()
+    })
+}
+
+/// The largest part of `v` in units.
+fn size_in_units(v: &[f64], units: &[f64]) -> f64 {
+    v.iter()
+        .zip(units)
+        .filter(|(_, w)| **w > 0.0)
+        .fold(0.0_f64, |m, (v, w)| m.max(v.abs() / w))
+}
+
 /// Whether the step taken back from `to`, against its tangent and of the length of the step
 /// that reached it, comes within [`LEADS_BACK`] of that length of `from`. On a smooth curve it
-/// all but returns to `from`; from a point on another branch it follows that branch. A
+/// all but returns to `from`; from a point on another branch it follows that branch. That is
+/// judged in the units of the unknowns as they are where `raw` turned, and in `units` where
+/// they turned there, so that a state that is small against the parameter counts. A
 /// corrector that fails or meets a singular matrix says nothing, so the answer is then yes; only
 /// a cancel or a recursion cap error ends the run.
 fn leads_back(
     p: &mut dyn Problem,
     from: &Point,
     to: &Point,
+    raw: bool,
+    units: Option<&[f64]>,
     opts: &Options,
     cancel: &AtomicBool,
-) -> Result<bool, StopReason> {
+) -> Result<(bool, bool), StopReason> {
     let unknowns = |pt: &Point| -> Vec<f64> { pt.u.iter().copied().chain([pt.alpha]).collect() };
     let (a, b) = (unknowns(from), unknowns(to));
     let along: Vec<f64> = b.iter().zip(&a).map(|(b, a)| b - a).collect();
@@ -623,13 +741,42 @@ fn leads_back(
     match correct(p, &b, &back, h, start, opts, cancel) {
         Corrected::Done { x, .. } => {
             let off: Vec<f64> = x.iter().zip(&a).map(|(x, a)| x - a).collect();
-            Ok(dot(&off, &off).sqrt() <= LEADS_BACK * h.abs())
+            let raw_back = !raw || dot(&off, &off).sqrt() <= LEADS_BACK * h.abs();
+            let unit_back = units
+                .is_none_or(|w| size_in_units(&off, w) <= LEADS_BACK * size_in_units(&along, w));
+            Ok((raw_back, unit_back))
         }
         Corrected::Stop(
             r @ (StopReason::Cancelled | StopReason::Error(EngineError::CallLimit(_))),
         ) => Err(r),
-        Corrected::Failed | Corrected::Stop(_) => Ok(true),
+        Corrected::Failed | Corrected::Stop(_) => Ok((true, true)),
     }
+}
+
+/// Whether a step that found no special point may have gone to another branch: it turned,
+/// the step back does not return, and a branch point lies by it.
+fn stepped_over(
+    p: &mut dyn Problem,
+    points: &[Point],
+    h: f64,
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Result<bool, StopReason> {
+    let k = points.len() - 1;
+    let (from, to) = (&points[k - 1], &points[k]);
+    let raw = dot(&from.tangent, &to.tangent) < TURN_COS;
+    let window = unit_window(points, opts.tol_x);
+    let scaled = turns_in_units(from, to, window);
+    if !(raw || scaled) {
+        return Ok(false);
+    }
+    let units: Option<Vec<f64>> =
+        scaled.then(|| (0..=from.u.len()).map(|i| unit_of(window, i)).collect());
+    let units = units.as_deref();
+    let (raw_back, unit_back) = leads_back(p, from, to, raw, units, opts, cancel)?;
+    Ok(!(raw_back && unit_back)
+        && p.branch_point_between(from, to, h, opts, cancel)
+            .map_err(classify)?)
 }
 
 /// Whether the sign change of `psi_BP` on the last step, between the last two of `points`,
@@ -659,14 +806,7 @@ fn broken_step(
         }
     }
     // A step over a branch point onto the other branch keeps the sign of every test.
-    let (from, to) = (&points[k - 1], &points[k]);
-    if found.is_empty()
-        && p.checks_other_branch()
-        && dot(&from.tangent, &to.tangent) < TURN_COS
-        && !leads_back(p, from, to, opts, cancel)?
-        && p.branch_point_between(from, to, h, opts, cancel)
-            .map_err(classify)?
-    {
+    if found.is_empty() && p.checks_other_branch() && stepped_over(p, points, h, opts, cancel)? {
         return Ok(true);
     }
     if located || !((a < 0.0 && b > 0.0) || (a > 0.0 && b < 0.0)) {
@@ -677,6 +817,35 @@ fn broken_step(
     }
     p.false_branch_point(None, 2.0 * h, opts, cancel)
         .map_err(classify)
+}
+
+/// Whether a state changed far more on the last step of `points` than the curve gives: with
+/// states far below 1 a step can jump past folds to another part of the curve, where no sign
+/// changes either.
+fn jumped(p: &dyn Problem, points: &[Point], opts: &Options) -> bool {
+    p.checks_other_branch()
+        && crate::ep::state_jump(&points[points.len() - 2..], opts.tol_x).is_some()
+}
+
+/// The run as it was before the first step that was refused because a state jumped.
+struct Held {
+    points: usize,
+    specials: usize,
+    warnings: usize,
+    doubted: usize,
+    x: Vec<f64>,
+    v: Vec<f64>,
+    h: f64,
+}
+
+impl Held {
+    /// Whether the shorter steps got on up to `at`: the curve turned in the parameter, or it
+    /// was followed farther than the refused step reached.
+    fn passed(&self, at: &Point) -> bool {
+        let n = self.x.len();
+        let (from, dir) = (self.x[n - 1], self.v[n - 1]);
+        at.tangent[n - 1] * dir < 0.0 || (at.alpha - from) * dir.signum() > self.h
+    }
 }
 
 /// The tests to look at on the last step of `points`, test t in bit t: all of them, but on
@@ -804,6 +973,10 @@ pub(crate) fn run_branch_with(
         ));
     }
     check_step_options(opts)?;
+    // The first point takes what a step takes.
+    if pc_linalg::room(1, dense_step(p)).is_err() {
+        return Err(EngineError::BadProblem(NO_FIRST_STEP_MEMORY.into()));
+    }
     let (mut v, det) = match tangent0 {
         Some(t0) => {
             if t0.len() != n {
@@ -846,6 +1019,9 @@ pub(crate) fn run_branch_with(
     let mut points = vec![first];
     let mut specials = Vec::new();
     let (lo, hi) = opts.bounds;
+    // Where to go back to when the steps shorter than a refused jump do not get on. The
+    // points taken since are given out only once they stay.
+    let mut held: Option<Held> = None;
     let stop = 'run: {
         if let Err(e) = p.accept(&x) {
             break 'run classify(e);
@@ -864,15 +1040,31 @@ pub(crate) fn run_branch_with(
         let mut doubted = 0;
         // The number of points that there is room for, as far as it was asked.
         let mut room_for = POINT_ROOM_FIRST;
+        let step_bytes = match dense_step(p) {
+            0 => p.dim().saturating_mul(MESH_VECTORS),
+            numbers => numbers,
+        }
+        .saturating_mul(size_of::<f64>());
+        // Set once the shorter steps did not get on: a jump is then taken as it is.
+        let mut take_jumps = false;
         loop {
             if cancel.load(Ordering::Relaxed) {
                 break 'run StopReason::Cancelled;
+            }
+            if (points.len() > opts.max_steps || h < opts.hmin)
+                && let Some(back) = held.take()
+            {
+                points.truncate(back.points);
+                specials.truncate(back.specials);
+                warnings.truncate(back.warnings);
+                (doubted, x, v, h) = (back.doubted, back.x, back.v, back.h);
+                (take_jumps, landing) = (true, None);
             }
             if points.len() > opts.max_steps {
                 break 'run StopReason::MaxSteps;
             }
             if points.len() >= room_for {
-                let Some(more) = point_room(&mut points) else {
+                let Some(more) = point_room(&mut points, step_bytes) else {
                     let e = EngineError::BadProblem(NO_POINT_MEMORY.into());
                     break 'run StopReason::Error(e);
                 };
@@ -1039,7 +1231,7 @@ pub(crate) fn run_branch_with(
                 if doubt {
                     warn_doubt(&mut warnings, &mut doubted, points.len() - 1, opts);
                 }
-                if guarded {
+                if guarded && held.is_none() {
                     on_point(&points[points.len() - 1]);
                 }
                 break 'run found.err().unwrap_or(reason);
@@ -1088,12 +1280,28 @@ pub(crate) fn run_branch_with(
                 only,
             );
             if guarded && found.is_ok() && !(start_is_special && points.len() == 2) {
-                match broken_step(p, &points, &specials[kept.1..], h, opts, cancel) {
+                let jump = !take_jumps && !last_try && jumped(p, &points, opts);
+                let broken = match jump {
+                    true => Ok(true),
+                    false => broken_step(p, &points, &specials[kept.1..], h, opts, cancel),
+                };
+                match broken {
                     Ok(false) => {}
                     Ok(true) if !last_try => {
                         points.pop();
                         warnings.truncate(kept.0);
                         specials.truncate(kept.1);
+                        if jump && held.is_none() {
+                            held = Some(Held {
+                                points: points.len(),
+                                specials: kept.1,
+                                warnings: kept.0,
+                                doubted,
+                                x: x.clone(),
+                                v: v.clone(),
+                                h,
+                            });
+                        }
                         h /= 2.0;
                         p.adapt(&mut x, &mut v, true);
                         continue;
@@ -1121,7 +1329,9 @@ pub(crate) fn run_branch_with(
             if doubt {
                 warn_doubt(&mut warnings, &mut doubted, points.len() - 1, opts);
             }
-            if guarded {
+            if let Some(back) = held.take_if(|back| back.passed(&points[points.len() - 1])) {
+                points[back.points..].iter().for_each(&mut *on_point);
+            } else if guarded && held.is_none() {
                 on_point(&points[points.len() - 1]);
             }
             if let Err(r) = found {
@@ -1138,6 +1348,10 @@ pub(crate) fn run_branch_with(
             }
         }
     };
+    // A run that ended while points were held keeps them.
+    if let Some(back) = held {
+        points[back.points..].iter().for_each(on_point);
+    }
     // A caller of the C interface reads the warnings, not the text of the stop.
     if let StopReason::Error(EngineError::BadProblem(m)) = &stop
         && (m == NO_STEP_MEMORY || m == NO_POINT_MEMORY)

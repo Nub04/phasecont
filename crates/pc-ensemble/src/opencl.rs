@@ -491,15 +491,13 @@ fn session(
     let id = handle.id as cl_device_id;
     let (ctx, queue) = (&shared.ctx, &shared.queue);
     let options = build_options(handle.flags & CORRECT_DIV != 0);
-    let program =
-        shared
-            .programs
-            .get_or_make((src.to_owned(), options.clone(), job.precision), || {
-                BUILDS.fetch_add(1, Ordering::SeqCst);
-                Program::create_and_build_from_source(ctx, src, &options)
-                    .map(|program| Arc::new(Quiet::new(program)))
-                    .map_err(|log| EnsembleError::GpuCompile(log.trim().to_owned()))
-            })?;
+    let key = (src.to_owned(), options.clone(), job.precision);
+    let program = shared.programs.get_or_compile(key, cancel, || {
+        BUILDS.fetch_add(1, Ordering::SeqCst);
+        Program::create_and_build_from_source(ctx, src, &options)
+            .map(|program| Arc::new(Quiet::new(program)))
+            .map_err(|log| EnsembleError::GpuCompile(log.trim().to_owned()))
+    })?;
     let kernel = Kernel::create(&program, ENTRY)
         .map(Quiet::new)
         .map_err(|e| EnsembleError::GpuCompile(cl_text("create kernel", &e)))?;

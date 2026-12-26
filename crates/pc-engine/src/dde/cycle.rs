@@ -25,10 +25,9 @@ use crate::branch::{Options, Point, StopReason};
 use crate::cycle::{
     CROSSED, CYCLE_LABELS, CollocationBasis, NCOL_RANGE, SHRUNK, cycle_branch_scaled, interpolate,
     mean_free_product, nearest_pair_is_complex, new_mesh_floored, nontrivial, pair_product,
-    passed_through_zero, phase_row, shifted_product, switched, try_zeros, vertical_warning,
-    zero_amplitude_warning,
+    passed_through_zero, phase_row, switched, try_zeros, vertical_warning, zero_amplitude_warning,
 };
-use crate::ep::rounding_warning;
+use crate::ep::{pd_test, rounding_warning};
 use crate::error::EngineError;
 use crate::lost::{self, Spectrum};
 use crate::model::DdeModel;
@@ -574,6 +573,10 @@ impl<'a> DdeCycleProblem<'a> {
 }
 
 impl Problem for DdeCycleProblem<'_> {
+    fn step_blocks(&self) -> usize {
+        2
+    }
+
     fn dim(&self) -> usize {
         self.dim
     }
@@ -681,7 +684,7 @@ impl Problem for DdeCycleProblem<'_> {
             return Ok(vec![lpc, f64::NAN, f64::NAN]);
         }
         let mu = nontrivial(eigs);
-        Ok(vec![lpc, shifted_product(&mu, 1.0), pair_product(&mu)])
+        Ok(vec![lpc, pd_test(&mu), pair_product(&mu)])
     }
 
     fn codim2_scaled(&self, i: usize, _x: &[f64], eigs: &[(f64, f64)]) -> Option<(f64, i32)> {

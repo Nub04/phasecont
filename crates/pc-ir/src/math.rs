@@ -295,6 +295,7 @@ pub fn table_ok(data: &[f64]) -> bool {
 }
 
 /// Number of points of a table block, or `None` when the header is not valid.
+#[inline]
 fn table_npts(data: &[f64]) -> Option<usize> {
     let n = *data.first()?;
     if !(n.is_finite() && (2.0..=2147483647.0).contains(&n)) {
@@ -308,7 +309,78 @@ fn table_npts(data: &[f64]) -> Option<usize> {
     }
 }
 
+/// A quotient `(x - lo) / dx` within this factor of the next whole number is compared with
+/// that node exactly. It has been rounded four times (`x - lo`, `hi - lo`, `dx` and the
+/// division), so at or above a node it is below the node's number by less than 3 epsilon of it.
+const NEAR_NODE: f64 = 1.0 - 4.0 * f64::EPSILON;
+
+/// The smallest product, 2^-969, whose rounding error is certainly a double, and the largest,
+/// 2^1020, for which the sum of three products cannot overflow.
+const SMALLEST_PRODUCT: f64 = f64::from_bits((1023 - 969) << 52);
+const LARGEST_PRODUCT: f64 = f64::from_bits((1023 + 1020) << 52);
+
+/// Whether `x` is at or above node `k` of a table of `n = npts - 1` segments on `[lo, hi]`,
+/// `hi > lo`: the sign of `n (x - lo) - k (hi - lo)`, without rounding.
+///
+/// Where a product of that sum leaves the range in which every step is exact, all three are
+/// first multiplied by one power of two, which keeps the sign and brings the largest of them
+/// to 2^970. It is `false`, so that the segment of the quotient stays, where that does not
+/// help: a value would lose digits, or they are too far apart for one scale.
+#[cold]
+#[inline(never)]
+fn reaches(x: f64, lo: f64, hi: f64, npts: usize, k: usize) -> bool {
+    let (n, k) = (npts.saturating_sub(1) as f64, k as f64);
+    exact_sign(x, lo, hi, n, k)
+        .or_else(|| {
+            let shift = 970_i32.saturating_sub(libm::ilogb(x.abs().max(lo.abs()).max(hi.abs())));
+            let scaled = |v: f64| {
+                let w = libm::scalbn(v, shift);
+                (libm::scalbn(w, shift.saturating_neg()) == v).then_some(w)
+            };
+            exact_sign(scaled(x)?, scaled(lo)?, scaled(hi)?, n, k)
+        })
+        .unwrap_or(false)
+}
+
+/// [`reaches`] for values whose products are all in range, else `None`.
+///
+/// The sum `n x + (k - n) lo - k hi` is kept as doubles that do not overlap, one term added at
+/// a time (the expansions and GROW-EXPANSION of J. R. Shewchuk, "Adaptive Precision
+/// Floating-Point Arithmetic and Fast Robust Geometric Predicates", Discrete and Computational
+/// Geometry 18, 1997); the largest part that is not zero has the sign of the sum.
+fn exact_sign(x: f64, lo: f64, hi: f64, n: f64, k: f64) -> Option<bool> {
+    let mut parts = [0.0_f64; 6];
+    let mut len = 0_usize;
+    for (a, b) in [(n, x), (k - n, lo), (-k, hi)] {
+        let h = a * b;
+        if h != 0.0 && !(SMALLEST_PRODUCT..=LARGEST_PRODUCT).contains(&h.abs()) {
+            return None;
+        }
+        // The rounding error of the product, then the product.
+        for mut s in [libm::fma(a, b, -h), h] {
+            for e in parts.iter_mut().take(len) {
+                let sum = s + *e;
+                let back = sum - s;
+                *e = (s - (sum - back)) + (*e - back);
+                s = sum;
+            }
+            if let Some(slot) = parts.get_mut(len) {
+                *slot = s;
+            }
+            len = len.saturating_add(1);
+        }
+    }
+    Some(
+        parts
+            .iter()
+            .rev()
+            .find(|e| **e != 0.0)
+            .is_none_or(|e| *e > 0.0),
+    )
+}
+
 /// Segment index, node position, step and the two end values for `x`.
+#[inline]
 fn table_segment(data: &[f64], x: f64) -> Option<(f64, f64, f64, f64)> {
     let npts = table_npts(data)?;
     let lo = *data.get(1)?;
@@ -317,16 +389,41 @@ fn table_segment(data: &[f64], x: f64) -> Option<(f64, f64, f64, f64)> {
     if x.is_nan() {
         return None;
     }
-    let raw = libm::floor((x - lo) / dx);
-    let i = if raw.is_nan() {
-        0
-    } else {
-        raw.clamp(0.0, npts.saturating_sub(2) as f64) as usize
-    };
+    let t = (x - lo) / dx;
+    // The floor of `t` held to [0, npts - 2], without a call: the cast cuts toward zero and
+    // saturates, so a negative `t` and a NaN give segment 0.
+    let top = npts.saturating_sub(2);
+    let i = (t as usize).min(top);
+    // A node takes the segment to its right (crates/pc-ode/docs/language.md), but `t` can be
+    // rounded to just below the node's number. Only there is `x` compared with the node without
+    // rounding.
+    if t >= (i as i64).wrapping_add(1) as f64 * NEAR_NODE && i < top {
+        return segment_next_to_node(data, x, i);
+    }
+    segment(data, lo, dx, i)
+}
+
+/// Node position, step and the two end values of segment `i`.
+#[inline]
+fn segment(data: &[f64], lo: f64, dx: f64, i: usize) -> Option<(f64, f64, f64, f64)> {
     let xi = lo + i as f64 * dx;
     let y0 = *data.get(3usize.saturating_add(i))?;
     let y1 = *data.get(4usize.saturating_add(i))?;
     Some((xi, dx, y0, y1))
+}
+
+/// [`table_segment`] for an `x` whose quotient lies just under the number of node `i + 1`:
+/// segment `i + 1` where `x` is at or above that node, else `i`.
+#[cold]
+#[inline(never)]
+fn segment_next_to_node(data: &[f64], x: f64, i: usize) -> Option<(f64, f64, f64, f64)> {
+    let npts = table_npts(data)?;
+    let lo = *data.get(1)?;
+    let hi = *data.get(2)?;
+    let dx = (hi - lo) / npts.saturating_sub(1) as f64;
+    let next = i.saturating_add(1);
+    let above = hi > lo && reaches(x, lo, hi, npts, next);
+    segment(data, lo, dx, if above { next } else { i })
 }
 
 /// Piecewise linear lookup. The end segments extrapolate outside `[lo, hi]`.
@@ -334,6 +431,7 @@ fn table_segment(data: &[f64], x: f64) -> Option<(f64, f64, f64, f64)> {
 /// Block layout: `data[0]` = npts (at least 2), `data[1]` = lo, `data[2]` = hi,
 /// `data[3..3 + npts]` = values at `lo + i * (hi - lo) / (npts - 1)`.
 /// A short or malformed block, or a NaN `x`, gives NaN.
+#[inline]
 pub fn table(data: &[f64], x: f64) -> f64 {
     match table_segment(data, x) {
         Some((xi, dx, y0, y1)) => y0 + (x - xi) * (y1 - y0) / dx,
@@ -342,6 +440,7 @@ pub fn table(data: &[f64], x: f64) -> f64 {
 }
 
 /// Slope of the segment that [`table`] uses (the right segment at an interior node).
+#[inline]
 pub fn table_slope(data: &[f64], x: f64) -> f64 {
     match table_segment(data, x) {
         Some((_, dx, y0, y1)) => (y1 - y0) / dx,

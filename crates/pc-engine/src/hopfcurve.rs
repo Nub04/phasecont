@@ -47,7 +47,8 @@
 use crate::branch::{Branch, Extras, Options, Point, SpecialPoint, StopReason};
 use crate::codim2::{BT_NORMALIZATION, bt_coefficients, real_zero_sums};
 use crate::curve2::{
-    BorderedCache, CurveSetup, Model2, dot, norm, start_tangent_in_any_units, warn_coarse_units,
+    BorderedCache, CurveSetup, Model2, Watch, balanced, dot, norm, start_tangent_in_any_units,
+    swap_halves,
 };
 use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit, note_missing};
@@ -253,8 +254,9 @@ pub(crate) fn l1_classes(points: &[Point], gh: usize, noise: &L1Noise) -> Vec<u8
         .collect()
 }
 
-const FLAT_GH: &str =
-    "GH is zero to rounding at every point of this curve, so no GH point can be placed on it";
+const FLAT_GH: &str = "the first Lyapunov coefficient cannot be told from rounding at any point of \
+     this curve, so no GH point can be placed on it; where it should not be zero, write the model \
+     in coordinates in which its terms are smaller";
 
 /// At a ZH point `l1` has a pole, so the sign change there is no GH point and the failed
 /// location of one says nothing to the user (SPEC section 6).
@@ -351,7 +353,8 @@ pub(crate) fn settle_gh(
         if found > 0 && !one && !said {
             said = true;
             branch.warnings.push(format!(
-                "GH is zero to rounding between points {lo} and {hi}: the GH points placed there \
+                "the first Lyapunov coefficient cannot be told from rounding between points {lo} and \
+                 {hi}: the GH points placed there \
                  can be rounding noise"
             ));
         }
@@ -735,6 +738,8 @@ pub struct HopfCurveProblem<'a> {
     cache: Option<BorderedCache>,
     /// The GH values that are rounding noise.
     gh_noise: L1Noise,
+    /// The points that miss an equation, for the warning about units.
+    watch: Watch,
 }
 
 impl<'a> HopfCurveProblem<'a> {
@@ -782,6 +787,7 @@ impl<'a> HopfCurveProblem<'a> {
             scale,
             cache: None,
             gh_noise: L1Noise::default(),
+            watch: Watch::default(),
         })
     }
 
@@ -903,6 +909,15 @@ impl<'a> HopfCurveProblem<'a> {
 }
 
 impl Problem for HopfCurveProblem<'_> {
+    fn swap_start_basis(&mut self) -> bool {
+        self.cache = None;
+        swap_halves(&mut self.v_b)
+    }
+
+    fn step_blocks(&self) -> usize {
+        10
+    }
+
     fn dim(&self) -> usize {
         self.m.n + 3
     }
@@ -922,6 +937,7 @@ impl Problem for HopfCurveProblem<'_> {
         lu.solve(&mut xg)?;
         out[n] = xg[n];
         out[n + 1] = xg[n + 1];
+        self.watch.residual(x, out);
         self.cache = Some(BorderedCache::new(x, a, lu));
         Ok(())
     }
@@ -969,6 +985,7 @@ impl Problem for HopfCurveProblem<'_> {
                 }
             }
         }
+        self.watch.jacobian(out);
         Ok(())
     }
 
@@ -989,7 +1006,7 @@ impl Problem for HopfCurveProblem<'_> {
     fn codim2_tests(
         &mut self,
         x: &[f64],
-        _tangent: &[f64],
+        tangent: &[f64],
         eigs: &[(f64, f64)],
     ) -> Result<Vec<f64>, EngineError> {
         let n = self.m.n;
@@ -1006,6 +1023,13 @@ impl Problem for HopfCurveProblem<'_> {
         let (zh, hh) = zh_hh_tests(kappa, eigs);
         // New borders from the solution of the bordered systems at this point.
         let a = self.m.jac_u(u)?;
+        let scale = self.scale;
+        self.watch.point(x, tangent, n, Some(n + 1), |unit| {
+            (
+                (scale * x[n + 1]).abs().sqrt(),
+                curve_terms(x, &balanced(&a, unit, n), n, scale),
+            )
+        });
         let (xs, ys) = self.solves(&scaled_m(&a, n, x[n + 1], self.scale))?;
         self.cache = None;
         self.v_b = orthonormalize(&xs, n, "Hopf")?;
@@ -1077,6 +1101,14 @@ fn det_from(from: &Point) -> OnStep {
     })
 }
 
+/// The size of the terms of M / S at the unknown `x` of the Hopf curve, from the moduli of the
+/// state Jacobian `A` and of k.
+fn curve_terms(x: &[f64], a: &[f64], n: usize, scale: f64) -> f64 {
+    let a: Vec<f64> = a.iter().map(|v| v.abs()).collect();
+    let square = matmul(&a, &a, n).into_iter().fold(0.0_f64, f64::max);
+    square / scale + x[n + 1].abs()
+}
+
 /// Follows the Hopf curve through the Hopf point of `setup` in the parameters `setup.free`.
 /// `Options::bounds` bound `a2`, the second parameter. The first tangent points to
 /// increasing `u[0]` (see `start_tangent`); `Options::direction` -1 reverses it. Codim-2
@@ -1106,12 +1138,7 @@ pub fn continue_hopf_curve(
     let n = problem.m.n;
     // The frequency at the start, the rate of the curve.
     let rate = (scale * x[n + 1]).abs().sqrt();
-    // The size of the terms of M / S, from the moduli of A, and of k at the point.
-    let terms = |x: &[f64], a: &[f64]| {
-        let a: Vec<f64> = a.iter().map(|v| v.abs()).collect();
-        let square = matmul(&a, &a, n).into_iter().fold(0.0_f64, f64::max);
-        square / scale + x[n + 1].abs()
-    };
+    let terms = |x: &[f64], a: &[f64]| curve_terms(x, a, n, scale);
     let (tangent, any_units) =
         start_tangent_in_any_units(&mut problem, &x, n, rate, &|a| terms(&x, a))?;
     // The points are reported in kappa while the run is under way, as at its end.
@@ -1133,10 +1160,7 @@ pub fn continue_hopf_curve(
         cancel,
         &mut report,
     )?;
-    if any_units {
-        let rate = |x: &[f64]| (scale * x[n + 1]).abs().sqrt();
-        warn_coarse_units(&mut problem, &mut branch, n, &rate, &terms, opts);
-    }
+    problem.watch.warn(&mut branch, any_units, opts);
     drop_pole_warnings(&mut branch);
     let class = l1_classes(&branch.points, GH, &problem.gh_noise);
     gh_beside_pole(

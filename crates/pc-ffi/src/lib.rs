@@ -26,7 +26,7 @@ mod run;
 pub mod xor1;
 
 pub use api::{CODEC_DECODE, CODEC_ENCODE, debug_handle, debug_model_panic};
-pub use ensemble::debug_ensemble_panic;
+pub use ensemble::{debug_ensemble_build, debug_ensemble_panic};
 
 pub const PC_ABI_VERSION: u32 = 1;
 

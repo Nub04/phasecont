@@ -4,15 +4,18 @@
 //! then starts one worker thread that runs the whole ensemble. The worker writes its outcome
 //! into a slot that `ens_poll` and `ens_copy` read. A panic on the worker is caught there and
 //! stored as the outcome, so it reaches MATLAB through the next poll or copy (rule 7).
-//! Freeing the handle sets the cancel flag and joins the worker.
+//! Freeing the handle sets the cancel flag and joins the worker, except while the worker is
+//! inside a kernel compile: then the worker is left to end on its own.
 
 use std::result::Result as StdResult;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use pc_ensemble::device::{Backend, find_device, list_devices};
 use pc_ensemble::job::NativeRhs;
+use pc_ensemble::kept::{Lru, report_compiles};
 use pc_ensemble::run::run_on;
 use pc_ensemble::{
     EnsembleError, EnsembleResult, Job, Label, Params, Precision, Status, Tape,
@@ -52,6 +55,8 @@ enum Slot {
 
 pub(crate) struct EnsHandle {
     cancel: Arc<AtomicBool>,
+    /// Up while the worker is inside a kernel compile, which it cannot leave.
+    compiling: Arc<AtomicBool>,
     slot: Arc<Mutex<Slot>>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
@@ -73,11 +78,14 @@ impl EnsHandle {
     {
         let cancel = Arc::new(AtomicBool::new(false));
         let slot = Arc::new(Mutex::new(Slot::Running));
+        let compiling = Arc::new(AtomicBool::new(false));
         let (c, s) = (Arc::clone(&cancel), Arc::clone(&slot));
+        let flag = Arc::clone(&compiling);
         let thread = std::thread::Builder::new()
             .name("pckern-ensemble".into())
             .stack_size(MODEL_STACK)
             .spawn(move || {
+                report_compiles(flag);
                 let outcome = match crate::barrier::guarded(|| Ok(work(&c))) {
                     Ok(Ok(result)) => Slot::Done(Arc::new(result)),
                     Ok(Err(EnsembleError::Cancelled)) => Slot::Cancelled,
@@ -89,6 +97,7 @@ impl EnsHandle {
             .map_err(|e| Error::Internal(format!("cannot start the ensemble thread: {e}")))?;
         Ok(EnsHandle {
             cancel,
+            compiling,
             slot,
             thread: Mutex::new(Some(thread)),
         })
@@ -97,10 +106,18 @@ impl EnsHandle {
 
 impl Drop for EnsHandle {
     fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Relaxed);
+        // `cancel` is set before the flag is read, and the worker raises the flag before it
+        // reads `cancel` (`compiling` in pc-ensemble), both SeqCst. So a worker that is left
+        // behind here is inside a compile, and it sees the cancel when the compile ends.
+        self.cancel.store(true, Ordering::SeqCst);
         if let Some(t) = lock(&self.thread).take() {
-            // The worker runs inside `guarded`, so a join error has nothing to add.
-            let _ = t.join();
+            // A compile can take minutes and nothing stops it, so such a worker is detached.
+            // It owns all it reads and ends on its own. A panic in it is caught as in any
+            // worker, and no call is left to report it.
+            if !self.compiling.load(Ordering::SeqCst) {
+                // The worker runs inside `guarded`, so a join error has nothing to add.
+                let _ = t.join();
+            }
         }
     }
 }
@@ -325,6 +342,25 @@ pub(crate) fn devices() -> Result<String> {
 pub fn debug_ensemble_panic() -> u64 {
     let work = |_: &AtomicBool| -> StdResult<EnsembleResult, EnsembleError> {
         panic!("debug ensemble panic")
+    };
+    EnsHandle::spawn(work).map_or(0, registry::insert)
+}
+
+/// Test hook, not in the table: an ensemble that stands for a GPU run whose kernel `key` takes
+/// `millis` ms to compile. It asks a list of its own for the kernel, as a GPU backend does,
+/// and fails with the message "debug build done" once it has it. A compile panics at its
+/// end when `panics`.
+#[doc(hidden)]
+pub fn debug_ensemble_build(key: u64, millis: u64, panics: bool) -> u64 {
+    static LIST: OnceLock<Lru<u64, u64>> = OnceLock::new();
+    let work = move |cancel: &AtomicBool| -> StdResult<EnsembleResult, EnsembleError> {
+        LIST.get_or_init(|| Lru::new(64))
+            .get_or_compile(key, cancel, || {
+                std::thread::sleep(Duration::from_millis(millis));
+                assert!(!panics, "debug ensemble build panic");
+                Ok(key)
+            })?;
+        Err(EnsembleError::BadJob("debug build done".into()))
     };
     EnsHandle::spawn(work).map_or(0, registry::insert)
 }
