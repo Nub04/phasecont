@@ -3,7 +3,7 @@
 use pc_ode::lexer::{TOO_MANY_LINES, TOO_MANY_TOKENS};
 use std::sync::Arc;
 
-use pc_ode::{MapLoader, SourceMap, load_expanded};
+use pc_ode::{FileId, MapLoader, SourceLoader, SourceMap, load_expanded};
 use serde_json::{Value, json};
 
 use crate::barrier::guarded;
@@ -164,11 +164,29 @@ fn option_pairs(model: &pc_ode::Model) -> Vec<(String, String)> {
     out
 }
 
+/// The loader of a model that comes as text: no folder to read from, and the reason says so.
+struct NoFiles;
+
+impl SourceLoader for NoFiles {
+    fn load(
+        &mut self,
+        _from: FileId,
+        _from_name: &str,
+        _path: &str,
+    ) -> std::result::Result<(String, String), String> {
+        Err(
+            "included files are not read for a model that comes as text; \
+             copy the lines of the file into the model"
+                .to_string(),
+        )
+    }
+}
+
 fn parse_inline(text: String) -> Outcome {
     let mut map = SourceMap::new();
     let file = map.add(FILE_NAME, text.as_str());
     // The ABI gets text only, so an `#include` cannot be read and is reported as an error.
-    let loaded = load_expanded(file, &mut map, &mut MapLoader::new());
+    let loaded = load_expanded(file, &mut map, &mut NoFiles);
     let mut diag = diag::value(FILE_NAME, &map, &loaded);
     let errors = diag["summary"]["errors"].as_u64().unwrap_or(0);
     let first = (errors > 0).then(|| first_error(&diag));
@@ -280,6 +298,14 @@ mod tests {
         let list = o.diag["diagnostics"].as_array().unwrap();
         assert_eq!(list.len(), MAX_ABI_DIAGNOSTICS);
         assert!(list.iter().any(|d| d["code"] == "ODE0079"));
+    }
+
+    #[test]
+    fn an_include_is_refused_with_the_true_reason() {
+        let o = parse_model("#include other.ode\nx'=-x\ndone\n".into()).unwrap();
+        let msg = o.result.err().unwrap().to_string();
+        assert!(msg.contains("comes as text"), "{msg}");
+        assert!(!msg.contains("no such file"), "{msg}");
     }
 
     #[test]
