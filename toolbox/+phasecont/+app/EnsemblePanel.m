@@ -532,6 +532,9 @@ classdef EnsemblePanel < handle
             if isnan(s) || s == 0
                 tspan = [0 t1];
             else
+                if obj.Model.IsMap && t1 > 0 && t1 == fix(t1) && t1 <= 1e12 && mod(t1, s) ~= 0
+                    error("phasecont:app:badOption", "%s", samplesOfAMap(s, t1));
+                end
                 try
                     tspan = linspace(0, t1, s + 1);
                 catch
@@ -1094,4 +1097,19 @@ text = sprintf("%d members", n);
 if n == 1
     text = "1 member";
 end
+end
+
+% A map keeps whole iterates only, so Samples has to divide the end iterate
+% N: name the numbers next to the typed one that do.
+function text = samplesOfAMap(s, n)
+    k = 1:floor(sqrt(n));
+    k = k(mod(n, k) == 0);
+    d = unique([k, n ./ k]);
+    near = unique([max(d(d <= s)), min(d(d >= s))]);
+    what = "does not divide N = %.0f";
+    if s > n
+        what = "is more than N = %.0f";
+    end
+    text = sprintf("Samples = %.0f " + what + ": a map keeps whole iterates only. Type %s in Samples.", ...
+        s, n, strjoin(compose("%.0f", near), " or "));
 end

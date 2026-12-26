@@ -221,6 +221,32 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             end
         end
 
+        % ---- Samples of a map ----
+
+        function aSamplesNumberThatDoesNotDivideNIsSaidInTheTab(testCase)
+            st = testCase.open("par r=3.2" + newline + "x(t+1)=r*x*(1-x)" + newline + "init x=0.2");
+            E = st.Ensembler;
+            E.setT(100);
+            E.setGrid(3);
+            E.setPrecision("double");
+            pairs = {7, "5 or 10"; 30, "25 or 50"; 300, "100"};
+            for k = 1:size(pairs, 1)
+                E.setSamples(pairs{k, 1});
+                testCase.verifyError(@() E.start(), "phasecont:app:badOption");
+                try
+                    E.start();
+                catch err
+                    testCase.verifySubstring(err.message, "Samples");
+                    testCase.verifySubstring(err.message, pairs{k, 2});
+                    testCase.verifyFalse(contains(err.message, "TSPAN"), err.message);
+                end
+            end
+            E.setSamples(20);
+            E.start();
+            testCase.assertTrue(E.waitRun(60));
+            testCase.verifyFalse(contains(st.Status, "failed"), st.Status);
+        end
+
     end
 
     methods
