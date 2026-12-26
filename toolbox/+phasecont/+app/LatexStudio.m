@@ -301,7 +301,13 @@ classdef LatexStudio < handle
                 app (1,1) phasecont.app.LatexStudio
                 k (1,1) double {mustBeInteger}
             end
-            app.insertTable(app.diagramBranch(k));
+            br = app.diagramBranch(k);
+            % Without Digits, insertTable says that first.
+            if isempty(br.Specials) && ~isnan(app.digitsValue())
+                error("phasecont:latex:emptyTable", ...
+                    "This branch has no special points to list. Pick another branch in Diagram.");
+            end
+            app.insertTable(br);
         end
 
         function insertModel(app, m)

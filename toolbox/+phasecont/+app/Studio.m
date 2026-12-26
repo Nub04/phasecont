@@ -880,7 +880,16 @@ classdef Studio < handle
             end
             if app.mayDiscard("The diagram has branches that are not in a saved session. " ...
                     + "Open the file and discard them?") && isvalid(app)
-                app.openSession(file);
+                try
+                    app.openSession(file);
+                catch err
+                    % The text of sessionCodec for JSON that is no session.
+                    if ~startsWith(err.message, """format""")
+                        rethrow(err);
+                    end
+                    app.setStatus(name + ext + " is not a session file. Open takes " ...
+                        + "sessions; to open a model, use Open file.");
+                end
             end
         end
 
@@ -1713,7 +1722,21 @@ classdef Studio < handle
                 return
             end
             try
-                if ~app.mayDiscard("The diagram has branches that are not in a saved session. " ...
+                going = "";
+                if ~isempty(app.Runner) && isvalid(app.Runner) && logical(app.Figure.Visible)
+                    going = app.Runner.runGoing();
+                end
+                if going ~= ""
+                    % One question, for the run and the branches together.
+                    text = going + " is still going. Close the window and discard it?";
+                    if app.Runner.unsaved()
+                        text = going + " is still going, and the diagram has branches that " ...
+                            + "are not in a saved session. Close the window and discard them all?";
+                    end
+                    if ~app.askDiscard("A run is going", text)
+                        return
+                    end
+                elseif ~app.mayDiscard("The diagram has branches that are not in a saved session. " ...
                         + "Close the window and discard them?")
                     return
                 end
@@ -2180,6 +2203,8 @@ classdef Studio < handle
             app.Ui.DiagramGrid = g;
             app.Ui.DiagramAxes = app.emptyAxes(g, "parameter", "state", "Bifurcation diagram");
             app.Ui.DiagramAxes.Layout.Row = 2;
+            % A tool of MATLAB left on would take the clicks of the diagram.
+            app.Ui.DiagramAxes.Toolbar.Visible = "off";
             % The key sits in a grid of its own behind three empty columns:
             % the older tests find a label of the plane controls by (row,
             % column) over the whole window.

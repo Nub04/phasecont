@@ -525,6 +525,10 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             for kind = ["alt" "extend" "open"]
                 st.Figure.SelectionType = kind;
                 ax.ButtonDownFcn(ax, at);
+                % The right and the middle button start to move the diagram.
+                if kind ~= "open"
+                    st.Figure.WindowButtonUpFcn(st.Figure, struct());
+                end
                 testCase.verifyEmpty(st.Figure.WindowButtonUpFcn, kind);
             end
             testCase.verifyEqual(st.Plane.Params(1), p);

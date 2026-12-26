@@ -75,17 +75,23 @@ classdef RunPanel < handle
     %   reports (BT, CP, ZH, GH, HH, LPPD, R1 to R4, and so on) and the
     %   special points of the other branches appear as marks. A run that
     %   ends shows its own view.
-    %   Only a plain left click picks: a drag or a right click does
-    %   nothing, a double click picks once and draws the whole diagram again
-    %   after a zoom, and a click on a label is a
-    %   click on its point.
+    %   Only a plain left click picks, and a click on a label is a click on
+    %   its point. The wheel zooms the diagram about the pointer while the 2D
+    %   plot shows beside it and in the narrow layout (not in the wide layout
+    %   with the Time or 3D tab). A drag with the right or middle button
+    %   moves the diagram, and a double click shows all of it.
+    %   After a run with From and To empty that goes past the range of the
+    %   slider of its parameter, the diagram shows that range and the status
+    %   says so.
     %   Clicking a point sets every parameter in the plane to its values at
     %   that point (the free ones and the others of the branch; the status
-    %   names the others that changed), sets the slice to its state and marks
-    %   the state in the plane (a cycle is drawn). Clicking a labeled point
-    %   also makes it the seed of the next run and offers the types that
-    %   start there (LP: LP; H: LC and H;
-    %   LPC: LPC; PD: PD and LC; NS: NS; a map PD: PD and EP). A BP or a BPC
+    %   names the others that changed), sets the slice to its state, marks
+    %   the state in the plane (a cycle is drawn) and computes the runs and
+    %   points of the plane again. Clicking a labeled point
+    %   also makes it the seed of the next run, says in words what it is and
+    %   offers the types that start there (LP: LP; H: LC and H;
+    %   LPC: LPC; PD: PD and LC; NS: NS; a map PD: PD and EP; where two points
+    %   lie at one place, a second click takes the other). A BP or a BPC
     %   is not a start: the run that made the branch is loaded and repeated
     %   with the Switch. On the switched branch of such a run the new run
     %   starts at a point of that branch before the BP instead, goes towards
@@ -245,8 +251,9 @@ classdef RunPanel < handle
         % looked at: a change from these is what clears or solves it.
         SeedParams (:,1) double = zeros(0, 1)
         % Bits StaleBit (a step of a slider drag moved the parameters and
-        % the seed waits), PickBit (a diagram click moves the plane) and
-        % UnsavedBit (the diagram has a branch that is in no session file).
+        % the seed waits), PickBit (a diagram click moves the plane),
+        % UnsavedBit (the diagram has a branch that is in no session file),
+        % ShowAllBit and FramedBit (the view of the diagram).
         Flags (1,1) uint8 = 0
         % What Start said it took by itself, in front of the status of its
         % run.
@@ -274,6 +281,12 @@ classdef RunPanel < handle
         % A left button press on the diagram, the data point and the pointer
         % position in pixels, or [].
         Click = []
+        % The special point picked last, as [branch, point], or [] after a
+        % plain point and after a change of the branches: the next click at
+        % its place takes the other point there. AlsoHere is the label of the
+        % point that the next click takes.
+        LastPick (1,:) double = double.empty(1, 0)
+        AlsoHere (1,1) string = ""
         % The window that lists the warnings of the branches, or empty.
         WarningFigure = []
     end
@@ -294,6 +307,10 @@ classdef RunPanel < handle
         StaleBit = uint8(1)
         PickBit = uint8(2)
         UnsavedBit = uint8(4)
+        % A double click asked for the whole diagram.
+        ShowAllBit = uint8(8)
+        % The diagram shows the range of the slider, and the branch goes on.
+        FramedBit = uint8(16)
         % MaxSteps of a run of the button Diagram while Steps is empty
         % (owner, 2026-12-23).
         DiagramSteps = 5000
@@ -385,8 +402,12 @@ classdef RunPanel < handle
                 end
             end
             if isempty(pt)
+                if obj.Model.IsDelay
+                    error("phasecont:app:noSeed", "%s", obj.noSeedText());
+                end
                 error("phasecont:app:noSeed", ...
-                    "There is no equilibrium to use. Pick a row of the Points list or click an equilibrium in the plane.");
+                    "There is no equilibrium to use. Pick a row of the Points list, " ...
+                    + "or set Click to Equilibrium under More, click near one and press Use pick.");
             end
             obj.setSeed(pt);
         end
@@ -854,6 +875,7 @@ classdef RunPanel < handle
             obj.requireIdle();
             obj.Images = obj.Images([]);
             obj.Branches = list;
+            obj.LastPick = double.empty(1, 0);
             obj.BranchCalls = repmat({cell(1, 0)}, 1, numel(list));
             obj.BranchRuns = zeros(1, numel(list));
             obj.markSaved();
@@ -903,6 +925,7 @@ classdef RunPanel < handle
             end
             obj.Images = obj.Images([]);
             obj.Branches = cell(1, 0);
+            obj.LastPick = double.empty(1, 0);
             obj.BranchCalls = cell(1, 0);
             obj.BranchRuns = zeros(1, 0);
             obj.markSaved();
@@ -926,11 +949,12 @@ classdef RunPanel < handle
         end
 
         function refreshTheme(obj)
-            % Draw again with the colors of the theme the figure shows.
+            % Draw again with the colors of the theme the figure shows; a
+            % zoom or pan of the diagram stays.
             if isscalar(obj.Model) && ~isvalid(obj.Model)
                 return
             end
-            obj.drawAll();
+            obj.drawAll(obj.userLimits());
         end
 
         function delete(obj)
@@ -1098,6 +1122,25 @@ classdef RunPanel < handle
                 at = obj.labelAnchor(c.Point);
                 obj.clickDiagram(at(1), at(2));
             end
+        end
+
+        function text = runGoing(obj)
+            % The name of the continuation run that goes, as "The EP run in
+            % mu", or "".
+            text = "";
+            if ~obj.Busy || isempty(obj.Current)
+                return
+            end
+            call = obj.Current.Call;
+            type = lastValue(call(3:end), "Type");
+            if isempty(type)
+                type = "EP";
+            end
+            free = lastValue(call(3:end), "Free");
+            if isempty(free)
+                free = obj.Free;
+            end
+            text = "The " + string(type) + " run in " + strjoin(string(free), " and ");
         end
 
         function why = noStart(obj)
@@ -1916,6 +1959,7 @@ classdef RunPanel < handle
             if ~cancelled && n > 0
                 obj.Images = obj.Images([]);
                 obj.Branches(gone) = [];
+                obj.LastPick = double.empty(1, 0);
                 obj.BranchCalls(gone) = [];
                 obj.BranchRuns(gone) = [];
                 note = sprintf("Replaced the %d branches of the last Diagram press.", n);
@@ -2263,19 +2307,20 @@ classdef RunPanel < handle
             ui.Index.Layout.Row = 5;
             ui.Index.Layout.Column = 4;
             lbl(g, 5, 5, "State");
-            ui.State = uieditfield(g, "text", Tag = "pc-run-state", Placeholder = "x y", ...
+            ui.State = uieditfield(g, "text", Tag = "pc-run-state", ...
+                Placeholder = char(strjoin(obj.Model.Variables, " ")), ...
                 Tooltip = "Start from this state instead of the seed (a delay model starts here)", ...
                 ValueChangedFcn = @(~, ~) obj.guard(@() obj.stateEdited()));
             ui.State.Layout.Row = 5;
             ui.State.Layout.Column = 6;
             lbl(g, 6, 1, "Roots N");
             ui.RootsN = uieditfield(g, "text", Tag = "pc-run-rootsn", Placeholder = "delay", ...
-                Tooltip = "N of Roots = struct(N, ReMin), for a delay model");
+                Tooltip = "Delay model: the degree of the approximation that finds the characteristic roots, for example 30");
             ui.RootsN.Layout.Row = 6;
             ui.RootsN.Layout.Column = 2;
             lbl(g, 6, 3, "ReMin");
             ui.ReMin = uieditfield(g, "text", Tag = "pc-run-remin", Placeholder = "delay", ...
-                Tooltip = "ReMin of Roots = struct(N, ReMin), for a delay model; below 0");
+                Tooltip = "Delay model: the smallest real part of the characteristic roots to look for, below 0");
             ui.ReMin.Layout.Row = 6;
             ui.ReMin.Layout.Column = 4;
             lbl(g, 7, 1, "More");
@@ -2336,6 +2381,8 @@ classdef RunPanel < handle
             ui.Hint.Tooltip = 'Click a point to move the plane there.';
             ui.Axes.ButtonDownFcn = @(~, ev) obj.guard(@() obj.onAxesClick(ev));
             ui.Axes.HitTest = "on";
+            % No tool of MATLAB here: one left on takes the clicks away.
+            ui.Axes.Toolbar.Visible = "off";
             xlabel(ui.Axes, obj.Free, Interpreter = "none");
             ylabel(ui.Axes, obj.Model.Variables(1), Interpreter = "none");
             title(ui.Axes, "Bifurcation diagram");
@@ -2550,6 +2597,11 @@ classdef RunPanel < handle
             said = strip(said + " " + again);
             text = strip(strip(obj.Took + " " + obj.Earlier) + " " + said);
             text = strip(text + " " + replaced);
+            if ~isempty(br) && bitand(obj.Flags, obj.FramedBit) ~= 0
+                % In front: the line is cut where the window ends.
+                text = strip("The branch goes on past the slider range of " + obj.DiagramFree ...
+                    + "; double click the diagram to see all. " + text);
+            end
             if ~isempty(press) && ~first
                 % In front: the line is cut where the window ends.
                 text = strip(press.Said + " " + text);
@@ -2570,6 +2622,7 @@ classdef RunPanel < handle
         function keepRun(obj, br, call)
             % The branches BR of one run, made by CALL, go into the diagram.
             obj.RunCount = obj.RunCount + 1;
+            obj.LastPick = double.empty(1, 0);
             for k = 1:numel(br)
                 obj.Branches{end+1} = br(k);
                 obj.BranchCalls{end+1} = call;
@@ -2577,6 +2630,8 @@ classdef RunPanel < handle
             end
             if ~isempty(br)
                 obj.Flags = bitor(obj.Flags, obj.UnsavedBit);
+                % A new run opens its own view again.
+                obj.Flags = bitand(obj.Flags, bitcmp(obj.ShowAllBit));
                 if ~isempty(obj.Pressing)
                     obj.Pressing.Runs(end+1) = obj.RunCount;
                 end
@@ -3490,7 +3545,72 @@ classdef RunPanel < handle
             end
             ax.XLim = padRange(min(x), max(x), 0.04, 0.10);
             ax.YLim = padRange(min(y), max(y), 0.06, 0.14);
+            obj.frameOnSlider();
             obj.Padded = [ax.XLim ax.YLim];
+        end
+
+        function frameOnSlider(obj)
+            % A run with empty From and To goes far past the range the user
+            % works in: the diagram then shows the range of the slider of its
+            % parameter. A double click shows all, and so does a branch whose
+            % own From and To reach outside that range.
+            obj.Flags = bitand(obj.Flags, bitcmp(obj.FramedBit));
+            if obj.View ~= "branches" || bitand(obj.Flags, obj.ShowAllBit) ~= 0
+                return
+            end
+            r = obj.sliderRange(obj.DiagramFree);
+            if isempty(r)
+                return
+            end
+            open = false;
+            beyond = false;
+            y = zeros(0, 1);
+            for d = obj.Drawn
+                if d.Index > numel(obj.BranchCalls) || isempty(obj.BranchCalls{d.Index})
+                    return   % a branch of a session file: its bounds are not known
+                end
+                call = obj.BranchCalls{d.Index};
+                out = any(d.X < r(1) | d.X > r(2));
+                if any(strcmpi("Bounds", string(call(3:2:end))))
+                    if out
+                        return
+                    end
+                else
+                    open = true;
+                end
+                beyond = beyond || out;
+                in = d.X >= r(1) & d.X <= r(2);
+                at = d.SX >= r(1) & d.SX <= r(2);
+                y = [y; d.Y(in); d.Lo(in); d.SY(at)]; %#ok<AGROW>
+            end
+            y = y(isfinite(y));
+            if ~open || ~beyond || isempty(y)
+                return
+            end
+            obj.Ui.Axes.XLim = r;
+            obj.Ui.Axes.YLim = padRange(min(y), max(y), 0.06, 0.14);
+            % The labels were set a step of the whole branch from their rings.
+            for t = reshape(findobj(obj.Ui.Axes, "Tag", "pc-diagram-label"), 1, [])
+                t.UserData(3:4) = 0.015 * [diff(r), diff(obj.Ui.Axes.YLim)];
+                t.Position(1:2) = t.UserData(1:2) + t.UserData(3:4);
+            end
+            obj.Flags = bitor(obj.Flags, obj.FramedBit);
+        end
+
+        function r = sliderRange(obj, name)
+            % [From To] of the first slider of parameter NAME, or [] when no
+            % slider moves it. The rows are asked, not found in the window:
+            % every redraw of the diagram comes here.
+            r = [];
+            plane = obj.Studio.Plane;
+            if isempty(plane) || ~isvalid(plane)
+                return
+            end
+            s = plane.sliderRows();
+            k = find(s.Codes == "p:" + name & s.Ranges(:, 1).' < s.Ranges(:, 2).', 1);
+            if ~isempty(k)
+                r = s.Ranges(k, :);
+            end
         end
 
         function kept = userLimits(obj)
@@ -3557,12 +3677,19 @@ classdef RunPanel < handle
 
         function onAxesClick(obj, ev)
             % A plain left press; releaseDiagram decides whether it was a
-            % click. A right or middle click does nothing, and a double click
-            % draws the whole diagram again after a zoom.
+            % click. A drag with the right or middle button moves the
+            % diagram, and a double click draws the whole diagram.
             fig = ancestor(obj.Ui.Axes, "figure");
-            if string(fig.SelectionType) ~= "normal"
-                if string(fig.SelectionType) == "open" && ~obj.Busy
+            plane = obj.Studio.Plane;
+            % A move whose release has not come yet ends here.
+            plane.panAxes([]);
+            how = string(fig.SelectionType);
+            if how ~= "normal"
+                if how == "open" && ~obj.Busy
+                    obj.Flags = bitor(obj.Flags, obj.ShowAllBit);
                     obj.drawAll();
+                elseif any(how == ["alt" "extend"])
+                    plane.panAxes(obj.Ui.Axes);
                 end
                 return
             end
@@ -3609,20 +3736,13 @@ classdef RunPanel < handle
                     older = ~isempty(hit) && d.Index ~= hit.Branch;
                     if dist <= obj.SpecialPixels && dist < best - older
                         best = dist;
-                        sp = obj.Branches{d.Index}.Specials(d.SK(j));
-                        % The index of the special point on the branch is
-                        % the point nearest to it along the curve.
-                        if isempty(d.X)
-                            k = sp.Index;
-                        else
-                            k = obj.pointOf(d, d.SX(j), d.SY(j), sx, sy);
-                        end
-                        hit = struct("Branch", d.Index, "Index", k, "Special", d.SK(j), "Label", sp.Label);
-                        
+                        at = [d.SX(j), d.SY(j)];
+                        hit = obj.specialHit(d, j, sx, sy);
                     end
                 end
             end
             if ~isempty(hit)
+                hit = obj.nextHere(hit, at, sx, sy);
                 return
             end
             best = Inf;
@@ -3652,6 +3772,51 @@ classdef RunPanel < handle
             [~, k] = min(dist);
         end
 
+        function hit = specialHit(obj, d, j, sx, sy)
+            % The hit on special point J of the drawn branch D.
+            sp = obj.Branches{d.Index}.Specials(d.SK(j));
+            % The index of the special point on the branch is the point
+            % nearest to it along the curve.
+            if isempty(d.X)
+                k = sp.Index;
+            else
+                k = obj.pointOf(d, d.SX(j), d.SY(j), sx, sy);
+            end
+            hit = struct("Branch", d.Index, "Index", k, "Special", d.SK(j), "Label", sp.Label);
+        end
+
+        function hit = nextHere(obj, hit, at, sx, sy)
+            % Points of other names lie at AT, the place of HIT, within the
+            % 6 pixels that join their labels: a click on the one picked last
+            % takes the next one, and AlsoHere names the one after that.
+            list = {hit};
+            names = string(hit.Label);
+            for d = fliplr(obj.Drawn)
+                for j = 1:numel(d.SX)
+                    if abs(d.SX(j) - at(1)) * sx <= 6 && abs(d.SY(j) - at(2)) * sy <= 6
+                        other = obj.specialHit(d, j, sx, sy);
+                        if ~any(names == other.Label)
+                            list{end+1} = other; %#ok<AGROW>
+                            names(end+1) = other.Label; %#ok<AGROW>
+                        end
+                    end
+                end
+            end
+            if isscalar(list)
+                return
+            end
+            [names, order] = sort(names);
+            list = list(order);
+            i = find(names == hit.Label, 1);
+            for k = 1:numel(list)
+                if isequal(obj.LastPick, [list{k}.Branch, list{k}.Special])
+                    i = mod(k, numel(list)) + 1;
+                end
+            end
+            hit = list{i};
+            obj.AlsoHere = names(mod(i, numel(list)) + 1);
+        end
+
         function applyPick(obj, hit)
             % Move the plane to the picked point, make a labeled point the
             % seed (offering the types of run that start there), and say
@@ -3660,14 +3825,16 @@ classdef RunPanel < handle
             plane = obj.Studio.Plane;
             % A zoom of the diagram stays over a click.
             zoomed = obj.userLimits();
-            removed = 0;
+            moved = false;
             obj.PickedBranch = hit.Branch;
             n = numel(obj.Model.Variables);
             special = hit.Special > 0;
             label = "";
+            obj.LastPick = double.empty(1, 0);
             if special
                 sp = br.Specials(hit.Special);
                 label = sp.Label;
+                obj.LastPick = [hit.Branch, hit.Special];
             end
             orbitType = any(br.Type == ["LC" "LPC" "PD" "NS" "HOM"]) && ~obj.Model.IsMap;
             orbit = zeros(0, n);
@@ -3714,12 +3881,15 @@ classdef RunPanel < handle
                 also = compose("%s = %.6g", names(other), pv(other));
                 obj.Flags = bitor(obj.Flags, obj.PickBit);
                 done = onCleanup(@() obj.pickDone());
-                had = plane.userRunCount();
-                plane.moveTo(names.', pv.', u, orbit);
-                removed = had - plane.userRunCount();
+                moved = plane.moveKeepingRuns(names.', pv.', u, orbit);
                 clear done
             end
             msg = strjoin(compose("%s = %.6g", br.Free(:), values(:)), ", ") + ".";
+            msg = strip(msg + " " + pointWords(label));
+            if obj.AlsoHere ~= ""
+                msg = msg + " The " + obj.AlsoHere + " point lies here too: click again for it.";
+                obj.AlsoHere = "";
+            end
             if ~isempty(also)
                 msg = msg + " Also set " + strjoin(also, ", ") + ", as on this branch.";
             end
@@ -3882,15 +4052,19 @@ classdef RunPanel < handle
             obj.redrawSeed(zoomed);
             obj.Studio.show("Run");
             % The line of the window replaced the plane's own note.
-            if removed == 1
-                msg = msg + " Removed 1 trajectory or equilibrium computed with the old values.";
-            elseif removed > 1
-                msg = msg + sprintf(" Removed %d trajectories and equilibria computed with the old values.", removed);
-            end
             if ~isempty(plane) && isvalid(plane)
                 msg = msg + plane.outsideNote();
             end
             obj.setStatus(msg);
+            if moved
+                % After the status: a run polls, so a later click can come
+                % in meanwhile, and its message stays; the note goes behind
+                % it.
+                note = plane.computeAgain();
+                if note ~= "" && isvalid(obj)
+                    obj.setStatus(obj.Studio.Status + note);
+                end
+            end
         end
 
         function text = cycleFacts(obj, br, k, orbit)
@@ -4412,6 +4586,25 @@ function text = article(type)
 text = "A";
 if any(type == ["H" "LP" "LPC" "NS"])
     text = "An";
+end
+end
+
+function text = pointWords(label)
+% What the label of a special point stands for, as a sentence, or "".
+% The names of the LaTeX tables, the README and docs/SPEC.md.
+labels = ["LP" "BP" "H" "PD" "NS" "LPC" "BPC" "CP" "BT" "ZH" "GH" "HH" ...
+    "CPC" "GPD" "CH" "R1" "R2" "R3" "R4" "LPPD" "LPNS"];
+words = ["a fold" "a branch point" "a Hopf point" "a period doubling" ...
+    "a torus (Neimark-Sacker) point" "a fold of cycles" "a branch point of cycles" ...
+    "a cusp" "a Bogdanov-Takens point" "a zero-Hopf point" ...
+    "a generalized Hopf (Bautin) point" "a Hopf-Hopf point" "a cusp of cycles" ...
+    "a generalized period doubling" "a Chenciner point" "a 1:1 resonance" ...
+    "a 1:2 resonance" "a 1:3 resonance" "a 1:4 resonance" "a fold-flip point" ...
+    "a fold-Neimark-Sacker point"];
+text = "";
+k = find(labels == label, 1);
+if ~isempty(k)
+    text = label + " is " + words(k) + ".";
 end
 end
 
