@@ -8593,11 +8593,14 @@ classdef PhasePlane < handle
 
         function gone = modelGone(app)
             % True when the model of the plane was deleted: the callbacks of
-            % the window then do nothing, and the status says why, once.
+            % the window then do nothing, and the status says why.
             gone = ~isempty(app.Model) && ~isvalid(app.Model);
             text = "The model of this window was deleted. Open a model to go on.";
             if gone && app.Status ~= text
                 app.setStatus(text);
+            elseif gone
+                % Another part of the window can have written over it.
+                app.mirrorStatus();
             end
         end
 

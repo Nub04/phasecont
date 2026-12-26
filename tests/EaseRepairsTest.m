@@ -1,0 +1,59 @@
+classdef EaseRepairsTest < matlab.unittest.TestCase
+    % Small defects of the plane, the Time tab and the slider rows.
+
+    properties (Constant)
+        Damped = "x'=y" + newline + "y'=-x-0.2*y" + newline + "init x=1,y=0" ...
+            + newline + "done" + newline
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture( ...
+                matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue( ...
+                isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+        end
+    end
+
+    methods (Test)
+        function aDeletedModelIsSaidAgain(testCase)
+            [st, p, m] = testCase.studio(testCase.Damped);
+            p.addTrajectory(1, 0);
+            delete(m);
+            testCase.push(st, "pc-btn-clear");
+            testCase.verifySubstring(st.Status, "was deleted");
+            st.setStatus("Something else.");
+            testCase.push(st, "pc-btn-clear");
+            testCase.verifySubstring(st.Status, "was deleted");
+        end
+    end
+
+    methods
+        function [st, p, m] = studio(testCase, source)
+            m = phasecont.Model.fromSource(source);
+            testCase.addTeardown(@() delete(m));
+            st = phasecont.app.Studio(Visible="off");
+            testCase.addTeardown(@() delete(st));
+            st.openModel(m);
+            p = st.Plane;
+        end
+
+        function push(testCase, st, tag)
+            b = findobj(st.Figure, "Tag", tag);
+            testCase.assertNumElements(b, 1);
+            fcn = b.ButtonPushedFcn;
+            fcn(b, []);
+        end
+
+        function enter(testCase, st, tag, value)
+            box = findobj(st.Figure, "Tag", tag);
+            testCase.assertNumElements(box, 1);
+            box.Value = value;
+            fcn = box.ValueChangedFcn;
+            fcn(box, []);
+        end
+    end
+end
