@@ -2627,9 +2627,9 @@ classdef RunPanel < handle
                 else
                     parts(end+1) = sprintf("%s: %s, stop %s, %s", what, ...
                         countPoints(size(br(k).Alpha, 1)), br(k).Stop, spec); %#ok<AGROW>
-                    advice(end+1) = stopAdvice(br(k)); %#ok<AGROW>
                 end
-                warnings = [warnings; br(k).Warnings(:)]; %#ok<AGROW>
+                [advice(end+1), held] = stopAdvice(br(k)); %#ok<AGROW>
+                warnings = [warnings; br(k).Warnings(~ismember(br(k).Warnings(:), held))]; %#ok<AGROW>
             end
             if state == "cancelled"
                 text = "Cancelled. " + strjoin(parts, "; ") + ".";
@@ -3945,22 +3945,30 @@ end
 s = orderfields(s, ["NHist" "Count"]);
 end
 
-function text = stopAdvice(br)
-% What to do about a branch that ended for a reason other than its bounds,
-% its steps or a cancel, or "".
+function [text, held] = stopAdvice(br)
+% What to say about a branch that ended for a reason other than its bounds,
+% its steps or a cancel, or "", and in HELD the warnings of BR that the text
+% holds, which the list of warnings leaves out. A reason of the engine is
+% said once and in place of a guess; where it gives none, the text says
+% what may have stopped the run.
 text = "";
+held = strings(0, 1);
 if isempty(br.Alpha) || ~any(br.Stop == ["StepTooSmall" "Singular" "Error"])
     return
 end
 free = br.Free(:).';
 at = strjoin(free + " = " + compose("%.6g", br.Alpha(end, 1:numel(free))), ", ");
-switch br.Stop
-    case "StepTooSmall"
-        why = "the model may stop being defined there, or lower Hmin or raise TolF under More";
-    case "Singular"
-        why = "the model may not be defined past it, or two branches may meet there";
-    otherwise
-        why = "the model may not be defined past it; set From and To to end the run before it";
+w = br.Warnings(:);
+held = w(startsWith(w, ["the run stopped: " "the step became too small because"]) ...
+    | (startsWith(w, "the point on the bound ") & contains(w, "could not be computed")));
+if ~isempty(held)
+    why = strjoin(regexprep(held, "^(the run stopped: )?(bad problem: )?", ""), "; ");
+elseif br.Stop == "StepTooSmall"
+    why = "the model may stop being defined there, or lower Hmin or raise TolF under More";
+elseif br.Stop == "Singular"
+    why = "the model may not be defined past it, or two branches may meet there";
+else
+    why = "an error ended it; set From and To to end the run before it";
 end
 text = "The run stopped near " + at + ": " + why + ".";
 end

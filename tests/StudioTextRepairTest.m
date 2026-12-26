@@ -97,6 +97,35 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             end
         end
 
+        % ---- why a run stopped, said once ----
+
+        function aStepThatGotTooSmallIsNotGuessedAt(testCase)
+            st = testCase.open("par al=9e5, c=1e6" + newline + "x'=al+1e-30*sqrt(c-al)-x");
+            r = st.Runner;
+            r.setState(9e5);
+            r.setBounds([0 2e6]);
+            r.setMore("H0 = 1e3, Hmax = 1e5");
+            testCase.startButton(st);
+            testCase.assertEqual(r.Branches{1}.Stop, "StepTooSmall");
+            testCase.verifySubstring(st.Status, "The run stopped near al = ");
+            testCase.verifyEqual(count(st.Status, "not a finite number"), 1, st.Status);
+            testCase.verifyFalse(contains(st.Status, "may stop being defined"), st.Status);
+        end
+
+        function theEndWarningDoesNotAskForMoreOfWhatRanOut(testCase)
+            br = struct("Stop", "Error", "Warnings", ...
+                "the run stopped: bad problem: not enough memory to keep more points; ask for fewer steps");
+            was = warning("error", "phasecont:continuation:checkBranch");
+            testCase.addTeardown(@() warning(was));
+            try
+                phasecont.internal.warnEnd({br}, false);
+                testCase.verifyFail("no warning");
+            catch err
+                testCase.verifySubstring(err.message, "(br.Stop = ""Error""): not enough memory");
+                testCase.verifyFalse(contains(err.message, "Hmax"), err.message);
+            end
+        end
+
     end
 
     methods

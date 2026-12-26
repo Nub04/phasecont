@@ -55,9 +55,14 @@ for b = 1:numel(branches)
             if isempty(why)
                 why = stopped + "an error ended it";
             end
+            why = regexprep(extractAfter(why(1), stopped), "^bad problem: ", "");
+            todo = ". Look at its last points, or run again with a smaller Hmax.";
+            if startsWith(why, ["not enough memory" "recursion limit"])
+                % Shorter steps need more of both.
+                todo = ". Look at its last points.";
+            end
             parts(end+1) = "The branch stopped early (br.Stop = ""Error""): " ...
-                + extractAfter(why(1), stopped) + ". Look at its last points, " ...
-                + "or run again with a smaller Hmax."; %#ok<AGROW>
+                + why + todo; %#ok<AGROW>
     end
     found = br.Warnings(~startsWith(br.Warnings, ...
         ["the start is not a Hopf point to 1e-6" "Lyapunov is not set" stopped]));
