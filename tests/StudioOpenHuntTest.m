@@ -449,6 +449,8 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
             testCase.addTeardown(@() delete(m));
             st = testCase.window();
             p = st.openEdited(m, true);
+            % A map opened in the window draws a run of its own at once.
+            p.clear();
             p.setT(30);
             testCase.push(st, "pc-run-initial");
             tabs = findobj(st.Figure, "Type", "uitabgroup");
