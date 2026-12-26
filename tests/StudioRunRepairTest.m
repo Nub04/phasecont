@@ -174,15 +174,15 @@ classdef StudioRunRepairTest < matlab.unittest.TestCase
 
         % ---- clicks on the diagram ----
 
-        function aDiagramClickSaysWhatItRemoved(testCase)
+        function aDiagramClickSaysWhatItComputedAgain(testCase)
             st = testCase.hopfBranch();
             r = st.Runner;
             st.Plane.addTrajectory(0.1, 0.1);
             r.pickSpecial(1, testCase.special(r, 1, "H"));
             testCase.verifySubstring(st.Status, ...
-                "Removed 1 trajectory or equilibrium computed with the old values.");
+                "Computed 1 trajectory again.");
             r.pickSpecial(1, testCase.special(r, 1, "H"));
-            testCase.verifyFalse(contains(st.Status, "Removed"), st.Status);
+            testCase.verifyFalse(contains(st.Status, "again."), st.Status);
         end
 
         function aDiagramClickKeepsTheZoom(testCase)

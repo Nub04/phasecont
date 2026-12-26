@@ -85,8 +85,9 @@ classdef RunPanel < handle
     %   says so.
     %   Clicking a point sets every parameter in the plane to its values at
     %   that point (the free ones and the others of the branch; the status
-    %   names the others that changed), sets the slice to its state and marks
-    %   the state in the plane (a cycle is drawn). Clicking a labeled point
+    %   names the others that changed), sets the slice to its state, marks
+    %   the state in the plane (a cycle is drawn) and computes the runs and
+    %   points of the plane again. Clicking a labeled point
     %   also makes it the seed of the next run, says in words what it is and
     %   offers the types that start there (LP: LP; H: LC and H;
     %   LPC: LPC; PD: PD and LC; NS: NS; a map PD: PD and EP; where two points
@@ -3802,7 +3803,7 @@ classdef RunPanel < handle
             plane = obj.Studio.Plane;
             % A zoom of the diagram stays over a click.
             zoomed = obj.userLimits();
-            removed = 0;
+            moved = false;
             obj.PickedBranch = hit.Branch;
             n = numel(obj.Model.Variables);
             special = hit.Special > 0;
@@ -3858,9 +3859,7 @@ classdef RunPanel < handle
                 also = compose("%s = %.6g", names(other), pv(other));
                 obj.Flags = bitor(obj.Flags, obj.PickBit);
                 done = onCleanup(@() obj.pickDone());
-                had = plane.userRunCount();
-                plane.moveTo(names.', pv.', u, orbit);
-                removed = had - plane.userRunCount();
+                moved = plane.moveKeepingRuns(names.', pv.', u, orbit);
                 clear done
             end
             msg = strjoin(compose("%s = %.6g", br.Free(:), values(:)), ", ") + ".";
@@ -4031,15 +4030,18 @@ classdef RunPanel < handle
             obj.redrawSeed(zoomed);
             obj.Studio.show("Run");
             % The line of the window replaced the plane's own note.
-            if removed == 1
-                msg = msg + " Removed 1 trajectory or equilibrium computed with the old values.";
-            elseif removed > 1
-                msg = msg + sprintf(" Removed %d trajectories and equilibria computed with the old values.", removed);
-            end
             if ~isempty(plane) && isvalid(plane)
                 msg = msg + plane.outsideNote();
             end
             obj.setStatus(msg);
+            if moved
+                % After the status: a run polls, so a later click can come
+                % in meanwhile, and its status stays.
+                note = plane.computeAgain();
+                if note ~= "" && isvalid(obj)
+                    obj.setStatus(msg + note);
+                end
+            end
         end
 
         function text = cycleFacts(obj, br, k, orbit)

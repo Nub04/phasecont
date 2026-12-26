@@ -6429,8 +6429,8 @@ classdef PhasePlane < handle
 
         function tf = startShows(app, w)
             % True when the initial values of the model, where the opening
-            % run starts, lie in the window W. They need no run: Clear and
-            % a diagram click remove it.
+            % run starts, lie in the window W. They need no run: Clear
+            % removes it.
             idx = app.plottedIndices();
             if app.oneAxis()
                 idx = app.XIndex;
@@ -7236,6 +7236,33 @@ classdef PhasePlane < handle
             if ~isempty(ax)
                 app.startPan(ax);
             end
+        end
+
+        function moved = moveKeepingRuns(app, name, value, u, orbit)
+            % moveTo for a click on the diagram of Studio, which keeps the
+            % runs and points of the plane: computeAgain then computes them
+            % with the new values, as after a slider step. MOVED is true when
+            % a parameter changed.
+            items = app.Items;
+            was = app.Params;
+            app.moveTo(name, value, u, orbit);
+            app.Items = items;
+            moved = ~isequal(was, app.Params);
+            app.redrawItems();
+        end
+
+        function text = computeAgain(app)
+            % The runs and points of the plane, computed with the values of
+            % now; TEXT says it, and is "" when something else changed the
+            % plane meanwhile.
+            text = "";
+            res = app.rerunItems(true);
+            if res.Stale
+                return
+            end
+            app.redrawItems();
+            app.checkOrbits(false);
+            text = app.rerunText(res);
         end
 
         function color = runColor(app, tr)

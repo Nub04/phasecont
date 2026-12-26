@@ -195,6 +195,31 @@ classdef StudioHandRunTest < matlab.unittest.TestCase
                 testCase.verifySubstring(tip, "characteristic roots");
             end
         end
+
+        function aClickOnTheDiagramComputesTheRunsAgain(testCase)
+            st = testCase.hopfDiagram();
+            r = st.Runner;
+            p = st.Plane;
+            p.addTrajectory(0.5, 0.5);
+            p.addTrajectory(-0.5, 0.2);
+            n = numel(p.Items);
+            testCase.assertGreaterThanOrEqual(n, 2);
+            old = testCase.trajectories(p);
+            [b, j] = testCase.special(r, "H");
+            testCase.assertNotEqual(p.Params(1), r.Branches{b}.Specials(j).P(1));
+            r.pickSpecial(b, j);
+            new = testCase.trajectories(p);
+            testCase.assertNumElements(new, numel(old));
+            testCase.verifyEqual(new{end}.X0, old{end}.X0);
+            testCase.verifyNotEqual(new{end}.X(end, :), old{end}.X(end, :));
+            testCase.verifyNumElements(findobj(p.Axes, "Tag", "pc-trajectory"), numel(new));
+            testCase.verifySubstring(st.Status, "again.");
+            testCase.verifyFalse(contains(st.Status, "Removed"), st.Status);
+            % The same point once more: nothing to compute.
+            r.pickSpecial(b, j);
+            testCase.verifyFalse(contains(st.Status, "again."), st.Status);
+            testCase.verifyNumElements(testCase.trajectories(p), numel(new));
+        end
     end
 
     methods
