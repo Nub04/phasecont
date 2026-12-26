@@ -1379,6 +1379,15 @@ fn iterated_residual(apart: &[C], m: usize, z: C, size: f64) -> Option<f64> {
     })
 }
 
+/// [`eigenvalues`] of a part of the split-off block. A unit test makes it fail.
+fn block_eigenvalues(columns: &[f64], m: usize) -> Result<Vec<(f64, f64)>, LinalgError> {
+    #[cfg(test)]
+    if tests::BLOCK_FAILS.get() {
+        return Err(LinalgError::NoConvergence);
+    }
+    eigenvalues(columns, m)
+}
+
 /// The eigenvalues of `u.block` with `Re >= re_min`, as roots.
 fn block_roots(u: &Unread, re_min: f64) -> Result<Vec<CharRoot>, EngineError> {
     let k = u.free.len();
@@ -1415,7 +1424,7 @@ fn block_roots(u: &Unread, re_min: f64) -> Result<Vec<CharRoot>, EngineError> {
         let columns: Vec<f64> = (0..m * m).map(|x| b[(x % m) * m + x / m]).collect();
         // The problem is real: one residual serves a pair, and none is formed for a root
         // that is not asked for.
-        for (re, im) in eigenvalues(&columns, m)? {
+        for (re, im) in block_eigenvalues(&columns, m)? {
             if im < 0.0 || re < re_min {
                 continue;
             }
@@ -1447,7 +1456,7 @@ fn transposed(p: &LinearDde) -> LinearDde {
 /// Splits off the roots that no delayed term reads, from the columns and then from the rows,
 /// until neither has one (SPEC section 8c, "Roots that no delayed term reads"): `det Delta` of
 /// `p` is `prod (lambda - mu)` over these roots `mu` times `det Delta` of the smaller system.
-/// `None` when there is no such root.
+/// `None` when there is no such root, and when the roots of a part of `Lambda` cannot be computed.
 fn split_unread(
     p: &LinearDde,
     re_min: f64,
@@ -1462,7 +1471,12 @@ fn split_unread(
         let turned = rows.then(|| transposed(current));
         let q = turned.as_ref().unwrap_or(current);
         if let Some(u) = unread(q) {
-            roots.extend(block_roots(&u, re_min)?);
+            // Where the roots of the part cannot be computed, nothing is split off, and the whole
+            // model is searched.
+            let Ok(part) = block_roots(&u, re_min) else {
+                return Ok(None);
+            };
+            roots.extend(part);
             let smaller = LinearDde {
                 dim: u.pivot.len(),
                 a0: quotient(&q.a0, q.dim, &u),
@@ -2139,6 +2153,8 @@ fn winding_count(p: &LinearDde, sigma: f64, bound: f64, tau_max: f64) -> Option<
 mod tests {
     use super::*;
 
+    thread_local!(pub(super) static BLOCK_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
     /// `x' = A_0 x` with the pair `+-i omega`, written as in the HH floor test.
     fn pair(omega: f64) -> LinearDde {
         LinearDde {
@@ -2268,5 +2284,29 @@ mod tests {
                 .any(|(start, ..)| (*start - C::new(-2.0, 0.0)).abs() <= 1e-12),
             "no start at -2"
         );
+    }
+
+    // `x_0' = -x_0 + x_0(t - 1) / 2`, and two states that nothing delayed reads with the roots
+    // `-2 +- i`.
+    #[test]
+    fn the_whole_model_is_searched_where_a_split_off_block_has_no_eigenvalues() {
+        let p = LinearDde {
+            dim: 3,
+            a0: vec![-1.0, 0.0, 0.0, 0.0, -2.0, 1.0, 0.0, -1.0, -2.0],
+            delays: vec![(1.0, vec![0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])],
+        };
+        let o = RootOptions {
+            n: 20,
+            re_min: -3.0,
+        };
+        let split = characteristic_roots(&p, &o).unwrap();
+        BLOCK_FAILS.set(true);
+        let whole = characteristic_roots(&p, &o);
+        BLOCK_FAILS.set(false);
+        let whole = whole.unwrap();
+        assert_eq!(whole.roots.len(), split.roots.len(), "{:?}", whole.roots);
+        for (x, y) in whole.roots.iter().zip(&split.roots) {
+            assert!((x.re - y.re).hypot(x.im - y.im) <= 1e-12, "{x:?} {y:?}");
+        }
     }
 }
