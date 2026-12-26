@@ -188,9 +188,6 @@ fn what_xppaut_reads_as_zero_stays_an_error() {
         "2)",
         "(2",
         "!1",
-        "2[j]",
-        "[j][j]",
-        "[j]0",
         "x[1..2]",
         "2;3",
         "{2}",
@@ -282,4 +279,44 @@ fn a_long_formula_loads_on_a_small_stack() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+/// XPPAUT 8.5.2 puts the number of an index into the text and reads `e` after a number as a
+/// power of ten, so each of these is a number there and no product: `2[j]` is 21 at j = 1,
+/// `[j]0` is 10, `2e` is 2 and `2e+[j]` is 20 (measured 2026-12-25). The message must not
+/// say that XPPAUT starts at 0, nor advise a `*` that gives another value.
+#[test]
+fn a_number_that_xppaut_reads_across_two_parts_is_named_as_that() {
+    for (value, form) in [
+        ("2[j]", "2[j]"),
+        ("2 [j]", "2 [j]"),
+        ("2[j]+1", "2[j]"),
+        ("1.5[j]", "1.5[j]"),
+        ("1.[j]", "1.[j]"),
+        ("[j]0", "[j]0"),
+        ("2*[j]0", "[j]0"),
+        ("[j].5", "[j].5"),
+        ("[j][j]", "[j][j]"),
+        ("[j] [j]", "[j] [j]"),
+        ("2e", "2e"),
+        ("1+2e*3", "2e"),
+        ("2e+[j]", "2e"),
+        ("2e[j]", "2e[j]"),
+        ("2E[j+1]", "2E[j+1]"),
+        ("[j]e2", "[j]e2"),
+        ("5*[j] 2", "[j] 2"),
+    ] {
+        let e = refusal(value);
+        assert!(e.starts_with("ODE0023 "), "{value}: {e}");
+        assert!(e.contains(&format!("`{form}`")), "{value}: {e}");
+        assert!(e.contains("as one number"), "{value}: {e}");
+        assert!(!e.contains("at 0"), "{value}: {e}");
+        assert!(!e.contains("missing operator"), "{value}: {e}");
+        assert_eq!(e.lines().count(), 1, "{value}: {e}");
+    }
+    // A number written with an exponent, and a name after a number that is no exponent.
+    assert_eq!(starts(&model("x[1..3](0)=2e1+[j]")), [21.0, 22.0, 23.0]);
+    for value in ["2eta", "2exp(1)", "[j]exp(1)", "2pi"] {
+        assert!(!refusal(value).contains("as one number"), "{value}");
+    }
 }

@@ -1498,11 +1498,69 @@ impl StmtParser<'_> {
         }
     }
 
+    /// The first place on this line where XPPAUT 8.5.2 reads one number across two parts of
+    /// a start value: it puts the number of an index into the text, so `2[j]` is 21 at
+    /// j = 1, and reads an `e` after a number as a power of ten, so `2e` is 2.
+    fn joined_number(&self) -> Option<Span> {
+        let line = self.tokens.get(self.pos..self.line_end(self.pos))?;
+        let exponent = |t: &Token| {
+            let mut text = self.src(t.span).bytes();
+            t.kind == TokenKind::Name
+                && matches!(text.next(), Some(b'e' | b'E'))
+                && text.all(|b| b.is_ascii_digit())
+        };
+        let mut open = None;
+        for (i, pair) in line.windows(2).enumerate() {
+            let [a, b] = pair else { continue };
+            if a.kind == TokenKind::LBracket {
+                open = Some(a.span.start());
+            }
+            let joined = match a.kind {
+                TokenKind::Num => b.kind == TokenKind::LBracket || exponent(b),
+                TokenKind::RBracket => {
+                    matches!(b.kind, TokenKind::LBracket | TokenKind::Num) || exponent(b)
+                }
+                _ => false,
+            };
+            if !joined {
+                continue;
+            }
+            // The index form that follows, also after an `e` as in `2e[j]`.
+            let index = [i + 1, i + 2]
+                .into_iter()
+                .find(|&k| line.get(k).is_some_and(|t| t.kind == TokenKind::LBracket));
+            let last = index
+                .and_then(|k| line[k..].iter().find(|t| t.kind == TokenKind::RBracket))
+                .unwrap_or(b);
+            let start = match a.kind {
+                TokenKind::RBracket => open.unwrap_or(a.span.start()),
+                _ => a.span.start(),
+            };
+            return Some(self.span(start, last.span.end()));
+        }
+        None
+    }
+
     /// The value of an array line that is not one number: a formula of numbers and `[j]`,
     /// which XPPAUT 8.5.2 works out for each element. A formula that is one signed number
     /// or index form, such as `- 2`, is kept as that.
     fn array_formula(&mut self) -> Value {
         let start = self.span_at(0).start();
+        if let Some(at) = self.joined_number() {
+            while !ends_line(self.kind(0)) {
+                self.advance();
+            }
+            let message = format!(
+                "XPPAUT 8.5.2 puts the number of `[j]` into the text and reads `e` after a \
+                 number as a power of ten, so it reads `{}` as one number and not as a \
+                 product (`2[j]` is 21 at j = 1, `2e` is 2); write the number, or put an \
+                 operator between the parts",
+                self.quote(at)
+            );
+            let span = self.span(start, self.prev_end(start));
+            self.report(BAD_VALUE, at, message, None);
+            return Value::Error { span };
+        }
         let before = self.diags.len();
         let expr = self.expr();
         let whole = ends_line(self.kind(0));

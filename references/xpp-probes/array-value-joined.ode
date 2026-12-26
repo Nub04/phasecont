@@ -1,0 +1,20 @@
+# array-value-joined: Which numbers does XPPAUT read across two parts of a value on an array line? Measured on XPPAUT 8.5.2.
+# xpp: v1=21 v2=20 v3=33 v4=2 v5=200000 v6=600
+# pc: ODE0023
+# states: 6
+# ruling: XPPAUT puts the number of an index into the text and reads e after a number as a power of ten. PhaseCont refuses the lines (language.md, Values).
+x[1..6]'=0
+x[1..1](0)=2[j]
+x[2..2](0)=[j]0
+x[3..3](0)=[j][j]
+x[4..4](0)=2e
+x[5..5](0)=2e+[j]
+x[6..6](0)=[j]e2
+aux v1=x1
+aux v2=x2
+aux v3=x3
+aux v4=x4
+aux v5=x5
+aux v6=x6
+@ total=0,dt=1
+done
