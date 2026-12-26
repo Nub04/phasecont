@@ -352,6 +352,9 @@ classdef PhasePlane < handle
         View (1,1) string = "ode"
         % True while the axes are set up for the 3D view.
         Shown3D (1,1) logical = false
+        % The z variable and the range of the first 3D view (firstThreeD),
+        % which Reset gives again; no variable before that view.
+        First3D struct = struct("Index", 0, "Range", [0 0])
         % A button press in the 3D view under way (startTurn): a click is a
         % press and a release that stay put, and a drag turns the view.
         Turn = []
@@ -3194,6 +3197,7 @@ classdef PhasePlane < handle
             if ~isequal(r, app.ZWindow)
                 app.setZWindow(r);
             end
+            app.First3D = struct("Index", app.ZIndex, "Range", app.ZWindow);
         end
 
         function Q = axisRows(app, states)
@@ -6589,6 +6593,9 @@ classdef PhasePlane < handle
             app.noteLineRange();
             if app.ZIndex > 0
                 app.ZWindow = app.defaultZWindow(app.ZIndex);
+                if app.First3D.Index == app.ZIndex
+                    app.ZWindow = app.First3D.Range;
+                end
             end
             app.EquilibriaOn = app.autoApplicable();
             app.refreshControls();

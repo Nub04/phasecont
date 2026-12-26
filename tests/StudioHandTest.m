@@ -122,5 +122,19 @@ classdef StudioHandTest < matlab.unittest.TestCase
             testCase.verifyEqual(diff(p.ZWindow), now(3), RelTol = 1e-12);
         end
 
+        % ---- Reset in the 3D view ----
+
+        function resetGivesTheZRangeOfTheFirst3DView(testCase)
+            [st, p] = testCase.open(testCase.Lorenz);
+            testCase.choose(st, "3D");
+            first = p.ZWindow;
+            points = numel(p.AutoEquilibria);
+            testCase.assertEqual(points, 3);
+            testCase.push(st, "pc-btn-reset");
+            testCase.verifyEqual(p.ZWindow, first);
+            testCase.verifyEqual(p.Axes.ZLim, first);
+            testCase.verifyNumElements(p.AutoEquilibria, points);
+        end
+
     end
 end
