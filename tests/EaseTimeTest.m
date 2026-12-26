@@ -126,5 +126,34 @@ classdef EaseTimeTest < matlab.unittest.TestCase
             testCase.showTime(st);
             testCase.verifyEqual(testCase.periodText(st), "");
         end
+
+        % ---- the lines at the equilibria ----
+
+        function oneVariableShowsItsEquilibria(testCase)
+            [st, p] = testCase.open(testCase.Cubic);
+            p.setWindow([-2 2 -2 2]);
+            testCase.showTime(st);
+            h = findobj(st.Figure, "Tag", "pc-time-equilibrium");
+            testCase.assertNumElements(h, 3);
+            values = arrayfun(@(l) l.Value, h);
+            testCase.verifyEqual(sort(values(:)).', [-1 0 1], AbsTol = 1e-8);
+            for k = 1:3
+                stable = abs(h(k).Value) > 0.5;
+                testCase.verifyEqual(string(h(k).LineStyle), ...
+                    string(subsref(["--" "-"], substruct("()", {1 + stable}))));
+            end
+            % A new search moves them.
+            p.setWindow([0.5 1.5 -1 1]);
+            h = findobj(st.Figure, "Tag", "pc-time-equilibrium");
+            testCase.assertNumElements(h, 1);
+            testCase.verifyEqual(h.Value, 1, AbsTol = 1e-8);
+        end
+
+        function twoVariablesShowNoEquilibriumLine(testCase)
+            [st, p] = testCase.open(testCase.Center);
+            p.addTrajectory(1, 0);
+            testCase.showTime(st);
+            testCase.verifyEmpty(findobj(st.Figure, "Tag", "pc-time-equilibrium"));
+        end
     end
 end

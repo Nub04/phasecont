@@ -12,7 +12,9 @@ classdef TimeView < handle
     % UserData), pc-time-stop (the end of a run that stopped early),
     % pc-time-key (the lines of the legend), pc-time-empty and
     % pc-time-period (the line under the plot with the period of the last
-    % run of an ODE with two or more variables).
+    % run of an ODE with two or more variables). pc-time-equilibrium is a
+    % line at a marked equilibrium of a one-variable model, solid when it is
+    % stable and dashed when it is not.
 
     properties (Constant, Access = private)
         % With two or more runs the variables differ by these.
@@ -135,6 +137,7 @@ classdef TimeView < handle
             for ax = reshape(findobj(fig, "Type", "axes"), 1, [])
                 set(findobj(ax, "Tag", "pc-time-key", "-and", "UserData", true), ...
                     "Color", ax.XColor);
+                set(findobj(ax, "Tag", "pc-time-equilibrium"), "Color", ax.XColor);
             end
         end
     end
@@ -194,6 +197,22 @@ classdef TimeView < handle
                 label.Text = 'Last run: no period found (it does not close on itself).';
                 label.Tooltip = ['A period shows when the run comes back to its last point. ' ...
                     'A larger T lets it settle first.'];
+            end
+        end
+
+        function drawEquilibria(obj)
+            % A line at each marked equilibrium (fixed point) of a
+            % one-variable model, solid when it is stable and dashed when it
+            % is not, as the plane marks them.
+            [values, stable] = obj.Plane.lineEquilibria();
+            ax = obj.Ui.Axes;
+            styles = ["--" "-"];
+            words = ["unstable" "stable"];
+            for k = 1:numel(values)
+                h = yline(ax, values(k), styles(1 + stable(k)), words(1 + stable(k)), ...
+                    Color = ax.XColor, LineWidth = 0.75, Interpreter = "none", ...
+                    LabelHorizontalAlignment = "right", Tag = "pc-time-equilibrium");
+                h.PickableParts = "none";
             end
         end
 
@@ -274,7 +293,7 @@ classdef TimeView < handle
             end
             chosen = string(list.Value);
             at = find(ismember(vars, chosen));
-            delete(findobj(ax, "-regexp", "Tag", "^pc-time-(series|stop|empty)$"));
+            delete(findobj(ax, "-regexp", "Tag", "^pc-time-(series|stop|empty|equilibrium)$"));
             runs = p.Items(cellfun(@(c) isa(c, "phasecont.Trajectory"), p.Items));
             % With two or more runs the color says which run, the line
             % style which variable.
@@ -335,6 +354,7 @@ classdef TimeView < handle
                     end
                 end
             end
+            obj.drawEquilibria();
             obj.Stopped = 0;
             limits = obj.cutLimits(runs, at);
             if ~isempty(limits)

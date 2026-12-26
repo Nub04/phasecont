@@ -3433,6 +3433,10 @@ classdef PhasePlane < handle
             if line ~= "" && ~contains(app.Status, line)
                 app.setStatus(strtrim(app.Status + " " + line));
             end
+            % The Time tab of a one-variable model has a line at each one.
+            if any(app.View == ["line" "cobweb"]) && ~app.Held
+                app.timeChanged();
+            end
         end
 
         function [pts, noStart] = searchEquilibria(app)
@@ -8305,6 +8309,28 @@ classdef PhasePlane < handle
                 app.Generation = generation;
             end
             app.redrawItems();
+        end
+
+        function [values, stable] = lineEquilibria(app)
+            % The values of the marked equilibria (fixed points) of a
+            % one-variable model and which of them are stable, for the Time
+            % tab. None when they are not isolated points.
+            values = zeros(1, 0);
+            stable = false(1, 0);
+            if ~any(app.View == ["line" "cobweb"]) || ~app.Model.Autonomous ...
+                    || app.notIsolated()
+                return
+            end
+            clicked = app.Items(cellfun(@(c) isa(c, "phasecont.Point"), app.Items));
+            for c = [num2cell(app.AutoEquilibria), clicked]
+                pt = c{1};
+                yes = app.stableOf(pt);
+                if isempty(yes) || any(abs(values - pt.U(1)) <= 1e4 * app.roundingLevel())
+                    continue
+                end
+                values(end+1) = pt.U(1); %#ok<AGROW>
+                stable(end+1) = yes; %#ok<AGROW>
+            end
         end
 
         function runs = ownRuns(app)
