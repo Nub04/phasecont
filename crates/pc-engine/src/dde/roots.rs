@@ -516,9 +516,12 @@ fn refine(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64)> 
     refine_marked(p, norms, start).map(|(lam, rho, _)| (lam, rho))
 }
 
+/// What [`refine_marked`] gives.
+type Refined = Option<(C, f64, bool)>;
+
 /// [`refine`] with a flag that says that the root is an earlier iterate of a run that ended
 /// above the bound.
-fn refine_marked(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64, bool)> {
+fn refine_marked(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Refined {
     let (mut best, mut second) = (None, None);
     match last_iterate(p, norms, start, &mut best, &mut second) {
         Some((lam, rho)) if rho <= RESIDUAL_BOUND => Some((lam, rho, false)),
@@ -922,7 +925,12 @@ fn zero_at(p: &LinearDde, norms: &(f64, Vec<f64>), lam: C, rho: f64, tau_max: f6
 /// entry, and one fast state would make `r` as wide as the distance between slow roots. The
 /// zeros are counted on two circles about the group; when the two counts differ or cannot
 /// be made, the group stays as it is.
-fn count_multiple(p: &LinearDde, kept: &mut [Kept], floor: f64, tau_max: f64) {
+///
+/// The first `frozen` roots stay as they are; with `frozen > 0` the others are those of the
+/// further starts ([`search_roots`]), and they add only what the circles count: in a group with
+/// frozen roots the zeros that those do not list, and else that number, or the best root once
+/// where no count can be made.
+fn count_multiple(p: &LinearDde, kept: &mut [Kept], frozen: usize, floor: f64, tau_max: f64) {
     let near = floor.min(1.0 / tau_max);
     let radius = |k: &Kept| (MULTIPLE_TOL * (near + k.root.abs())).max(2.0 * k.spread);
     let distance = |a: C, b: C| (a - b).abs().min((a - b.conj()).abs());
@@ -945,7 +953,11 @@ fn count_multiple(p: &LinearDde, kept: &mut [Kept], floor: f64, tau_max: f64) {
             }
             at += 1;
         }
-        // `kept` is sorted by residual, so the first of the group is its best root.
+        if frozen > 0 && group.iter().all(|&i| i < frozen) {
+            continue;
+        }
+        // `kept` is sorted by residual, so the first of the group is its best root; a frozen one
+        // comes before the others.
         let best = &kept[first];
         let r = radius(best);
         // The circle of a group at the real axis holds the conjugates as well.
@@ -983,22 +995,39 @@ fn count_multiple(p: &LinearDde, kept: &mut [Kept], floor: f64, tau_max: f64) {
         let budget = (CIRCLE_SAMPLES + CIRCLE_SAMPLES_PER_COPY * reached)
             .min(usize::try_from(CIRCLE_WORK / (p.dim as u64).pow(3)).unwrap_or(usize::MAX));
         let count = |margin: f64| circle_count(p, centre, (extent + margin).min(halfway), budget);
-        let Some(zeros) = count(0.5 * r) else {
-            continue;
+        let held: usize = group
+            .iter()
+            .filter(|&&i| i < frozen)
+            .map(|&i| kept[i].times * copies(&kept[i]))
+            .sum();
+        // The copies to hand out, to the roots of the group that are not frozen.
+        let mut left = if frozen == 0 {
+            let Some(zeros) = count(0.5 * r) else {
+                continue;
+            };
+            let number = zeros.min(reached);
+            if number == 0 || number == listed || count(r) != Some(zeros) {
+                continue;
+            }
+            number
+        } else {
+            let zeros = count(0.5 * r).filter(|&zeros| count(r) == Some(zeros));
+            match zeros {
+                Some(zeros) => zeros.min(reached).saturating_sub(held),
+                None if held == 0 => copies(best),
+                None => 0,
+            }
         };
-        let number = zeros.min(reached);
-        if number == 0 || number == listed || count(r) != Some(zeros) {
-            continue;
-        }
         // One copy of every root first, in the order of the residuals, then the rest. A
         // root that gets none is a second copy of a zero that another one stands for.
-        let mut left = number;
         let mut given = vec![0_usize; group.len()];
         for round in 0.. {
             let mut any = false;
             for (g, &i) in group.iter().enumerate() {
                 let cost = copies(&kept[i]);
-                let wants = if round == 0 {
+                let wants = if i < frozen {
+                    false
+                } else if round == 0 {
                     true
                 } else {
                     given[g] > 0 && given[g] < kept[i].landed
@@ -1015,7 +1044,7 @@ fn count_multiple(p: &LinearDde, kept: &mut [Kept], floor: f64, tau_max: f64) {
         }
         // An odd count at the real axis is a real root: a copy that no pair can take goes
         // to the first real root of the group, or makes the best one real.
-        if left > 0 && axis {
+        if left > 0 && axis && frozen == 0 {
             let g = group.iter().position(|&i| !kept[i].pair).unwrap_or(0);
             let k = &mut kept[group[g]];
             if k.pair {
@@ -1025,7 +1054,9 @@ fn count_multiple(p: &LinearDde, kept: &mut [Kept], floor: f64, tau_max: f64) {
             given[g] += left;
         }
         for (g, &i) in group.iter().enumerate() {
-            kept[i].times = given[g];
+            if i >= frozen {
+                kept[i].times = given[g];
+            }
         }
     }
 }
@@ -1451,11 +1482,144 @@ fn split_unread(
     Ok(rest.map(|q| (q, roots)))
 }
 
+/// The eigenvalues of `A_n`, and its nodes; where the delays are too short to count beside the
+/// rates of the model, those of the equation without them, and no nodes.
+#[allow(clippy::type_complexity)]
+fn matrix_eigenvalues(
+    p: &LinearDde,
+    read: &[usize],
+    n: usize,
+    tau_max: f64,
+) -> Result<(Vec<(f64, f64)>, Option<Nodes>), EngineError> {
+    if root_bound(p) * tau_max < NO_DELAY {
+        // The rounding of the pseudospectral matrix, of size 1/tau_max, would hide the
+        // roots, which are those of the equation without delays.
+        pc_linalg::room(p.dim, p.dim)?;
+        return Ok((eigenvalues(&without_delays(p), p.dim)?, None));
+    }
+    // Each large matrix is asked for right before it is made: `vec!` ends the process
+    // where the memory does not give it. The first one is held beside the second.
+    pc_linalg::room(n + 1, n + 1)?;
+    let nodes = Nodes::chebyshev(n, tau_max);
+    let order = p.dim + read.len() * n;
+    pc_linalg::room(order, order)?;
+    let ev = eigenvalues(&assemble(p, read, &nodes, n), order)?;
+    Ok((ev, Some(nodes)))
+}
+
+/// Further starts for the smaller system that [`split_unread`] leaves of a model: each as the
+/// eigenvalue of the whole model's `A_n` it comes from, the value to start from (both in the
+/// upper half plane) and how often the eigenvalue stands in that spectrum. `read` are the
+/// [`delayed_states`] of the whole model and `taken` the roots split off.
+///
+/// The value to start from is where Newton's method on the whole model ends from the
+/// eigenvalue, where that is a root right of `re_min`. An eigenvalue that is one of `taken`
+/// within the tolerance that joins roots is the value itself: on the whole model the run would
+/// end at that root, which is listed, and it is the costly run in a large model of which much
+/// is split off. None where the eigenvalues cannot be computed, as the list stands without
+/// them.
+fn further_starts(
+    p: &LinearDde,
+    read: &[usize],
+    o: &RootOptions,
+    taken: &[CharRoot],
+) -> Vec<(C, C, usize)> {
+    let scaled = scaled_copy(p, BADLY_SCALED);
+    let p = scaled.as_ref().map_or(p, |(p, _)| p);
+    let tau_max = p.delays.iter().fold(0.0_f64, |m, (t, _)| m.max(*t));
+    let norms = frobenius_norms(p);
+    let floor = tolerance_floor(&norms);
+    let slack = START_SLACK * (floor + o.re_min.abs());
+    let Ok((ev, nodes)) = matrix_eigenvalues(p, read, o.n, tau_max) else {
+        return Vec::new();
+    };
+    let copies = p.dim - read.len();
+    let rest = nodes
+        .filter(|_| copies > 0)
+        .and_then(|nodes| {
+            pc_linalg::room(o.n, o.n).ok()?;
+            eigenvalues(&node_matrix(&nodes, o.n), o.n).ok()
+        })
+        .unwrap_or_default();
+    let ones = ev.iter().map(|&e| (e, 1));
+    ones.chain(rest.iter().map(|&e| (e, copies)))
+        .filter(|&((re, im), _)| im >= 0.0 && re >= o.re_min - slack)
+        .filter_map(|((re, im), weight)| {
+            let start = C::new(re, im);
+            let split_off = |r: &CharRoot| {
+                let root = C::new(r.re, r.im);
+                (start - root).abs() <= DEDUPE_TOL * (floor + root.abs())
+            };
+            if taken.iter().any(split_off) {
+                return Some((start, start, weight));
+            }
+            let (lam, rho, _) = refine_marked(p, &norms, start)?;
+            let lam = if lam.im < 0.0 { lam.conj() } else { lam };
+            (rho <= RESIDUAL_BOUND && lam.re >= o.re_min).then_some((start, lam, weight))
+        })
+        .collect()
+}
+
+/// Newton's method from `start`, and its result where that is a root (or an iterate of a run
+/// that did not settle, at a double one): the residual is at most the bound, and `det Delta`
+/// has a zero there. A value left of `re_min` is not asked for that.
+fn accepted(
+    p: &LinearDde,
+    norms: &(f64, Vec<f64>),
+    start: C,
+    re_min: f64,
+    floor: f64,
+    tau_max: f64,
+) -> Option<(C, f64, bool)> {
+    refine_marked(p, norms, start).filter(|&(lam, rho, earlier)| {
+        rho <= RESIDUAL_BOUND
+            && (!earlier || two_zeros_at(p, lam, floor, tau_max))
+            && (lam.re < re_min || zero_at(p, norms, lam, rho, tau_max))
+    })
+}
+
+/// Adds the root `lam` of the run from `start`, which stands `weight` times in the spectrum,
+/// to `kept`, or counts it for the root of `kept[from..]` that it is.
+fn keep(kept: &mut Vec<Kept>, from: usize, lam: C, rho: f64, start: C, weight: usize, floor: f64) {
+    let tol = DEDUPE_TOL * (floor + lam.abs());
+    let at = match kept[from..]
+        .iter()
+        .position(|k| (lam - k.root).abs() <= tol)
+    {
+        Some(i) => from + i,
+        None => {
+            kept.push(Kept {
+                root: lam,
+                residual: rho,
+                times: 0,
+                landed: 0,
+                spread: 0.0,
+                // A root this close to the real axis is its own conjugate within the
+                // tolerance.
+                pair: lam.im > 0.0 && 2.0 * lam.im > DEDUPE_TOL * (floor + lam.abs()),
+            });
+            kept.len() - 1
+        }
+    };
+    // The starts that end at a root bound its multiplicity. Where the zeros of
+    // `det Delta` cannot be counted, the eigenvalues that the pseudospectral matrix has
+    // near the root give it.
+    let k = &mut kept[at];
+    k.spread = k.spread.max((lam - k.root).abs());
+    let away = (start - k.root).abs();
+    // A start above the axis stands for its conjugate too.
+    let stands_for = weight * (1 + usize::from(!k.pair && start.im > 0.0));
+    k.landed += stands_for;
+    if away <= MULTIPLE_TOL * (floor + k.root.abs()) && (!k.pair || away <= k.root.im) {
+        k.times += stands_for;
+    }
+}
+
 /// Finds the characteristic roots of `p` with `Re lambda >= o.re_min` (SPEC section 8c).
 pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, EngineError> {
     let read = validate(p, o)?;
     let Some((rest, unread)) = split_unread(p, o.re_min)? else {
-        return search_roots(p, &read, o, 0);
+        return search_roots(p, &read, o, 0, &[]);
     };
     let mut set = if rest.dim == 0 {
         RootSet {
@@ -1467,7 +1631,11 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
         // The pseudospectral matrix of `p` has the eigenvalues of that of the smaller system, those
         // of the subspace and those of the node matrix once for each dimension of the subspace.
         // These stay starts, so that the smaller system is searched with the same ones.
-        search_roots(&rest, &delayed_states(&rest), o, p.dim - rest.dim)?
+        // The whole model has the same roots as the smaller system and those split off. At an
+        // `n` that is too small, Newton's method on it can end at one that it does not reach
+        // on the smaller system from any eigenvalue ([`further_starts`]).
+        let further = further_starts(p, &read, o, &unread);
+        search_roots(&rest, &delayed_states(&rest), o, p.dim - rest.dim, &further)?
     };
     set.roots.extend(unread);
     set.roots
@@ -1478,13 +1646,14 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
 /// The roots that the pseudospectral matrix and Newton's method find, for a system that
 /// [`split_unread`] has nothing more to take from. `read` are its [`delayed_states`], `split` the
 /// number of dimensions that [`split_unread`] took from the model (0 when it took none).
+/// `further` are those of [`further_starts`], which can only add roots.
 fn search_roots(
     p: &LinearDde,
     read: &[usize],
     o: &RootOptions,
     split: usize,
+    further: &[(C, C, usize)],
 ) -> Result<RootSet, EngineError> {
-    let order = p.dim + read.len() * o.n;
     let zero = |a: &[f64]| a.iter().all(|v| *v == 0.0);
     if zero(&p.a0) && p.delays.iter().all(|(_, a)| zero(a)) {
         // det Delta = lambda^d.
@@ -1508,25 +1677,13 @@ fn search_roots(
     // The starts are the eigenvalues of `A_n`, the matrix with nodes for every state: those of
     // `ev` once and those of `rest` `copies` times.
     let copies = p.dim - read.len() + split;
-    let (ev, rest) = if root_bound(p) * tau_max < NO_DELAY {
-        // The rounding of the pseudospectral matrix, of size 1/tau_max, would hide the
-        // roots, which are those of the equation without delays.
-        pc_linalg::room(p.dim, p.dim)?;
-        (eigenvalues(&without_delays(p), p.dim)?, Vec::new())
-    } else {
-        // Each large matrix is asked for right before it is made: `vec!` ends the process
-        // where the memory does not give it. The first one is held beside the second.
-        pc_linalg::room(o.n + 1, o.n + 1)?;
-        let nodes = Nodes::chebyshev(o.n, tau_max);
-        pc_linalg::room(order, order)?;
-        let ev = eigenvalues(&assemble(p, read, &nodes, o.n), order)?;
-        let rest = if copies == 0 {
-            Vec::new()
-        } else {
+    let (ev, nodes) = matrix_eigenvalues(p, read, o.n, tau_max)?;
+    let rest = match &nodes {
+        Some(nodes) if copies > 0 => {
             pc_linalg::room(o.n, o.n)?;
-            eigenvalues(&node_matrix(&nodes, o.n), o.n)?
-        };
-        (ev, rest)
+            eigenvalues(&node_matrix(nodes, o.n), o.n)?
+        }
+        _ => Vec::new(),
     };
     let slack = START_SLACK * (floor + o.re_min.abs());
     // Each root with its residual, the eigenvalue it was refined from, how often that
@@ -1538,12 +1695,8 @@ fn search_roots(
         if im < 0.0 || re < o.re_min - slack {
             continue;
         }
-        match refine_marked(p, &norms, C::new(re, im)) {
-            Some((lam, rho, earlier))
-                if rho <= RESIDUAL_BOUND
-                    && (!earlier || two_zeros_at(p, lam, floor, tau_max))
-                    && (lam.re < o.re_min || zero_at(p, &norms, lam, rho, tau_max)) =>
-            {
+        match accepted(p, &norms, C::new(re, im), o.re_min, floor, tau_max) {
+            Some((lam, rho, earlier)) => {
                 if lam.re >= o.re_min {
                     // The problem is real, so work on the upper half plane.
                     let lam = if lam.im < 0.0 { lam.conj() } else { lam };
@@ -1565,35 +1718,7 @@ fn search_roots(
     found.sort_by(|x, y| x.4.cmp(&y.4).then(x.1.total_cmp(&y.1)));
     let mut kept: Vec<Kept> = Vec::new();
     for &(lam, rho, start, weight, _) in &found {
-        let tol = DEDUPE_TOL * (floor + lam.abs());
-        let at = match kept.iter().position(|k| (lam - k.root).abs() <= tol) {
-            Some(i) => i,
-            None => {
-                kept.push(Kept {
-                    root: lam,
-                    residual: rho,
-                    times: 0,
-                    landed: 0,
-                    spread: 0.0,
-                    // A root this close to the real axis is its own conjugate within the
-                    // tolerance.
-                    pair: lam.im > 0.0 && 2.0 * lam.im > DEDUPE_TOL * (floor + lam.abs()),
-                });
-                kept.len() - 1
-            }
-        };
-        // The starts that end at a root bound its multiplicity. Where the zeros of
-        // `det Delta` cannot be counted, the eigenvalues that the pseudospectral matrix has
-        // near the root give it.
-        let k = &mut kept[at];
-        k.spread = k.spread.max((lam - k.root).abs());
-        let away = (start - k.root).abs();
-        // A start above the axis stands for its conjugate too.
-        let stands_for = weight * (1 + usize::from(!k.pair && start.im > 0.0));
-        k.landed += stands_for;
-        if away <= MULTIPLE_TOL * (floor + k.root.abs()) && (!k.pair || away <= k.root.im) {
-            k.times += stands_for;
-        }
+        keep(&mut kept, 0, lam, rho, start, weight, floor);
     }
     for k in &mut kept {
         k.times = k.times.clamp(1, p.dim * (o.n + 1));
@@ -1612,7 +1737,45 @@ fn search_roots(
             .sum();
         k.landed = k.landed.max(at_root);
     }
-    count_multiple(p, &mut kept, floor, tau_max);
+    count_multiple(p, &mut kept, 0, floor, tau_max);
+    if !further.is_empty() {
+        let listed = kept.len();
+        let mut more: Vec<(C, f64, C, usize, bool)> = Vec::new();
+        // The runs made here: those from two values that are one root end alike.
+        let mut tried: Vec<(C, Refined)> = Vec::new();
+        for &(start, via, weight) in further {
+            let tol = DEDUPE_TOL * (floor + via.abs());
+            // It is in the list already.
+            if kept[..listed].iter().any(|k| (via - k.root).abs() <= tol) {
+                continue;
+            }
+            let end = match tried.iter().find(|(v, _)| (via - *v).abs() <= tol) {
+                Some(&(_, end)) => end,
+                None => {
+                    let end = accepted(p, &norms, via, o.re_min, floor, tau_max)
+                        .filter(|(lam, ..)| lam.re >= o.re_min);
+                    tried.push((via, end));
+                    end
+                }
+            };
+            if let Some((lam, rho, earlier)) = end {
+                let lam = if lam.im < 0.0 { lam.conj() } else { lam };
+                more.push((lam, rho, start, weight, earlier));
+            }
+        }
+        more.sort_by(|x, y| x.4.cmp(&y.4).then(x.1.total_cmp(&y.1)));
+        for (lam, rho, start, weight, _) in more {
+            let tol = DEDUPE_TOL * (floor + lam.abs());
+            if !kept[..listed].iter().any(|k| (lam - k.root).abs() <= tol) {
+                keep(&mut kept, listed, lam, rho, start, weight, floor);
+            }
+        }
+        for k in &mut kept[listed..] {
+            k.times = k.times.clamp(1, p.dim * (o.n + 1));
+            k.landed = k.landed.min(p.dim * (o.n + 1));
+        }
+        count_multiple(p, &mut kept, listed, floor, tau_max);
+    }
     let mut roots = Vec::with_capacity(2 * kept.len());
     for k in kept {
         let root = CharRoot {
