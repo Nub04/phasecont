@@ -1,4 +1,4 @@
-function br = continuation(m, start, options)
+function br = continuation(m, start, extra, options)
 %CONTINUATION Follow a branch of equilibria or cycles, or a curve of special points.
 %   BR = phasecont.continuation(M, START, Free = "r") continues START along
 %   the free parameter. START is a phasecont.Point or a state vector. The
@@ -227,7 +227,8 @@ function br = continuation(m, start, options)
 %                point is accepted within 16*eps times its size.
 %     MaxNewton  most Newton iterations per step; the first point of an
 %                equilibrium run takes up to 50 unless MaxNewton is given
-%     Detect     labels to detect, a subset of ["LP" "BP" "H"] (default all);
+%     Detect     labels to detect, in any case, a subset of ["LP" "BP" "H"]
+%                (default all);
 %                Type "EP" only; ["LP" "BP"] only, and the default, for a
 %                delay model; a subset of ["LP" "BP" "PD" "NS"] (default
 %                all) for a map; "BPC" only, and off by default, for a delay
@@ -329,6 +330,11 @@ function br = continuation(m, start, options)
 arguments
     m (1,1) phasecont.Model
     start
+end
+arguments (Repeating)
+    extra
+end
+arguments
     options.Type = "EP"
     options.Free = []
     options.NTST = []
@@ -365,6 +371,10 @@ arguments
     options.Iterate = []
 end
 import phasecont.internal.num2json
+
+if ~isempty(extra)
+    refuseByPlace(m, extra, string(fieldnames(options)));
+end
 
 % continuationBatch calls continuation in a prepare-only mode: the options
 % are checked and the problem is built as for a solo call, and the job comes
@@ -448,7 +458,7 @@ if isDelay
             "Var does not apply to Type = ""LC"" of a delay model.");
     end
     if type == "EP" && ~isa(options.Detect, "missing") ...
-            && ~all(ismember(string(options.Detect), ["LP" "BP"]))
+            && ~all(ismember(upper(string(options.Detect)), ["LP" "BP"]))
         error("phasecont:model:badOption", ...
             "Detect for a delay model takes ""LP"" and ""BP"" only; a Hopf " + ...
             "point comes from the root count.");
@@ -670,7 +680,7 @@ if type == "EP" && isDelay
     if isa(options.Detect, "missing")
         detect = ["LP" "BP"];
     else
-        detect = string(options.Detect);
+        detect = upper(string(options.Detect));
     end
     parts(end+1) = """detect"":{""lp"":" + lower(string(any(detect == "LP"))) + ...
         ",""bp"":" + lower(string(any(detect == "BP"))) + "}";
@@ -680,7 +690,7 @@ elseif type == "EP" && m.IsMap
     if isa(options.Detect, "missing")
         detect = ["LP" "BP" "PD" "NS"];
     else
-        detect = string(options.Detect);
+        detect = upper(string(options.Detect));
     end
     if ~all(ismember(detect, ["LP" "BP" "PD" "NS"]))
         error("phasecont:model:badOption", ...
@@ -694,7 +704,7 @@ elseif type == "EP"
     if isa(options.Detect, "missing")
         detect = ["LP" "BP" "H"];
     else
-        detect = string(options.Detect);
+        detect = upper(string(options.Detect));
     end
     if ~all(ismember(detect, ["LP" "BP" "H"]))
         error("phasecont:model:badOption", ...
@@ -821,7 +831,7 @@ end
 % What finish reads of the model: phasecont.Run lets the caller delete the
 % model while the run goes.
 facts = struct("Model", m, "SourceSha256", m.SourceSha256, "IsDelay", isDelay, ...
-    "IsMap", isMap, "Parameters", m.Parameters);
+    "IsMap", isMap, "Parameters", m.Parameters, "Variables", m.Variables);
 lines = gobjects(1, 0);
 warnAutoOptions(m);
 if prepareOnly
@@ -990,7 +1000,7 @@ function [detectBpc, direction] = delayCycleSwitch(options, meshAdapt)
 % no adapted mesh for a switch.
 detectBpc = false;
 if ~isa(options.Detect, "missing")
-    detect = string(options.Detect);
+    detect = upper(string(options.Detect));
     if ~all(detect == "BPC")
         error("phasecont:model:badOption", ...
             "Detect for Type = ""LC"" of a delay model takes ""BPC"" only.");
@@ -1771,4 +1781,47 @@ phasecont.internal.runLoop(m, problem, zeros(numel(m.Variables), 1), ...
 % Not reached while the engine refuses the type.
 error("phasecont:model:badOption", ...
     "Type ""%s"" does not apply to a map.", type);
+end
+
+function refuseByPlace(m, extra, known)
+% The arguments EXTRA that came by their place after the start, or as a
+% name that is no option. KNOWN are the option names. Says what to write.
+id = "phasecont:model:badOption";
+isText = cellfun(@(x) (ischar(x) && isrow(x)) || isstring(x), extra);
+if all(isText)
+    words = strings(1, 0);
+    for k = 1:numel(extra)
+        words = [words reshape(string(extra{k}), 1, [])]; %#ok<AGROW>
+    end
+    if ~isempty(words) && all(ismember(words, m.Parameters))
+        if isscalar(words)
+            error(id, "continuation takes the free parameter by its name: " ...
+                + "write Free=""%s"".", words);
+        end
+        error(id, "continuation takes the free parameters by their name: " ...
+            + "write Free=[%s].", strjoin("""" + words + """", " "));
+    end
+    if isscalar(words) && any(upper(words) == ["EP" "LP" "H" "LC" "LPC" "PD" "NS" "HOM"])
+        error(id, "continuation takes the type by its name: write Type=""%s"".", ...
+            upper(words));
+    end
+end
+example = "Free=""a""";
+if ~isempty(m.Parameters)
+    example = "Free=""" + m.Parameters(1) + """";
+end
+for k = 1:2:numel(extra)
+    if ~isText(k) || ~isscalar(string(extra{k}))
+        break
+    end
+    word = string(extra{k});
+    if ~any(startsWith(known, word, IgnoreCase = true))
+        error(id, """%s"" is not an option or a parameter. After the start, " ...
+            + "continuation takes Name = value pairs, such as %s.", word, example);
+    end
+    if k == numel(extra)
+        error(id, "%s has no value: write %s = value.", word, word);
+    end
+end
+error(id, "After the start, continuation takes Name = value pairs, such as %s.", example);
 end

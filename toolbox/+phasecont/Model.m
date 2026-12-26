@@ -1,4 +1,4 @@
-classdef Model < handle
+classdef Model < handle & matlab.mixin.CustomDisplay
     % A model read from an XPP/XPPAUT .ode file: an ODE, a map or a model
     % with delays.
     %
@@ -8,6 +8,8 @@ classdef Model < handle
     %   f = m.rhs(x, p)       % p: numeric vector or struct of parameters
     %   f = m.rhs(x, p, t)    % t: time, needed when the equations use t
     %   F = m.rhs(X, p)       % X is n-by-k, one point per column; F is n-by-k
+    %   J = m.jacobian(x, p)  % the partial derivatives at x, n-by-n
+    %   m2 = m.withParams(p)  % a new Model with other parameter values
     %   m = phasecont.Model.fromSource(text, Name = "model.ode")
     %   m = phasecont.Model.fromEquations(text, Params = P, Init = X0)
     %   m = phasecont.Model.fromTable(States = T, Params = P, Init = X0)
@@ -114,6 +116,9 @@ classdef Model < handle
         Id (1,1) uint64 = uint64(0)
         % Notices lists the one-time notices already given for this model.
         Notices (1,:) string = strings(1,0)
+        % FileValues holds the parameter values of the source text, which
+        % differ from ParameterValues on a copy made by withParams.
+        FileValues (:,1) double = zeros(0,1)
     end
 
     methods
@@ -264,6 +269,88 @@ classdef Model < handle
             end
         end
 
+        function J = jacobian(obj, x, p)
+            % J = M.JACOBIAN(X) and M.JACOBIAN(X, P): the matrix of partial
+            % derivatives of the right-hand side at the point X, one row per
+            % equation and one column per variable. P is a numeric vector or
+            % a struct of parameters and defaults to ParameterValues, as for
+            % rhs. On a map this is the Jacobian of the map itself.
+            %
+            % A delay model and a model that uses t have no Jacobian here and
+            % raise phasecont:model:noJacobian, as does a point where an
+            % entry is NaN or infinite. X is one point.
+            %
+            % Example
+            %   m = phasecont.Model.fromEquations(["x' = y" "y' = -sin(x)"], ...
+            %       Init = struct(x = 0, y = 0));
+            %   J = m.jacobian([0 0])      % [0 1; -1 0]
+            arguments
+                obj (1,1) phasecont.Model
+                x {mustBeNumeric, mustBeReal}
+                p = []
+            end
+            if isnumeric(p) && isempty(p)
+                p = obj.ParameterValues;
+            else
+                p = obj.paramVector(p);
+            end
+            n = numel(obj.Variables);
+            if ~obj.IsDelay && obj.Autonomous && ~(isvector(x) && numel(x) == n)
+                phasecont.internal.displayError("phasecont:engine:badArg", ...
+                    "jacobian takes one point: x needs %d entries, one per " + ...
+                    "variable (%s), but has %d.", n, ...
+                    strjoin(obj.Variables, ", "), numel(x));
+            end
+            if ~obj.IsDelay && obj.Autonomous && ~all(isfinite(x))
+                phasecont.internal.displayError("phasecont:engine:badArg", ...
+                    "jacobian needs finite numbers in x.");
+            end
+            [J, why] = phasecont.internal.modelJacobian(obj, double(x), p, 1);
+            if contains(why, "NaN or")
+                % The engine names its own matrix; say it in plain words.
+                why = "a derivative is NaN or infinite at this x";
+            end
+            if why ~= ""
+                phasecont.internal.displayError("phasecont:model:noJacobian", ...
+                    "No Jacobian: %s.", why);
+            end
+        end
+
+        function copy = withParams(obj, p)
+            % M2 = M.WITHPARAMS(P): a new Model of the same source text whose
+            % ParameterValues are those of M with P put in. P is a struct that
+            % names the parameters to change, for example struct(c = 0.5), or
+            % a numeric vector with all of them. M stays as it was. M2 is used
+            % wherever a Model is: simulate, equilibrium, continuation,
+            % phasePortrait and the windows take its values.
+            %
+            % A session file does not hold the values of the model. It stores
+            % the source text and, with each run, the parameters of that run,
+            % so the runs come back as computed, but the Model that
+            % Session.load returns has the values of the file. The window
+            % (PhaseContStudio) does save the values of its parameter table.
+            % A MAT-file keeps the values of M2.
+            %
+            % Example
+            %   m = phasecont.Model.fromEquations("x' = a - x", ...
+            %       Params = struct(a = 1), Init = struct(x = 0));
+            %   m2 = m.withParams(struct(a = 3));
+            %   m2.rhs(0)     % 3
+            %   m.rhs(0)      % 1
+            arguments
+                obj (1,1) phasecont.Model
+                p
+            end
+            values = obj.paramVector(p);
+            % The warnings of the file were given when obj was built.
+            quiet = warning("off", "phasecont:model:parseWarning");
+            restore = onCleanup(@() warning(quiet));
+            copy = phasecont.Model.fromSource(obj.Source, Name = obj.File, ...
+                Evaluator = obj.Evaluator);
+            copy.ParameterValues = values;
+            copy.Init = obj.Init;
+        end
+
         function delete(obj)
             if ~phasecont.internal.sessionMark(obj.Mark)
                 return   % read from a MAT-file: nothing here is live
@@ -279,6 +366,19 @@ classdef Model < handle
                 end
             end
             obj.Id = uint64(0);
+        end
+    end
+
+    methods (Access = protected)
+        function displayScalarObject(obj)
+            % What typing m shows. It reads the properties only: no call of
+            % the engine.
+            try
+                [head, rows] = obj.summary();
+                phasecont.internal.showSummary(head, rows, "phasecont.Model");
+            catch
+                fprintf("  phasecont.Model (no summary)\n\n");
+            end
         end
     end
 
@@ -577,7 +677,12 @@ classdef Model < handle
             end
             % The source text would give 0 to a value that was not given.
             open = isnan(obj.Init);
+            % A copy made by withParams was saved with its own values.
+            saved = obj.ParameterValues;
             obj.build();
+            if numel(saved) == numel(obj.ParameterValues) && all(isfinite(saved))
+                obj.ParameterValues = saved;
+            end
             obj.Init(open) = NaN;
         end
     end
@@ -599,6 +704,41 @@ classdef Model < handle
     end
 
     methods (Access = private)
+        function [head, rows] = summary(obj)
+            n = numel(obj.Variables);
+            kind = "ODE";
+            if obj.IsDelay
+                kind = "delay model";
+            elseif obj.IsMap
+                kind = "map";
+            end
+            if ~obj.Autonomous
+                kind = kind + " that uses t";
+            end
+            count = n + " variables";
+            if n == 1
+                count = "1 variable";
+            end
+            head = "phasecont.Model: " + kind + ", " + count;
+            [~, stem, ext] = fileparts(obj.File);
+            name = stem + ext;
+            if strlength(name) > 30
+                name = extractBefore(name, 28) + "...";
+            end
+            if name ~= ""
+                head = head + " (" + name + ")";
+            end
+            rows = ["Variables", phasecont.internal.shortList( ...
+                phasecont.internal.namedValues(obj.Variables, obj.Init))];
+            parameters = "none";
+            if ~isempty(obj.Parameters)
+                parameters = phasecont.internal.shortList( ...
+                    phasecont.internal.namedValues(obj.Parameters, obj.ParameterValues));
+            end
+            rows(end+1, :) = ["Parameters", parameters];
+            rows(end+1, :) = ["Evaluator", obj.Evaluator];
+        end
+
         function build(obj)
             % Parse, compile and read back the model for obj.Source.
             % Set before the id, for delete; loadobj ends here too.
@@ -706,6 +846,7 @@ classdef Model < handle
             obj.Variables = phasecont.Model.toNames(info.variables);
             obj.Parameters = phasecont.Model.toNames(info.parameters);
             obj.ParameterValues = phasecont.Model.toColumn(info.values);
+            obj.FileValues = obj.ParameterValues;
             obj.Init = phasecont.Model.toColumn(info.init);
             obj.Evaluator = string(info.evaluator);
             obj.AotInfo = aot;

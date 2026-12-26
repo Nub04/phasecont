@@ -2,7 +2,7 @@ function [x, info] = solve(A, b, options)
 %SOLVE Solve a small linear system by a hand method.
 %   [X, INFO] = phasecont.ee.solve(A, B, Method = M) solves A*X = B for a
 %   real or complex double A of order 1 to 8 and a double column B, by the
-%   method a circuits course uses by hand. Method is required:
+%   method a circuits course uses by hand. Method is required, in any case:
 %
 %     "cramer"       X(i) = det(B_i)/det(A), B_i is A with column i
 %                    replaced by B

@@ -3963,7 +3963,7 @@ classdef PhasePlane < handle
             slice = app.Slice;
             params = app.Params;
             app.Slice = app.modelStart();
-            app.Params = m.ParameterValues;
+            app.Params = m.FileValues;
             window = app.defaultWindow(app.XIndex, app.YIndex);
             app.Slice = slice;
             app.Params = params;
@@ -3993,7 +3993,9 @@ classdef PhasePlane < handle
                         "from", num2cell(rows.Ranges(:, 1)), "to", num2cell(rows.Ranges(:, 2)));
                 end
             end
-            if ~isequal(app.Params, m.ParameterValues)
+            % The values of the file, not those of the model: a copy made by
+            % withParams holds others, and a session stores only the text.
+            if ~isequal(app.Params, m.FileValues)
                 f.parameters = struct("names", {cellstr(reshape(m.Parameters, 1, []))}, ...
                     "values", reshape(app.Params, 1, []));
             end
@@ -6004,6 +6006,26 @@ classdef PhasePlane < handle
         % The calls below are for the controls of the window and the classes
         % of the app; scripts use the methods above.
 
+        function fig = plainCopy(app)
+            % The pop-out of the plane as a figure that stays when the
+            % window closes (phasecont.phasePortrait).
+            fig = app.popOut();
+            % A run draws all its rows again, thinned for this figure:
+            % the copy holds only the rows the window drew.
+            from = findobj(app.Axes, "Tag", "pc-trajectory");
+            to = findobj(fig, "Tag", "pc-trajectory");
+            for k = 1:numel(to)
+                if isappdata(from(k), "PhaseContFull")
+                    full = getappdata(from(k), "PhaseContFull");
+                    set(to(k), "XData", full{1}, "YData", full{2});
+                    phasecont.internal.drawThin(to(k), full{:});
+                end
+            end
+            % Last: until here the figure is deleted with the window, so an
+            % error leaves none behind.
+            app.Studio.keepFigure(fig);
+        end
+
         function note = outsideNote(app)
             % A sentence for the status when the window does not hold the
             % state that moveTo marked, else "". RunPanel writes its own
@@ -6254,7 +6276,9 @@ classdef PhasePlane < handle
             s = struct();
             s.Variables = m.Variables;
             s.Parameters = m.Parameters;
-            s.Values = m.ParameterValues;
+            % Of the file: a copy made by withParams holds others, which an
+            % edit of the equations keeps.
+            s.Values = m.FileValues;
             s.Init = app.modelStart();
             s.Options = m.Options;
             for name = ["Params" "Slice" "T" "Direction" "ClickMode" "XIndex" "YIndex" ...
@@ -6327,7 +6351,7 @@ classdef PhasePlane < handle
             to(from) = 1:numel(from);
             for j = 1:numel(m.Parameters)
                 i = find(s.Parameters == m.Parameters(j), 1);
-                if ~isempty(i) && isequal(m.ParameterValues(j), s.Values(i))
+                if ~isempty(i) && isequal(m.FileValues(j), s.Values(i))
                     app.Params(j) = s.Params(i);
                 end
             end

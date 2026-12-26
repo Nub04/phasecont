@@ -1326,6 +1326,10 @@ classdef RunPanel < handle
             said = string(err.message);
             text = "";
             option = regexp(said, "^Invalid argument name '(\w+)'", "tokens", "once");
+            if isempty(option)
+                % continuation's own words for a name that it has not.
+                option = regexp(said, '^"(\w+)" is not an option', "tokens", "once");
+            end
             if ~isempty(option)
                 % MATLAB lists every option of the function after this.
                 text = "More has no option named " + option(1) ...

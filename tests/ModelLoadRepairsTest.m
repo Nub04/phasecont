@@ -404,7 +404,12 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
             testCase.assertTrue(isKey(want, 'phasecont.Model.fromFile'));
             text = string(fileread(file));
             keys_ = string(regexp(text, '"(phasecont[\w.]*)"\s*:', "tokens"));
-            testCase.verifyEqual(sort(reshape(keys_, 1, [])), sort(string(want.keys)));
+            % Methods without an option have a row too, for their arguments.
+            plain = ["phasecont.Branch.toTable" "phasecont.Model.jacobian" ...
+                "phasecont.Model.withParams" "phasecont.Trajectory.toTable"];
+            testCase.verifyEmpty(setdiff(plain, keys_));
+            testCase.verifyEqual(sort(setdiff(reshape(keys_, 1, []), plain)), ...
+                sort(string(want.keys)));
             for name = string(want.keys)
                 field = matlab.lang.makeValidName(name, ReplacementStyle = "underscore");
                 if ~isfield(json, field)
@@ -508,10 +513,10 @@ for name = publicNames(toolbox)
             list = strings(1, 0);
         end
         % A name that the function refuses with a hint is not offered, nor a
-        % short name it takes for MaxSteps, nor one that only the toolbox
+        % short name it takes for MaxSteps or a tolerance, nor one that only the toolbox
         % itself passes: Studio takes the window
         % of a panel, Record the run of a point, Source a text for a model.
-        inner = any(tok(1) == ["MaxStep" "MaxS" "MaxSt" "MaxSte" "M" "Ma" "Max" "Studio" "Record"]) ...
+        inner = any(tok(1) == ["MaxStep" "MaxS" "MaxSt" "MaxSte" "M" "Ma" "Max" "R" "A" "Studio" "Record"]) ...
             || (tok(1) == "Source" && current == "phasecont.Model");
         if ~inner && ~any(list == tok(1))
             map(key) = [list tok(1)];

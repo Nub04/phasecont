@@ -23,10 +23,11 @@ withStates = any(br.Type == ["EP" "LP" "H"]) ...
     || (any(br.Type == ["PD" "NS"]) && isnan(br.NTST));
 columns = br.Free;
 if withStates
-    if isempty(br.Model) || ~isvalid(br.Model)
+    names = br.stateNames();
+    if isempty(names)
         columns = [columns, "u" + (1:n)];
     else
-        columns = [columns, br.Model.Variables(:).'];
+        columns = [columns, names];
     end
 end
 

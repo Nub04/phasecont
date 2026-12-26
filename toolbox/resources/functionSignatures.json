@@ -2,6 +2,7 @@
   "_schemaVersion": "1.0.0",
   "phasecont.Branch.plot": {"inputs": [
     {"name": "br", "kind": "required", "type": "phasecont.Branch"},
+    {"name": "var", "kind": "ordered"},
     {"name": "Var", "kind": "namevalue"},
     {"name": "Parent", "kind": "namevalue"}
   ]},
@@ -13,6 +14,27 @@
     {"name": "br", "kind": "required", "type": "phasecont.Branch"},
     {"name": "Tol", "kind": "namevalue"},
     {"name": "Parent", "kind": "namevalue"}
+  ]},
+  "phasecont.Model.jacobian": {"inputs": [
+    {"name": "obj", "kind": "required", "type": "phasecont.Model"},
+    {"name": "x", "kind": "required"},
+    {"name": "p", "kind": "ordered"}
+  ]},
+  "phasecont.Model.withParams": {"inputs": [
+    {"name": "obj", "kind": "required", "type": "phasecont.Model"},
+    {"name": "p", "kind": "required"}
+  ]},
+  "phasecont.Branch.toTable": {"inputs": [
+    {"name": "br", "kind": "required", "type": "phasecont.Branch"}
+  ]},
+  "phasecont.Trajectory.toTable": {"inputs": [
+    {"name": "tr", "kind": "required", "type": "phasecont.Trajectory"}
+  ]},
+  "phasecont.phasePortrait": {"inputs": [
+    {"name": "m", "kind": "required", "type": "phasecont.Model"},
+    {"name": "Window", "kind": "namevalue"},
+    {"name": "Start", "kind": "namevalue"},
+    {"name": "T", "kind": "namevalue"}
   ]},
   "phasecont.closedOrbitChecks": {"inputs": [
     {"name": "m", "kind": "required", "type": "phasecont.Model"},
@@ -81,6 +103,8 @@
     {"name": "Dt", "kind": "namevalue"},
     {"name": "Rtol", "kind": "namevalue"},
     {"name": "Atol", "kind": "namevalue"},
+    {"name": "RelTol", "kind": "namevalue"},
+    {"name": "AbsTol", "kind": "namevalue"},
     {"name": "Hmax", "kind": "namevalue"},
     {"name": "MaxSteps", "kind": "namevalue"},
     {"name": "Bounds", "kind": "namevalue"},
@@ -120,6 +144,8 @@
     {"name": "Dt", "kind": "namevalue"},
     {"name": "Rtol", "kind": "namevalue"},
     {"name": "Atol", "kind": "namevalue"},
+    {"name": "RelTol", "kind": "namevalue"},
+    {"name": "AbsTol", "kind": "namevalue"},
     {"name": "FdStep", "kind": "namevalue"},
     {"name": "FdScale", "kind": "namevalue"},
     {"name": "Tau", "kind": "namevalue"},
@@ -207,12 +233,22 @@
     {"name": "Params", "kind": "namevalue"},
     {"name": "RelTol", "kind": "namevalue"},
     {"name": "AbsTol", "kind": "namevalue"},
+    {"name": "Rtol", "kind": "namevalue"},
+    {"name": "Atol", "kind": "namevalue"},
     {"name": "MaxSteps", "kind": "namevalue"},
     {"name": "Hmax", "kind": "namevalue"},
     {"name": "Thin", "kind": "namevalue"}
   ]},
+  "phasecont.EnsembleResult.plot": {"inputs": [
+    {"name": "r", "kind": "required", "type": "phasecont.EnsembleResult"},
+    {"name": "var", "kind": "ordered"},
+    {"name": "Var", "kind": "namevalue"},
+    {"name": "Members", "kind": "namevalue"},
+    {"name": "Parent", "kind": "namevalue"}
+  ]},
   "phasecont.Trajectory.plot": {"inputs": [
     {"name": "tr", "kind": "required", "type": "phasecont.Trajectory"},
+    {"name": "var", "kind": "ordered"},
     {"name": "Var", "kind": "namevalue"},
     {"name": "Parent", "kind": "namevalue"}
   ]},
@@ -265,6 +301,7 @@
     {"name": "Evaluator", "kind": "namevalue", "type": "choices={'jit','fallback','aot'}"}
   ]},
   "phasecont.app.Studio": {"inputs": [
+    {"name": "m", "kind": "ordered", "type": "phasecont.Model"},
     {"name": "Visible", "kind": "namevalue", "type": "choices={'on','off'}"},
     {"name": "Theme", "kind": "namevalue", "type": "choices={'auto','light','dark'}"},
     {"name": "Live", "kind": "namevalue", "type": "choices={'Model','Plane','LaTeX'}"},

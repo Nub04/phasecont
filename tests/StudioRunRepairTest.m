@@ -395,14 +395,13 @@ classdef StudioRunRepairTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "Install the toolbox again.");
         end
 
-        function aModelGivenWithoutItsNameIsSaid(testCase)
+        function aModelGivenWithoutItsNameOpens(testCase)
             m = phasecont.Model.fromSource(testCase.Hopf);
             testCase.addTeardown(@() delete(m));
-            testCase.verifyError(@() phasecont.app.Studio(m), "phasecont:app:badSource");
-            testCase.verifyError(@() phasecont.app.Studio(m, Visible = "off"), "phasecont:app:badSource");
-            testCase.verifySubstring(message(@() phasecont.app.Studio(m)), ...
-                "phasecont.app.Studio(Model = m)");
-            st = phasecont.app.Studio("Visible", "off", "Model", m);
+            testCase.verifyError(@() phasecont.app.Studio(m, Model = m), "phasecont:app:badSource");
+            testCase.verifySubstring(message(@() phasecont.app.Studio("model.ode")), ...
+                "phasecont.app.Studio(m)");
+            st = phasecont.app.Studio(m, Visible = "off");
             testCase.addTeardown(@() delete(st));
             testCase.verifyEqual(st.Model, m);
             testCase.verifyFalse(logical(st.Figure.Visible));

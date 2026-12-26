@@ -1,4 +1,4 @@
-classdef Branch < handle
+classdef Branch < handle & matlab.mixin.CustomDisplay
     % A computed branch with its special points: a branch of equilibria
     % (Type "EP"), a curve of fold points ("LP") or Hopf points ("H"), a
     % branch of periodic orbits ("LC"), a curve of fold ("LPC"),
@@ -12,6 +12,7 @@ classdef Branch < handle
     %   h  = br.points("H")     % special points with label H
     %   all = br.points()       % every special point
     %   plot(br, Var = "x")     % stable solid, unstable dashed, labeled specials
+    %   plot(br, "x")           % the same
     %
     %   c = phasecont.continuation(m, lp, Type = "LP", Free = ["a" "b"])
     %   plot(c)                 % the curve in the (a, b) plane
@@ -104,7 +105,7 @@ classdef Branch < handle
     %   Model        the phasecont.Model the run used
     %
     % Methods
-    %   points, plot, cycle, classify, tdplot
+    %   points, plot, cycle, classify, tdplot, toTable
 
     properties (SetAccess = private)
         Type (1,1) string = "EP"
@@ -138,6 +139,10 @@ classdef Branch < handle
         % The run that produced the branch, and which of its branches this is.
         Record {mustBeA(Record, "phasecont.internal.RunRecord"), mustBeScalarOrEmpty} = phasecont.internal.RunRecord.empty
         RunBranch (1,1) double = NaN
+        % The names of the variables of the model the run used, so that
+        % they are still known after the model was deleted; empty for a
+        % branch built by hand or saved by an earlier release.
+        VariableNames (1,:) string = strings(1,0)
     end
 
     methods (Hidden)
@@ -185,6 +190,120 @@ classdef Branch < handle
             end
         end
 
+        function tbl = toTable(br)
+            %TOTABLE The points of the branch as a table, for CSV or Excel.
+            %   TBL = toTable(BR) has one row per point, in the order of the
+            %   branch, and these columns:
+            %     the free parameter, two of them on a curve;
+            %     one column per variable, or for a branch of periodic orbits
+            %     (and for a curve of orbits) NAME_max and NAME_min of each
+            %     variable over the orbit, then period (T, the truncation
+            %     time, for "HOM");
+            %     Stable;
+            %     Label, the label of a special point, else "".
+            %
+            %   A special point usually lies between two rows of the branch.
+            %   Its Label is in the first row at or after it, the row that
+            %   BR.Specials(k).Index names, so the numbers of that row are
+            %   near the point and not equal to it. BR.points() gives the
+            %   special points themselves. Two labels in one row are joined by
+            %   a space. Stable is false on every row of a curve and of a
+            %   branch of cycles of a delay model, where no stability is
+            %   computed; TBL.Properties.Description says so.
+            %
+            %   A column keeps the name of the model where it can. A variable
+            %   or parameter called Stable or Label, say, gets a suffix such
+            %   as Label_1, and the Description says so. After delete(model)
+            %   the names stay.
+            %
+            %   Example
+            %     m = phasecont.Model.fromEquations("x' = a - x^2", ...
+            %         Params = struct(a = 1), Init = struct(x = 1));
+            %     br = phasecont.continuation(m, phasecont.equilibrium(m, 1), ...
+            %         Free = "a", Direction = -1, Bounds = [-0.5 1.5]);
+            %     tbl = toTable(br);
+            %     writetable(tbl, "branch.csv");
+            if ~isscalar(br)
+                error("phasecont:model:badBranch", ...
+                    "toTable works on one Branch at a time; call it per element.");
+            end
+            npts = size(br.Alpha, 1);
+            names = strings(1, 0);
+            data = cell(1, 0);
+            for k = 1:size(br.Alpha, 2)
+                if numel(br.Free) >= k && br.Free(k) ~= ""
+                    names(end+1) = br.Free(k); %#ok<AGROW>
+                elseif npts > 0
+                    names(end+1) = "alpha" + k; %#ok<AGROW>
+                else
+                    continue
+                end
+                data{end+1} = br.Alpha(:, k); %#ok<AGROW>
+            end
+            % stateCount divides by the orbit length of a cycle row.
+            n = br.stateCount();
+            if ~(isfinite(n) && n == round(n))
+                n = 0;
+            end
+            vars = br.stateNames();
+            if isempty(vars)
+                vars = "u" + (1:n);
+            end
+            if br.isCycleType()
+                if size(br.U, 1) == npts && n > 0
+                    orbit = reshape(br.U, npts, n, []);
+                    for k = 1:n
+                        one = reshape(orbit(:, k, :), npts, size(orbit, 3));
+                        names(end+(1:2)) = vars(k) + ["_max" "_min"];
+                        data(end+(1:2)) = {max(one, [], 2), min(one, [], 2)};
+                    end
+                end
+                if numel(br.Period) == npts
+                    if br.Type == "HOM"
+                        names(end+1) = "T";
+                    else
+                        names(end+1) = "period";
+                    end
+                    data{end+1} = br.Period;
+                end
+            elseif size(br.U, 1) == npts
+                for k = 1:n
+                    names(end+1) = vars(k); %#ok<AGROW>
+                    data{end+1} = br.U(:, k); %#ok<AGROW>
+                end
+            end
+            stable = br.Stable;
+            if numel(stable) ~= npts
+                stable = NaN(npts, 1);
+            end
+            labels = strings(npts, 1);
+            unplaced = strings(1, 0);
+            for k = 1:numel(br.Specials)
+                i = br.Specials(k).Index;
+                word = br.Specials(k).Label;
+                if isnan(i) || npts == 0
+                    unplaced(end+1) = word; %#ok<AGROW>
+                    continue
+                end
+                i = min(max(round(i), 1), npts);
+                labels(i) = strtrim(labels(i) + " " + word);
+            end
+            [names, notes] = phasecont.internal.tableNames(names, ["Stable" "Label"]);
+            names = [names "Stable" "Label"];
+            data = [data {stable, labels}];
+            if ~any(br.Type == ["EP" "LC"]) || (br.Type == "LC" && size(br.Tests, 2) == 0)
+                notes(end+1) = "Stable is false on every row: no stability is computed on this kind of branch.";
+            end
+            if br.Iterate > 1
+                notes(end+1) = sprintf("Each row is one point of a %d-cycle of the map.", br.Iterate);
+            end
+            if ~isempty(unplaced)
+                notes(end+1) = "Special points without a row: " + strjoin(unplaced, ", ") + ".";
+            end
+            tbl = table(data{:}, VariableNames = cellstr(names));
+            tbl.Properties.Description = char(strjoin(notes, " "));
+        end
+
         function [t, x] = cycle(br, i)
             % [T, X] = BR.CYCLE(I) returns the periodic orbit at point I of an
             % LC branch or of an LPC, PD or NS curve. T holds the
@@ -223,9 +342,10 @@ classdef Branch < handle
             x = reshape(br.U(i, :), [], N*m + 1).';
         end
 
-        function h = plot(br, options)
+        function h = plot(br, extra, options)
             % H = PLOT(BR) draws the branch against its free parameter.
-            % PLOT(BR, Var = "x") picks the variable by name or index,
+            % PLOT(BR, Var = "x") or PLOT(BR, "x") picks the variable by
+            % name or index,
             % PLOT(BR, Parent = AX) draws into AX without resetting it. BR may
             % be a 1-by-K array. Stable runs are solid (Tag "pc-stable"),
             % unstable runs dashed (Tag "pc-unstable"). The cycles of a delay
@@ -254,9 +374,15 @@ classdef Branch < handle
             % H holds the lines, markers and texts as a column vector.
             arguments
                 br phasecont.Branch
+            end
+            arguments (Repeating)
+                extra
+            end
+            arguments
                 options.Var = []
                 options.Parent = []
             end
+            options.Var = phasecont.internal.varByPlace(extra, options.Var, "br", false);
             h = gobjects(0, 1);
             if isempty(br)
                 return
@@ -434,6 +560,124 @@ classdef Branch < handle
         end
     end
 
+    methods (Hidden)
+        function names = stateNames(br)
+            % The names of the variables, or empty when they are not known.
+            if br.hasModel()
+                names = br.Model.Variables(:).';
+                return
+            end
+            names = br.VariableNames;
+            if numel(names) ~= br.stateCount()
+                names = strings(1, 0);
+            end
+        end
+    end
+
+    methods (Access = protected)
+        function displayScalarObject(br)
+            % What typing br shows.
+            try
+                [head, rows] = br.summary();
+                phasecont.internal.showSummary(head, rows, "phasecont.Branch");
+            catch
+                fprintf("  phasecont.Branch (no summary)\n\n");
+            end
+        end
+    end
+
+    methods (Access = private)
+        function [head, rows] = summary(br)
+            npts = size(br.Alpha, 1);
+            isMap = br.hasModel() && br.Model.IsMap;
+            head = sprintf("phasecont.Branch: %s (%s), %s", kindText(br, isMap), ...
+                br.Type, plural(npts, "point", "points"));
+            rows = strings(0, 2);
+            two = size(br.Alpha, 2) > 1;
+            for k = 1:size(br.Alpha, 2)
+                a = br.Alpha(:, k);
+                a = a(isfinite(a));
+                if ~isempty(a) && numel(br.Free) >= k
+                    what = "Parameter";
+                    if two
+                        what = "Parameter " + k;
+                    end
+                    rows(end+1, :) = [what, sprintf("%s from %.6g to %.6g", ...
+                        br.Free(k), min(a), max(a))]; %#ok<AGROW>
+                end
+            end
+            vars = br.stateNames();
+            if isempty(vars)
+                n = br.stateCount();
+                if isfinite(n) && n == round(n)
+                    vars = "u" + (1:n);
+                end
+            end
+            if ~isempty(vars)
+                rows(end+1, :) = ["Variables", phasecont.internal.shortList(vars)];
+            end
+            sp = br.Specials;
+            marks = strings(1, numel(sp));
+            for k = 1:numel(sp)
+                marks(k) = sp(k).Label;
+                if ~two && numel(br.FreeIndex) == 1 && br.FreeIndex <= numel(sp(k).P)
+                    marks(k) = marks(k) + sprintf(" at %s = %.4g", br.Free(1), sp(k).P(br.FreeIndex));
+                end
+            end
+            if isempty(marks)
+                marks = "none";
+            end
+            rows(end+1, :) = ["Special", phasecont.internal.shortList(marks)];
+            if any(br.Type == ["EP" "LC"]) && numel(br.Stable) == npts ...
+                    && ~(br.Type == "LC" && size(br.Tests, 2) == 0)
+                rows(end+1, :) = ["Stable", sprintf("%d of %d", nnz(br.Stable), npts)];
+            end
+            stop = br.Stop;
+            if stop == ""
+                stop = "unknown";
+            end
+            if ~isempty(br.Warnings)
+                stop = stop + "; " + plural(numel(br.Warnings), "warning", "warnings") ...
+                    + " in Warnings";
+            end
+            rows(end+1, :) = ["Stop", stop];
+        end
+
+        function text = kindText(br, isMap)
+            what = "equilibria";
+            if isMap
+                what = "fixed points";
+            end
+            ofMap = any(br.Type == ["PD" "NS"]) && isnan(br.NTST);
+            switch br.Type
+                case "EP"
+                    text = "branch of " + what;
+                case "LC"
+                    text = "branch of periodic orbits";
+                case "LP"
+                    text = "curve of fold points";
+                case "H"
+                    text = "curve of Hopf points";
+                case "LPC"
+                    text = "curve of folds of cycles";
+                case "PD"
+                    text = "curve of period doublings of cycles";
+                    if ofMap
+                        text = "curve of period doublings";
+                    end
+                case "NS"
+                    text = "curve of Neimark-Sacker points of cycles";
+                    if ofMap
+                        text = "curve of Neimark-Sacker points";
+                    end
+                case "HOM"
+                    text = "curve of homoclinic orbits";
+                otherwise
+                    text = "branch";
+            end
+        end
+    end
+
     methods (Access = private)
         function h = drawOne(br, ax, var)
             % Draw this branch on ax: stability runs, then special points.
@@ -533,9 +777,9 @@ classdef Branch < handle
 
         function vi = variableIndex(br, var)
             % Index into the columns of U from a name or an index.
-            if ~br.hasModel()
+            names = br.stateNames();
+            if isempty(names)
                 n = br.stateCount();
-                names = strings(0, 1);
                 if ~(isempty(var) || (isnumeric(var) && isscalar(var) ...
                         && any(var == 1:n)))
                     if n == 0
@@ -546,8 +790,8 @@ classdef Branch < handle
                         "The model was deleted, so the names of its variables are not known. " ...
                         + "Give Var as a number from 1 to %d.", n);
                 end
+                names = strings(0, 1);
             else
-                names = br.Model.Variables;
                 n = numel(names);
             end
             vi = phasecont.internal.variableIndex(var, n, names);
@@ -559,10 +803,11 @@ classdef Branch < handle
         end
 
         function name = variableName(br, vi)
-            if ~br.hasModel()
+            names = br.stateNames();
+            if isempty(names)
                 name = "u" + vi;
             else
-                name = br.Model.Variables(vi);
+                name = names(vi);
             end
         end
 
@@ -792,5 +1037,12 @@ for k = 1:numel(specials)
     h(end+1, 1) = text(ax, px(k), py(k), specials(k).Label, ...
         HorizontalAlignment = "left", VerticalAlignment = "bottom", ...
         Clipping = "on", UserData = [px(k) py(k)], Tag = "pc-label"); %#ok<AGROW>
+end
+end
+
+function text = plural(n, one, many)
+text = sprintf("%d %s", n, many);
+if n == 1
+    text = "1 " + one;
 end
 end

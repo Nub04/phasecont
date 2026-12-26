@@ -70,10 +70,9 @@ if isCycle
 else
     n = size(br.U, 2);
 end
-if isempty(br.Model) || ~isvalid(br.Model)
+names = br.stateNames();
+if isempty(names)
     names = "u" + (1:n);
-else
-    names = br.Model.Variables(:).';
 end
 vi = variableIndex(var, names, n);
 ylabel = names(vi);

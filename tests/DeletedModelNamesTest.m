@@ -1,5 +1,6 @@
 classdef DeletedModelNamesTest < matlab.unittest.TestCase
-    % A name for Var after the model was deleted gets an answer that says so.
+    % A branch still knows the names of its variables after the model was
+    % deleted; a wrong Var is answered with them.
 
     methods (TestClassSetup)
         function addToolbox(testCase)
@@ -24,13 +25,16 @@ classdef DeletedModelNamesTest < matlab.unittest.TestCase
     end
 
     methods (Test)
-        function aBranchSaysTheModelWasDeleted(testCase)
+        function aBranchKeepsItsNamesAfterTheModelIsDeleted(testCase)
             m = testCase.model();
             eq = phasecont.equilibrium(m, 1);
             br = phasecont.continuation(m, eq, Free = "a", MaxSteps = 3);
             delete(m);
-            testCase.check(@() plot(br, Var = "x"), "1 to 1");
-            testCase.check(@() plot(br, Var = 2), "1 to 1");
+            fig = figure(Visible = "off");
+            testCase.addTeardown(@() close(fig));
+            plot(br, Var = "x", Parent = axes(fig));
+            testCase.check(@() plot(br, Var = "y"), "one of: x");
+            testCase.check(@() plot(br, Var = 2), "one of: x");
         end
 
         function anEmptyBranchHasNoVariableToName(testCase)
@@ -55,7 +59,6 @@ classdef DeletedModelNamesTest < matlab.unittest.TestCase
             catch err
                 testCase.verifyEqual(string(err.identifier), ...
                     "phasecont:model:unknownVariable");
-                testCase.verifySubstring(string(err.message), "model was deleted");
                 testCase.verifySubstring(string(err.message), range);
             end
         end

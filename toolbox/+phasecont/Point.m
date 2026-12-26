@@ -1,4 +1,4 @@
-classdef Point
+classdef Point < matlab.mixin.CustomDisplay
     % A point of a model: an equilibrium or a special point on a branch.
     %
     %   p = phasecont.Point(U = u, P = pars, Label = "EP")
@@ -200,6 +200,99 @@ classdef Point
             % map, and where the step is not small or not finite).
             J2 = phasecont.internal.lookaheadJacobian(obj.Model, obj.U, obj.P, J);
             c = phasecont.internal.classifyJacobian(J, obj.Model.IsMap, tol, J2);
+        end
+    end
+
+    methods (Access = protected)
+        function displayScalarObject(obj)
+            % What typing pt shows.
+            try
+                [head, rows] = obj.summary();
+                phasecont.internal.showSummary(head, rows, "phasecont.Point");
+            catch
+                fprintf("  phasecont.Point (no summary)\n\n");
+            end
+        end
+    end
+
+    methods (Access = private)
+        function [head, rows] = summary(obj)
+            m = obj.Model;
+            known = ~isempty(m) && isvalid(m);
+            vars = strings(1, 0);
+            pars = strings(1, 0);
+            if known
+                vars = m.Variables;
+                pars = m.Parameters;
+            end
+            rows = strings(0, 2);
+            u = obj.U;
+            % A special point of a cycle holds the whole orbit.
+            orbit = false;
+            if isfield(obj.Data, "ntst") && isfield(obj.Data, "ncol")
+                base = obj.Data.ntst * obj.Data.ncol + 1;
+                n = numel(u) / base;
+                orbit = n >= 1 && n == round(n) && (~known || n == numel(vars));
+            end
+            if orbit
+                x = reshape(u, n, []);
+                if numel(vars) ~= n
+                    vars = "u" + (1:n);
+                end
+                if isfield(obj.Data, "period")
+                    rows(end+1, :) = ["Orbit", sprintf("period %.6g", obj.Data.period)];
+                end
+                rows(end+1, :) = ["Max", phasecont.internal.shortList( ...
+                    phasecont.internal.namedValues(vars, max(x, [], 2)))];
+                rows(end+1, :) = ["Min", phasecont.internal.shortList( ...
+                    phasecont.internal.namedValues(vars, min(x, [], 2)))];
+            elseif ~isempty(u)
+                rows(end+1, :) = ["State", phasecont.internal.shortList( ...
+                    phasecont.internal.namedValues(vars, u))];
+            end
+            if ~isempty(obj.P)
+                if numel(pars) ~= numel(obj.P)
+                    pars = "p" + (1:numel(obj.P));
+                end
+                rows(end+1, :) = ["Parameters", phasecont.internal.shortList( ...
+                    phasecont.internal.namedValues(pars, obj.P))];
+            end
+            ev = obj.Eigenvalues;
+            if ~isempty(ev)
+                what = "Eigenvalues";
+                if isfield(obj.Data, "ntst") || (known && m.IsMap)
+                    what = "Multipliers";
+                end
+                items = strings(1, numel(ev));
+                for k = 1:min(numel(ev), 9)
+                    if imag(ev(k)) == 0
+                        items(k) = sprintf("%.4g", real(ev(k)));
+                    else
+                        items(k) = sprintf("%.4g%+.4gi", real(ev(k)), imag(ev(k)));
+                    end
+                end
+                rows(end+1, :) = [what, phasecont.internal.shortList(items)];
+            end
+            stable = obj.Stable;
+            if ~isempty(stable)
+                word = "no";
+                if stable
+                    word = "yes";
+                end
+                rows(end+1, :) = ["Stable", word];
+            end
+            head = "phasecont.Point: " + obj.Label;
+            if ~isnan(obj.Index)
+                head = head + ", row " + obj.Index + " of its branch";
+            end
+            % Type calls the engine once; a large model is left out so that
+            % the display stays quick.
+            if obj.Label == "EP" && known && numel(u) <= 50 && obj.Iterate <= 20
+                type = obj.Type;
+                if ~isempty(type)
+                    head = head + " (" + type + ")";
+                end
+            end
         end
     end
 

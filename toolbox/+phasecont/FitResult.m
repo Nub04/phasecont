@@ -5,6 +5,7 @@ classdef FitResult < handle
     %   r.Estimate        % fitted values, in the order of Fit
     %   r.Parameters.a    % the same by name
     %   r.Residual        % model minus data, S-by-K
+    %   r.Warnings        % what fit warned about, also with warnings off
     %
     % A FitResult holds copied data. It is not saved in a session.
     %
@@ -35,6 +36,9 @@ classdef FitResult < handle
     %   BestStart   index in Starts of this result; empty without Starts
     %   Error       the MException of a start with Stop "failed", the one
     %               a fit from that start alone raises; empty otherwise
+    %   Warnings    the warnings of phasecont.fit about this result as text,
+    %               K-by-1; empty when there was none. With Starts each
+    %               entry of Starts has its own
 
     properties (SetAccess = private)
         Fit (1,:) string = strings(1,0)
@@ -55,10 +59,6 @@ classdef FitResult < handle
         Starts                        % 1-by-K FitResult, set in the constructor
         BestStart double = []
         Error = MException.empty
-    end
-
-    properties (SetAccess = private, Hidden)
-        % The warnings of phasecont.fit about this result, for the Fit tab.
         Warnings (:,1) string = strings(0,1)
     end
 
