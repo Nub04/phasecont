@@ -247,6 +247,25 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "failed"), st.Status);
         end
 
+        function theH0SentenceNamesFreeWhereTheEngineDoes(testCase)
+            st = testCase.open("par mu=-1, c=0.3" + newline + "x'=mu*x-y-x*(x^2+y^2)" ...
+                + newline + "y'=x+mu*y-y*(x^2+y^2)" + newline + "z'=c-z");
+            r = st.Runner;
+            r.setState([0 0 0.3]);
+            r.setFree("mu");
+            r.setBounds([-1 1]);
+            testCase.startButton(st);
+            k = find(string({r.Branches{1}.Specials.Label}) == "H", 1);
+            testCase.assertNotEmpty(k);
+            r.pickSpecial(1, k);
+            r.setType("LC");
+            r.setFree("c");
+            r.setBounds([-1 1]);
+            testCase.startButton(st);
+            testCase.verifySubstring(st.Status, "First check that Free moves the Hopf point");
+            testCase.verifySubstring(st.Status, "set H0 under More to about 0.01");
+        end
+
         % ---- a singular matrix in a run of cycles or of a curve ----
 
         function aSingularMatrixSentenceFitsTheKindOfRun(testCase)
