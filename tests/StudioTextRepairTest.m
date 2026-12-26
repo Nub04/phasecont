@@ -584,6 +584,28 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             end
         end
 
+        % ---- a type label at the right or upper edge of the plane ----
+
+        function theTypeLabelAtAnEdgeStaysInsideThePlane(testCase)
+            st = testCase.open("x'=1-x" + newline + "y'=1-y" + newline + "init x=0,y=0" ...
+                + newline + "@ xlo=-1, xhi=1.02, ylo=-1, yhi=1.02");
+            for wide = [1400 1100]
+                testCase.resize(st, wide, 700 + 150 * (wide > 1200));
+                ax = st.Plane.Axes;
+                t = findobj(ax, "Tag", "pc-auto-label");
+                testCase.assertNumElements(t, 1);
+                drawnow;
+                box = getpixelposition(ax);
+                inner = ax.InnerPosition;
+                t.Units = "pixels";
+                e = t.Extent;
+                t.Units = "data";
+                testCase.verifyLessThanOrEqual(e(1) + e(3), inner(3) + 3, "right edge at " + wide);
+                testCase.verifyLessThanOrEqual(e(2) + e(4), inner(4) + 3, "upper edge at " + wide);
+                testCase.verifyGreaterThan(box(3), 0);
+            end
+        end
+
     end
 
     methods
