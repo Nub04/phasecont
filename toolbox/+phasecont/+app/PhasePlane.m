@@ -7548,6 +7548,18 @@ classdef PhasePlane < handle
             end
         end
 
+        function tiny = roundingOf(app, name)
+            % The rounding level of the variable NAME (roundingLevel), and
+            % for a name that is no variable, as "norm", the largest one.
+            tiny = app.roundingLevel();
+            k = find(app.Model.Variables == name, 1);
+            if isempty(k)
+                tiny = max(tiny);
+            else
+                tiny = tiny(k);
+            end
+        end
+
         function restartPan(app, ax)
             % A move of AX that is under way goes on from the limits that AX
             % has now and from the pointer of now.

@@ -3574,10 +3574,39 @@ classdef RunPanel < handle
             if isempty(x) || isempty(y)
                 return
             end
-            ax.XLim = padRange(min(x), max(x), 0.04, 0.10);
-            ax.YLim = padRange(min(y), max(y), 0.06, 0.14);
+            [tx, ty] = obj.residueLevels();
+            ax.XLim = padRange(min(x), max(x), 0.04, 0.10, tx);
+            ax.YLim = padRange(min(y), max(y), 0.06, 0.14, ty);
             obj.frameOnSlider();
             obj.Padded = [ax.XLim ax.YLim];
+        end
+
+        function [tx, ty] = residueLevels(obj)
+            % What is no more than rounding residue on the x and on the y
+            % axis of the diagram, by the rules of the plane: for a state
+            % the rounding level of its axis there, and for a parameter
+            % 1e-12 of its value of now, or of 1 where that is 0.
+            tx = 0;
+            ty = 0;
+            plane = obj.Studio.Plane;
+            if isempty(plane) || ~isvalid(plane)
+                return
+            end
+            level = @(name) 1e-12 * max([abs(plane.Params(obj.Model.Parameters == name)); 0]);
+            if obj.View == "branches"
+                tx = level(obj.DiagramFree);
+                ty = plane.roundingOf(obj.YAxis);
+            else
+                parts = split(obj.View, "|");
+                tx = level(parts(1));
+                ty = level(parts(2));
+            end
+            if tx == 0
+                tx = 1e-12;
+            end
+            if ty == 0
+                ty = 1e-12;
+            end
         end
 
         function frameOnSlider(obj)
@@ -3619,7 +3648,8 @@ classdef RunPanel < handle
                 return
             end
             obj.Ui.Axes.XLim = r;
-            obj.Ui.Axes.YLim = padRange(min(y), max(y), 0.06, 0.14);
+            [~, ty] = obj.residueLevels();
+            obj.Ui.Axes.YLim = padRange(min(y), max(y), 0.06, 0.14, ty);
             % The labels were set a step of the whole branch from their rings.
             for t = reshape(findobj(obj.Ui.Axes, "Tag", "pc-diagram-label"), 1, [])
                 t.UserData(3:4) = 0.015 * [diff(r), diff(obj.Ui.Axes.YLim)];
@@ -4674,11 +4704,15 @@ if n == 1
 end
 end
 
-function lim = padRange(lo, hi, below, above)
-% [LO HI] widened by the fractions BELOW and ABOVE of the range; a flat range
-% is widened by one unit (or 10 % of the value).
+function lim = padRange(lo, hi, below, above, tiny)
+% [LO HI] widened by the fractions BELOW and ABOVE of the range; a flat range,
+% also one that is no wider than the rounding residue TINY, is widened by one
+% unit (or 10 % of the value).
+if nargin < 5
+    tiny = 0;
+end
 r = hi - lo;
-if r <= 0
+if r <= tiny
     r = max(abs(hi) * 0.1, 1);
 end
 lim = [lo - below * r, hi + above * r];
