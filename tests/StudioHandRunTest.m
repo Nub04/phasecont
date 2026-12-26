@@ -90,6 +90,27 @@ classdef StudioHandRunTest < matlab.unittest.TestCase
             ax.ButtonDownFcn(ax, struct());
             testCase.verifyNotEqual(ax.XLim, moved);
         end
+
+        function aSecondClickOnAJoinedLabelTakesTheOtherPoint(testCase)
+            st = testCase.open(testCase.Rossler);
+            r = st.Runner;
+            d = testCase.one(st, "pc-slider-target-1");
+            d.Value = 'p:c';
+            d.ValueChangedFcn(d, struct());
+            testCase.diagram(st);
+            ax = testCase.diagramAxes(st);
+            labels = findobj(ax, "Tag", "pc-diagram-label");
+            joined = labels(contains(string({labels.String}), ","));
+            testCase.assertNumElements(joined, 1, "one joined label");
+            both = sort(split(string(joined.String), ", ")).';
+            at = joined.UserData(1:2);
+            first = r.clickDiagram(at(1), at(2));
+            testCase.verifySubstring(st.Status, "click again");
+            second = r.clickDiagram(at(1), at(2));
+            testCase.verifyEqual(sort([string(first.Label) string(second.Label)]), both);
+            third = r.clickDiagram(at(1), at(2));
+            testCase.verifyEqual(third.Label, first.Label);
+        end
     end
 
     methods

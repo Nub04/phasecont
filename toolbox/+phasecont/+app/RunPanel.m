@@ -86,7 +86,8 @@ classdef RunPanel < handle
     %   the state in the plane (a cycle is drawn). Clicking a labeled point
     %   also makes it the seed of the next run and offers the types that
     %   start there (LP: LP; H: LC and H;
-    %   LPC: LPC; PD: PD and LC; NS: NS; a map PD: PD and EP). A BP or a BPC
+    %   LPC: LPC; PD: PD and LC; NS: NS; a map PD: PD and EP; where two points
+    %   lie at one place, a second click takes the other). A BP or a BPC
     %   is not a start: the run that made the branch is loaded and repeated
     %   with the Switch. On the switched branch of such a run the new run
     %   starts at a point of that branch before the BP instead, goes towards
@@ -275,6 +276,10 @@ classdef RunPanel < handle
         % A left button press on the diagram, the data point and the pointer
         % position in pixels, or [].
         Click = []
+        % The special point picked last, or [] after a plain point, and the
+        % label of a point at the same place as the one that a click takes.
+        LastPick = []
+        AlsoHere (1,1) string = ""
         % The window that lists the warnings of the branches, or empty.
         WarningFigure = []
     end
@@ -3614,20 +3619,13 @@ classdef RunPanel < handle
                     older = ~isempty(hit) && d.Index ~= hit.Branch;
                     if dist <= obj.SpecialPixels && dist < best - older
                         best = dist;
-                        sp = obj.Branches{d.Index}.Specials(d.SK(j));
-                        % The index of the special point on the branch is
-                        % the point nearest to it along the curve.
-                        if isempty(d.X)
-                            k = sp.Index;
-                        else
-                            k = obj.pointOf(d, d.SX(j), d.SY(j), sx, sy);
-                        end
-                        hit = struct("Branch", d.Index, "Index", k, "Special", d.SK(j), "Label", sp.Label);
-                        
+                        at = [d.SX(j), d.SY(j)];
+                        hit = obj.specialHit(d, j, sx, sy);
                     end
                 end
             end
             if ~isempty(hit)
+                hit = obj.nextHere(hit, at, sx, sy);
                 return
             end
             best = Inf;
@@ -3657,6 +3655,55 @@ classdef RunPanel < handle
             [~, k] = min(dist);
         end
 
+        function hit = specialHit(obj, d, j, sx, sy)
+            % The hit on special point J of the drawn branch D.
+            sp = obj.Branches{d.Index}.Specials(d.SK(j));
+            % The index of the special point on the branch is the point
+            % nearest to it along the curve.
+            if isempty(d.X)
+                k = sp.Index;
+            else
+                k = obj.pointOf(d, d.SX(j), d.SY(j), sx, sy);
+            end
+            hit = struct("Branch", d.Index, "Index", k, "Special", d.SK(j), "Label", sp.Label);
+        end
+
+        function hit = nextHere(obj, hit, at, sx, sy)
+            % Points of other names lie at AT, the place of HIT, within the
+            % 6 pixels that join their labels: a click on the one picked last
+            % takes the next one, and AlsoHere names the one after that.
+            list = {hit};
+            names = string(hit.Label);
+            for d = fliplr(obj.Drawn)
+                for j = 1:numel(d.SX)
+                    if abs(d.SX(j) - at(1)) * sx <= 6 && abs(d.SY(j) - at(2)) * sy <= 6
+                        other = obj.specialHit(d, j, sx, sy);
+                        if ~any(names == other.Label)
+                            list{end+1} = other; %#ok<AGROW>
+                            names(end+1) = other.Label; %#ok<AGROW>
+                        end
+                    end
+                end
+            end
+            if isscalar(list)
+                return
+            end
+            [names, order] = sort(names);
+            list = list(order);
+            i = find(names == hit.Label, 1);
+            last = obj.LastPick;
+            if ~isempty(last)
+                for k = 1:numel(list)
+                    sp = obj.Branches{list{k}.Branch}.Specials(list{k}.Special);
+                    if sp.Label == last.Label && isequal(sp.P, last.P) && isequal(sp.U, last.U)
+                        i = mod(k, numel(list)) + 1;
+                    end
+                end
+            end
+            hit = list{i};
+            obj.AlsoHere = names(mod(i, numel(list)) + 1);
+        end
+
         function applyPick(obj, hit)
             % Move the plane to the picked point, make a labeled point the
             % seed (offering the types of run that start there), and say
@@ -3670,9 +3717,11 @@ classdef RunPanel < handle
             n = numel(obj.Model.Variables);
             special = hit.Special > 0;
             label = "";
+            obj.LastPick = [];
             if special
                 sp = br.Specials(hit.Special);
                 label = sp.Label;
+                obj.LastPick = sp;
             end
             orbitType = any(br.Type == ["LC" "LPC" "PD" "NS" "HOM"]) && ~obj.Model.IsMap;
             orbit = zeros(0, n);
@@ -3725,6 +3774,10 @@ classdef RunPanel < handle
                 clear done
             end
             msg = strjoin(compose("%s = %.6g", br.Free(:), values(:)), ", ") + ".";
+            if obj.AlsoHere ~= ""
+                msg = msg + " The " + obj.AlsoHere + " point lies here too: click again for it.";
+                obj.AlsoHere = "";
+            end
             if ~isempty(also)
                 msg = msg + " Also set " + strjoin(also, ", ") + ", as on this branch.";
             end
