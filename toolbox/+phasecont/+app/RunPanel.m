@@ -118,6 +118,11 @@ classdef RunPanel < handle
     %   ask. Delete branch in the Run tab removes the branch of the last
     %   click; it is greyed until a branch is clicked.
     %
+    %   The box Marks in the Run tab takes parameter values; each branch gets a
+    %   diamond where it passes them, and a click on one moves the plane there.
+    %   With a branch of cycles the y axis also offers its period and
+    %   frequency.
+    %
     % The seed and a change of the parameters
     %   When a parameter of the plane changes (table, box, slider, case,
     %   Reset, setParameter), a seed that is an equilibrium (label EP) is
@@ -610,66 +615,6 @@ classdef RunPanel < handle
                     && b.Free == obj.DiagramFree, obj.Branches))
                 obj.setStatus("Only branches of cycles have a " + way + ", so the " ...
                     + "equilibrium branches are not drawn here. Choose a variable to see them.");
-            end
-        end
-
-        function [keys, labels] = axisChoices(obj)
-            % The y axes the diagram offers: each variable, the norm and, with
-            % a branch of cycles in view, their period and frequency.
-            keys = [obj.Model.Variables(:); "norm"].';
-            labels = keys;
-            lc = cellfun(@(b) b.Type == "LC" && isscalar(b.Free) && b.Free == obj.DiagramFree, ...
-                obj.Branches);
-            if any(lc)
-                [per, freq] = obj.periodKeys();
-                keys = [keys per freq];
-                labels = [labels per, freq + " (1/T)"];
-            end
-        end
-
-        function [per, freq] = periodKeys(obj)
-            per = "period";
-            freq = "frequency";
-            if any(obj.Model.Variables == per)
-                per = "orbit period";
-            end
-            if any(obj.Model.Variables == freq)
-                freq = "orbit frequency";
-            end
-        end
-
-        function way = cycleAxis(obj)
-            % "period" or "frequency" when the y axis shows that, else "".
-            [per, freq] = obj.periodKeys();
-            way = "";
-            if obj.YAxis == per
-                way = "period";
-            elseif obj.YAxis == freq
-                way = "frequency";
-            end
-        end
-
-        function offerAxes(obj)
-            % The box over the diagram lists what can be drawn now.
-            [keys, labels] = obj.axisChoices();
-            if obj.cycleAxis() ~= "" && ~any(keys == obj.YAxis)
-                obj.YAxis = obj.Model.Variables(1);
-            end
-            box = obj.Ui.YBox;
-            box.ItemsData = [];
-            box.Items = cellstr(labels);
-            if ~isequal(keys, labels)
-                box.ItemsData = cellstr(keys);
-            end
-            box.Value = char(obj.YAxis);
-        end
-
-        function T = periodAt(~, br, sp)
-            % The period at the special point SP of a branch of cycles.
-            if isfield(sp.Data, "period") && ~isempty(sp.Data.period)
-                T = sp.Data.period;
-            else
-                T = br.Period(sp.Index);
             end
         end
 
@@ -2680,6 +2625,66 @@ classdef RunPanel < handle
             if obj.Studio.mayDiscard("The diagram has branches that are not in a saved session. " ...
                     + "Clear the diagram and discard them?") && isvalid(obj)
                 obj.clearDiagram();
+            end
+        end
+
+        function [keys, labels] = axisChoices(obj)
+            % The y axes the diagram offers: each variable, the norm and, with
+            % a branch of cycles in view, their period and frequency.
+            keys = [obj.Model.Variables(:); "norm"].';
+            labels = keys;
+            lc = cellfun(@(b) b.Type == "LC" && isscalar(b.Free) && b.Free == obj.DiagramFree, ...
+                obj.Branches);
+            if any(lc)
+                [per, freq] = obj.periodKeys();
+                keys = [keys per freq];
+                labels = [labels per, freq + " (1/T)"];
+            end
+        end
+
+        function [per, freq] = periodKeys(obj)
+            per = "period";
+            freq = "frequency";
+            if any(obj.Model.Variables == per)
+                per = "orbit period";
+            end
+            if any(obj.Model.Variables == freq)
+                freq = "orbit frequency";
+            end
+        end
+
+        function way = cycleAxis(obj)
+            % "period" or "frequency" when the y axis shows that, else "".
+            [per, freq] = obj.periodKeys();
+            way = "";
+            if obj.YAxis == per
+                way = "period";
+            elseif obj.YAxis == freq
+                way = "frequency";
+            end
+        end
+
+        function offerAxes(obj)
+            % The box over the diagram lists what can be drawn now.
+            [keys, labels] = obj.axisChoices();
+            if obj.cycleAxis() ~= "" && ~any(keys == obj.YAxis)
+                obj.YAxis = obj.Model.Variables(1);
+            end
+            box = obj.Ui.YBox;
+            box.ItemsData = [];
+            box.Items = cellstr(labels);
+            if ~isequal(keys, labels)
+                box.ItemsData = cellstr(keys);
+            end
+            box.Value = char(obj.YAxis);
+        end
+
+        function T = periodAt(~, br, sp)
+            % The period at the special point SP of a branch of cycles.
+            if isfield(sp.Data, "period") && ~isempty(sp.Data.period)
+                T = sp.Data.period;
+            else
+                T = br.Period(sp.Index);
             end
         end
 
