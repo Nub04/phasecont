@@ -329,7 +329,7 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
 
         function aCapturedValueNamedAsABuiltInIsRefused(testCase)
             sin = [1 2; 3 4];
-            h = @(t, x) sin(2, 1) * x;
+            h = @(t, x) sin(1) * x;
             testCase.verifyError(@() phasecont.Model.fromFunction(h, Init = 1), ...
                 "phasecont:import:unsupported");
             try
@@ -340,7 +340,7 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             end
             % A captured handle whose own capture has such a name.
             cos = int32(2);
-            g = @(x) cos * x;
+            g = @(x) cos(x);
             h = @(t, x) g(x);
             testCase.verifyError(@() phasecont.Model.fromFunction(h, Init = 1), ...
                 "phasecont:import:unsupported");
@@ -575,6 +575,33 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             end
         end
 
+        % ---- a captured value that the importer refuses anyway ----
+
+        function aRefusedCaptureKeepsTheAdviceOfTheImporter(testCase)
+            gain.k = 2;
+            h = @(t, x) gain.k * x;
+            try
+                phasecont.Model.fromFunction(h, Init = 1);
+                testCase.verifyFail("no error");
+            catch err
+                testCase.verifySubstring(err.message, "by its position");
+                testCase.verifyFalse(contains(err.message, "would use"), err.message);
+            end
+            step = int32(3);
+            h = @(t, x) step * x;
+            testCase.verifyError(@() phasecont.Model.fromFunction(h, Init = 1), ...
+                "phasecont:import:undeclared");
+        end
+
+        function aCapturedValueThatWouldBeReplacedIsRefused(testCase)
+            sin = [1 2; 3 4];
+            h = @(t, x) sin(1) * x;
+            testCase.verifyRefused(h, "sin");
+            pi = int32(3);
+            h = @(t, x) pi * x;
+            testCase.verifyRefused(h, "pi");
+        end
+
         % ---- the help of the equilibrium search ----
 
         function theHelpSaysWhatHoldsForRootsFarBelowOne(testCase)
@@ -702,6 +729,17 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             end
             testCase.verifyEqual(over, 0, strjoin(tag, " and ") + ": pairs of labels on each other");
             testCase.verifyNotEmpty(t);
+        end
+
+        function verifyRefused(testCase, h, name)
+            try
+                phasecont.Model.fromFunction(h, Init = 1);
+                testCase.verifyFail("a model was built with the function " + name);
+            catch err
+                testCase.verifyEqual(string(err.identifier), "phasecont:import:unsupported", err.message);
+                testCase.verifySubstring(err.message, name);
+                testCase.verifySubstring(err.message, "Rename");
+            end
         end
 
         function c = runColors(~, p)
