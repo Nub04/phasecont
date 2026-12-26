@@ -1471,6 +1471,12 @@ classdef ModelEditor < handle
     end
 
     methods (Hidden)
+        function chooseFile(app)
+            % The button Open file of the editor, for the card of first
+            % steps of the window.
+            app.guard(@() app.onOpen());
+        end
+
         function ok = openAsked(app, file)
             % OK = openAsked(app, FILE) is what the Open button does with the
             % file that was chosen: it asks first when unsaved branches would

@@ -1100,6 +1100,8 @@ classdef Studio < handle
                     app.updateToolbar();
                 case "Plane"
                     delete(ui.Plane2Grid.Children);
+                    % The row of the card of first steps goes with it.
+                    ui.Plane2Grid.RowHeight = {"1x"};
                     delete(ui.Plane3Grid.Children);
                     delete(ui.PlaneTimeTab.Children);
                     delete(app.Panels.Parameters.Children);
@@ -2454,6 +2456,9 @@ classdef Studio < handle
             % first shows it.
             app.note(ui.PlaneTimeTab, "The variables of the runs against time are drawn here.");
             [ui.PlaneAxes2, ui.Plane2Grid] = app.emptyAxes(ui.Plane2Tab, "x", "y", "Phase plane (2D)");
+            if all(ismember(["Model" "Plane"], app.Live))
+                app.buildFirstSteps(ui.Plane2Grid);
+            end
             [ui.PlaneAxes3, ui.Plane3Grid] = app.emptyAxes(ui.Plane3Tab, "x", "y", "Phase space (3D)");
             view(ui.PlaneAxes3, 3);
             zlabel(ui.PlaneAxes3, "z");
@@ -2471,6 +2476,48 @@ classdef Studio < handle
                 if isempty(p.Children)
                     app.note(p, notes.(n));
                 end
+            end
+        end
+
+        function buildFirstSteps(app, grid)
+            % A card under the empty plane of a window that has no model:
+            % what to do first, and two buttons that do it.
+            grid.RowHeight = {"1x", "fit"};
+            card = uigridlayout(grid, [2 3], Padding = [4 4 4 4], ...
+                RowSpacing = 6, ColumnSpacing = 8, Tag = "pc-first-steps");
+            card.Layout.Row = 2;
+            card.Layout.Column = 1;
+            card.RowHeight = {"fit", 26};
+            card.ColumnWidth = {110, 110, "1x"};
+            text = uilabel(card, WordWrap = "on", Text = ...
+                ["First steps: 1. Type an equation on the Equations tab, or open an example. " ...
+                + "2. Press Check. 3. Click in the plot to start a run. " ...
+                + "4. Press Diagram beside a parameter slider."]);
+            text.Layout.Row = 1;
+            text.Layout.Column = [1 3];
+            b = uibutton(card, Text = "Open example", Tag = "pc-first-example", ...
+                Tooltip = "Opens the van der Pol example; more are under Examples and recent.", ...
+                ButtonPushedFcn = @(~, ~) app.onFirstExample());
+            b.Layout.Row = 2;
+            b.Layout.Column = 1;
+            b = uibutton(card, Text = "Open file", Tag = "pc-first-file", ...
+                Tooltip = "Opens a model file (.ode, .xml, .sbml or .m).", ...
+                ButtonPushedFcn = @(~, ~) app.onFirstFile());
+            b.Layout.Row = 2;
+            b.Layout.Column = 2;
+        end
+
+        function onFirstExample(app)
+            try
+                app.openExample(1);
+            catch err
+                app.sayError(err);
+            end
+        end
+
+        function onFirstFile(app)
+            if ~isempty(app.Editor) && isvalid(app.Editor)
+                app.Editor.chooseFile();
             end
         end
 
