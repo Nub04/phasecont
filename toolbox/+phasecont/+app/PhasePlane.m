@@ -2314,8 +2314,14 @@ classdef PhasePlane < handle
             if back
                 app.NullclinesOn = true;
             end
+            was = app.ZIndex;
             try
                 app.setZAxis(name);
+                if app.ZIndex ~= was
+                    % A z variable chosen in the list: its range holds the
+                    % runs, as at the first click on the 3D tab.
+                    app.fitThreeD();
+                end
             catch err
                 % The 3D view stays, and so do its nullclines off.
                 if back
@@ -3298,6 +3304,11 @@ classdef PhasePlane < handle
             % by the rule of the opening window. A script's setZAxis keeps
             % the start value +/- max(1, |value|).
             app.setZAxis(name);
+            app.fitThreeD();
+        end
+
+        function fitThreeD(app)
+            % The z range of a new 3D view: the rule of the opening window.
             if app.ZIndex == 0 || ~isempty(app.modelZRange(app.ZIndex))
                 return
             end

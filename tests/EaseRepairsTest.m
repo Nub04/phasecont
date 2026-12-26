@@ -30,6 +30,26 @@ classdef EaseRepairsTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "was deleted");
         end
 
+        function aZAxisChosenInTheListHoldsTheRun(testCase)
+            st = phasecont.app.Studio(Visible="off");
+            testCase.addTeardown(@() delete(st));
+            m = phasecont.Model.fromSource("x'=10*(y-x)" + newline + "y'=x*(28-z)-y" + newline ...
+                + "z'=x*y-8/3*z" + newline + "init x=1,y=1,z=1" + newline + "done" + newline);
+            testCase.addTeardown(@() delete(m));
+            p = st.openEdited(m, true);
+            box = findobj(st.Figure, "Tag", "pc-z-axis");
+            box.Value = "z";
+            fcn = box.ValueChangedFcn;
+            fcn(box, struct("Value", "z", "PreviousValue", "(none)"));
+            runs = p.Items(cellfun(@(c) isa(c, "phasecont.Trajectory"), p.Items));
+            testCase.assertNotEmpty(runs);
+            testCase.verifyGreaterThanOrEqual(p.ZWindow(2), max(runs{1}.X(:, 3)));
+            % A script keeps the start value +/- max(1, |value|).
+            p.setZAxis("(none)");
+            p.setZAxis("z");
+            testCase.verifyEqual(p.ZWindow, [0 2]);
+        end
+
         function aPointKeepsItsNameAfterAStartValueChanged(testCase)
             [~, p] = testCase.studio("x'=x-x^3" + newline + "y'=-y" + newline ...
                 + "init x=-0.5,y=0" + newline + "done" + newline);
