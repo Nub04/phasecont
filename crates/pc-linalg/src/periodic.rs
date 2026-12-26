@@ -39,59 +39,100 @@ const STALLED_AFTER: usize = 2 * EXCEPTIONAL_EVERY;
 /// Balancing is applied where its scales differ by this many powers of 2 or more.
 const UNBALANCED: i32 = 8;
 
+/// Sweeps over the indices at most. Algorithm 2 ends by itself, after some thousand sweeps at
+/// the worst that was met. Near the small end of the range of `f64`, where an entry and its
+/// sums are rounded, its steps can repeat for ever: no matrix is scaled then.
+const SWEEPS: usize = 100_000;
+
 /// Scales every factor of `a` by one diagonal D of powers of 2, to `D^-1 F D`, so that the
 /// states come to units in which the rows and columns of the factors have like sizes. The
 /// orthogonal steps keep a factor to eps of its norm, so a state in small units would take
-/// the digits of the others. The rule is the one of EISPACK's balanc (Parlett and Reinsch
-/// 1969) with radix 2, on the largest modulus of each entry over the factors (ported from
-/// netlib, see THIRD_PARTY_NOTICES.md). The product
-/// has the same eigenvalues.
-fn balance(a: &mut [f64], n: usize, w: &mut Vec<f64>, d: &mut Vec<i32>) {
-    w.clear();
-    w.resize(n * n, 0.0);
-    d.clear();
-    d.resize(n, 0);
-    for f in a.chunks_exact(n * n) {
-        for (m, v) in w.iter_mut().zip(f) {
+/// the digits of the others. D balances the matrix of the largest modulus of each entry over
+/// the factors, and is applied only where its exponents, 0 counted among them, lie
+/// [`UNBALANCED`] or more apart. The product has the same eigenvalues.
+fn balance(a: &mut [f64], n: usize) {
+    if n == 0 {
+        return;
+    }
+    let mut largest = vec![0.0_f64; n * n];
+    for factor in a.chunks_exact(n * n) {
+        for (m, v) in largest.iter_mut().zip(factor) {
             *m = m.max(v.abs());
         }
     }
-    let mut again = true;
-    while again {
-        again = false;
-        for i in 0..n {
-            let (mut c, mut r) = (0.0, 0.0);
-            for j in (0..n).filter(|&j| j != i) {
-                c += w[i * n + j];
-                r += w[j * n + i];
-            }
-            if c == 0.0 || r == 0.0 || !(c + r).is_finite() {
+    let d = scale_exponents(&mut largest, n);
+    let low = d.iter().copied().fold(0, i32::min);
+    let high = d.iter().copied().fold(0, i32::max);
+    if high - low >= UNBALANCED {
+        apply_scales(a, n, &d);
+    }
+}
+
+/// The exponents of the diagonal D that Algorithm 2 of James, Langou and Lowery ("On matrix
+/// balancing and eigenvector computation", arXiv:1401.5766, after Parlett and Reinsch 1969)
+/// gives with p = 1 and radix 2 for the n by n column-major matrix `m` of moduli. `m` is
+/// overwritten on the way; no sum reads its diagonal. All 0 where the sweeps do not end.
+fn scale_exponents(m: &mut [f64], n: usize) -> Vec<i32> {
+    let mut d = vec![0; n];
+    for _ in 0..SWEEPS {
+        let mut converged = true;
+        for (i, di) in d.iter_mut().enumerate() {
+            let Some(k) = step_exponent(m, n, i) else {
                 continue;
+            };
+            // Line 14: column i times 2^k, row i divided by it.
+            for j in (0..n).filter(|&j| j != i) {
+                m[i * n + j] = times_pow2(m[i * n + j], k);
+                m[j * n + i] = times_pow2(m[j * n + i], -k);
             }
-            let (sum, mut e) = (c + r, 0);
-            while c < r / 2.0 {
-                (c, e) = (c * 4.0, e + 1);
-            }
-            while c >= r * 2.0 {
-                (c, e) = (c / 4.0, e - 1);
-            }
-            if times_pow2(c + r, -e) < 0.95 * sum {
-                d[i] += e;
-                again = true;
-                for j in (0..n).filter(|&j| j != i) {
-                    w[i * n + j] = times_pow2(w[i * n + j], e);
-                    w[j * n + i] = times_pow2(w[j * n + i], -e);
-                }
-            }
+            *di += k;
+            converged = false;
+        }
+        if converged {
+            return d;
         }
     }
-    let (low, high) = d.iter().fold((0, 0), |(l, h), &e| (e.min(l), e.max(h)));
-    if high - low < UNBALANCED {
-        return;
+    vec![0; n]
+}
+
+/// Lines 6 to 12 of Algorithm 2 for index i: the k of the factor f = 2^k of column i where
+/// that step is to be taken.
+fn step_exponent(m: &[f64], n: usize, i: usize) -> Option<i32> {
+    let (mut c, mut r) = (0.0, 0.0);
+    for j in (0..n).filter(|&j| j != i) {
+        c += m[i * n + j];
+        r += m[j * n + i];
     }
-    for f in a.chunks_exact_mut(n * n) {
-        for (column, &dc) in f.chunks_exact_mut(n).zip(d.iter()) {
-            for (v, &dr) in column.iter_mut().zip(d.iter()) {
+    let sum = c + r;
+    // A zero column or row has no factor that balances it (the paper treats such a matrix
+    // apart), and sums that are no finite number have none either.
+    if !(c > 0.0 && r > 0.0 && sum.is_finite()) {
+        return None;
+    }
+    // The paper states where its two loops end: 1/2 r/c <= f^2 < 2 r/c, which is c 4^k in
+    // [r/2, 2 r). `scaled` is c 4^k.
+    let (mut scaled, mut k) = (c, 0);
+    if scaled < 0.5 * r {
+        while scaled < 0.5 * r {
+            (scaled, k) = (scaled * 4.0, k + 1);
+        }
+    } else {
+        while scaled >= 2.0 * r {
+            (scaled, k) = (scaled * 0.25, k - 1);
+        }
+    }
+    // Line 12: c f + r / f, here (c f^2 + r) / f, must be below 95 percent of c + r. Where
+    // c f^2 + r is past the largest number there is no step. For k = 0 the two sides are
+    // sum and 0.95 sum.
+    (times_pow2(scaled + r, -k) < 0.95 * sum).then_some(k)
+}
+
+/// `D^-1 F D` for every factor F of `a`, with D = diag(2^d). Each entry is scaled once, so
+/// that it loses digits only where the result itself leaves the range.
+fn apply_scales(a: &mut [f64], n: usize, d: &[i32]) {
+    for factor in a.chunks_exact_mut(n * n) {
+        for (column, &dc) in factor.chunks_exact_mut(n).zip(d) {
+            for (v, &dr) in column.iter_mut().zip(d) {
                 *v = times_pow2(*v, dc - dr);
             }
         }
@@ -99,13 +140,14 @@ fn balance(a: &mut [f64], n: usize, w: &mut Vec<f64>, d: &mut Vec<i32>) {
 }
 
 /// `a`, n by n, column-major, in the units that belong to it: `D^-1 a D` with a diagonal D of
-/// powers of 2 by the rule of EISPACK's balanc, or `a` as it is where those powers differ by
-/// less than 2^8. The eigenvalues are the same, and an eigen solver keeps the small ones
-/// better when no state is in units far from those of the others.
+/// powers of 2 that balances it (Algorithm 2 of James, Langou and Lowery, arXiv:1401.5766),
+/// or `a` as it is where those powers differ by less than 2^8. The eigenvalues are the same,
+/// and an eigen solver keeps the small ones better when no state is in units far from those
+/// of the others.
 pub fn balanced(a: &[f64], n: usize) -> Vec<f64> {
     let mut out = a.to_vec();
     if n > 0 && out.len() == n * n {
-        balance(&mut out, n, &mut Vec::new(), &mut Vec::new());
+        balance(&mut out, n);
     }
     out
 }
@@ -128,7 +170,7 @@ pub fn product_eigenvalues(factors: &[f64], n: usize) -> Result<Vec<(f64, f64)>,
     a.try_reserve_exact(factors.len())
         .map_err(|_| LinalgError::OutOfMemory)?;
     a.extend_from_slice(factors);
-    balance(&mut a, n, &mut Vec::new(), &mut Vec::new());
+    balance(&mut a, n);
     let mut p = Periodic {
         a,
         n,
@@ -791,5 +833,99 @@ mod tests {
             Ok(vec![(0.0, 0.0)])
         );
         assert_eq!(product_eigenvalues(&[0.0; 9], 3), Ok(vec![(0.0, 0.0); 3]));
+    }
+
+    /// The column sum and the row sum of index i without the diagonal.
+    fn sums(a: &[f64], n: usize, i: usize) -> (f64, f64) {
+        let off = (0..n).filter(|&j| j != i);
+        let column = off.clone().map(|j| a[i * n + j].abs()).sum();
+        (column, off.map(|j| a[j * n + i].abs()).sum())
+    }
+
+    #[test]
+    fn balancing_leaves_no_step_that_lowers_a_sum_by_5_percent() {
+        let mut rng = Rng(11);
+        let mut applied = 0;
+        for case in 0..3000 {
+            let n = 2 + case % 7;
+            // Sizes from 2^-60 to 2^60, a third of the entries 0 in every other matrix.
+            let a: Vec<f64> = (0..n * n)
+                .map(|_| {
+                    let e = (rng.next_u64() % 121) as i32 - 60;
+                    let zero = case % 2 == 1 && rng.next_u64().is_multiple_of(3);
+                    if zero { 0.0 } else { times_pow2(rng.unit(), e) }
+                })
+                .collect();
+            let mut moduli: Vec<f64> = a.iter().map(|v| v.abs()).collect();
+            let d = scale_exponents(&mut moduli, n);
+            // D^-1 a D.
+            let b: Vec<f64> = (0..n * n)
+                .map(|e| times_pow2(a[e], d[e / n] - d[e % n]))
+                .collect();
+            for i in 0..n {
+                let (c, r) = sums(&b, n, i);
+                if c > 0.0 && r > 0.0 {
+                    for k in -200..=200 {
+                        let stepped = times_pow2(c, k) + times_pow2(r, -k);
+                        assert!(stepped >= 0.95 * (c + r), "case {case}, {i}, {k}: {c} {r}");
+                    }
+                }
+            }
+            // The scaled matrix comes back where the exponents, 0 among them, are 8 apart.
+            let low = d.iter().fold(0, |l, &e| l.min(e));
+            let high = d.iter().fold(0, |h, &e| h.max(e));
+            let want = if high - low >= 8 { &b } else { &a };
+            applied += usize::from(high - low >= 8);
+            assert_eq!(&balanced(&a, n), want, "case {case}");
+        }
+        assert!(applied > 1000, "{applied}");
+    }
+
+    #[test]
+    fn balancing_keeps_the_eigenvalues() {
+        // B = [[2, 1], [1, 3]] with the second state in units of 2^-30.
+        let u = 2f64.powi(30);
+        let a = [2.0, u, 1.0 / u, 3.0];
+        let b = balanced(&a, 2);
+        assert_eq!(b, [2.0, 1.0, 1.0, 3.0]);
+        let root = 0.5 * 5.0_f64.sqrt();
+        for (e, want) in eigenvalues(&b, 2)
+            .unwrap()
+            .iter()
+            .zip([2.5 + root, 2.5 - root])
+        {
+            assert!((e.0 - want).abs() < 1e-12 && e.1 == 0.0, "{e:?} {want}");
+        }
+    }
+
+    #[test]
+    fn balancing_ends_on_every_matrix() {
+        // Nothing to do, or no size at all.
+        assert_eq!(balanced(&[], 0), Vec::<f64>::new());
+        assert_eq!(balanced(&[5.0], 1), [5.0]);
+        assert_eq!(balanced(&[0.0; 9], 3), [0.0; 9]);
+        // A zero column sum or row sum has no scale that balances it.
+        let one_way = [1.0, 0.0, 1e200, 1.0];
+        assert_eq!(balanced(&one_way, 2), one_way);
+        // Sums that are no finite number.
+        for big in [f64::INFINITY, f64::MAX] {
+            let a = [1.0, big, big, 1.0];
+            assert_eq!(balanced(&a, 2), a);
+        }
+        let a = [1.0, f64::NAN, 1e200, 1.0];
+        let b = balanced(&a, 2);
+        assert!(b[1].is_nan() && b[2] == 1e200, "{b:?}");
+        // c 4^k is past the largest number although c + r is not.
+        let a = [0.0, 4.6e307, 1e308, 0.0];
+        assert_eq!(balanced(&a, 2), a);
+        // At the smallest numbers the rounding of c / 4 lets every sweep take a step.
+        let (one, two) = (f64::from_bits(1), f64::from_bits(2));
+        let a = [0.0, two, one, 0.0];
+        assert_eq!(balanced(&a, 2), a);
+        // Entries near the two ends of the range come together.
+        let a = [0.0, 1e300, 1e-300, 0.0];
+        let b = balanced(&a, 2);
+        assert!((0.5..2.0).contains(&(b[1] / b[2])), "{b:?}");
+        assert!((b[1] * b[2] - 1.0).abs() < 1e-15, "{b:?}");
     }
 }
