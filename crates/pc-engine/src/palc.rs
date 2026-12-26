@@ -104,9 +104,8 @@ const POINT_ROOM_MOST: usize = 256;
 /// while it runs. It also leaves, for each point so far, half of what a point holds, 192
 /// bytes, which is what is made of the points when the run ends, and a `Point`, which is what
 /// the list of that copy takes when it grows, and 1 MiB; or `step` bytes, what a step takes
-/// beside its point, when that is more. When that is not to be had for as many points as it asks
-/// about, it asks about fewer. Gives the number of points up to which no further question is
-/// needed, or `None` when the memory does not give room for any.
+/// beside its point, when that is more. Gives the number of points
+/// up to which no further question is needed, or `None` when the memory does not give it.
 fn point_room(points: &mut Vec<Point>, step: usize) -> Option<usize> {
     let held = points.last().map_or(0, |p| {
         let reals = p.u.len() + p.tangent.len() + p.codim2.len() + p.mesh.len();
@@ -114,26 +113,20 @@ fn point_room(points: &mut Vec<Point>, step: usize) -> Option<usize> {
     }) + size_of::<Point>()
         + 64;
     let most = (POINT_ROOM_BYTES / held).clamp(1, POINT_ROOM_MOST);
+    let more = points.len().min(most);
+    points.try_reserve(more).ok()?;
     // A run either goes on, and takes a step, or it ends, and makes its result: not both.
     let spare = points
         .len()
         .checked_mul(held / 2 + 192 + size_of::<Point>())?
         .checked_add(1 << 20)?
         .max(step);
-    let mut more = points.len().min(most);
-    loop {
-        let mut probe: Vec<u8> = Vec::new();
-        let bytes = held.checked_mul(2 * more)?.checked_add(spare)?;
-        if points.try_reserve(more).is_ok() && probe.try_reserve_exact(bytes).is_ok() {
-            std::hint::black_box(probe.as_ptr());
-            return Some(points.len() + more);
-        }
-        // Room for fewer points may still be there.
-        if more <= POINT_ROOM_FIRST {
-            return None;
-        }
-        more = (more / 2).max(POINT_ROOM_FIRST);
-    }
+    let mut probe: Vec<u8> = Vec::new();
+    probe
+        .try_reserve_exact(held.checked_mul(2 * more)?.checked_add(spare)?)
+        .ok()?;
+    std::hint::black_box(probe.as_ptr());
+    Some(points.len() + more)
 }
 
 /// Holds `numbers` numbers, for a part of a run that comes after its branch, while the points
