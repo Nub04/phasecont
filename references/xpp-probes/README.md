@@ -269,6 +269,7 @@ In the status column, "matches" means PhaseCont agrees with XPPAUT (same value, 
 | `name-sum-state` | Can a variable be named `sum` (XPPAUT 8.5.2)? | `sum'=0` | error (no output) | ODE0013 warning | PhaseCont choice |
 | `name-of-par` | Can a parameter be named `of` (XPPAUT 8.5.2)? | `par of=9` | error (no output) | ODE0013 warning | PhaseCont choice |
 | `name-end-fixed` | Can a fixed quantity be named `end` (XPPAUT 8.5.2)? | `end=9` | error (no output) | ODE0013 warning | PhaseCont choice |
+| `name-hom-bcs-fixed` | Can a fixed quantity be named `hom_bcs` (XPPAUT 8.5.2)? | `hom_bcs=9` | error (no output); the same for a variable, a number, a function and its argument | ODE0013 warning (none for a parameter, `hom-bcs-name`) | PhaseCont choice |
 | `name-ishift-par` | Can a parameter be named `ishift` (XPPAUT 8.5.2)? | `par ishift=9` | error (no output) | ODE0013 warning | PhaseCont choice |
 | `name-arg10-par` | Can a parameter be named `arg10` (XPPAUT 8.5.2)? | `par arg10=9` | error (no output); the same for `arg11` to `arg20`, not for `arg21` | ODE0013 warning | PhaseCont choice |
 | `name-set-formal` | Can a function argument be named `set` (XPPAUT 8.5.2)? | `f(set)=set+2` | error ("Illegal syntax"); the same for `sum`, `of`, `end`, `ishift`, not for `arg10` | ODE0013 warning | PhaseCont choice |

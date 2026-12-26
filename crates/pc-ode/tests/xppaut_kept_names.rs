@@ -74,3 +74,22 @@ fn a_near_name_is_not_reported() {
         assert_eq!(got, [], "{name}");
     }
 }
+
+/// `hom_bcs` is a builtin of XPPAUT too. A parameter of that name gets no
+/// warning: probe `hom-bcs-name` pins that.
+#[test]
+fn hom_bcs_is_reported_except_as_a_parameter() {
+    for text in [
+        "hom_bcs'=-hom_bcs\ndone\n",
+        "x'=-x\nhom_bcs=3\ndone\n",
+        "x'=-x\n!hom_bcs=3\ndone\n",
+        "x'=-x\nnumber hom_bcs=3\ndone\n",
+        "x'=-x\nwiener hom_bcs\ndone\n",
+        "x'=-x\naux hom_bcs=3\ndone\n",
+        "f(u,hom_bcs)=u+hom_bcs\nx'=-f(x,1)\ndone\n",
+    ] {
+        warned(text, "hom_bcs");
+    }
+    assert_eq!(warnings("par hom_bcs=3\nx'=hom_bcs-x\ndone\n"), []);
+    assert_eq!(warnings("par hom_bc=3\nx'=hom_bc-x\ndone\n"), []);
+}

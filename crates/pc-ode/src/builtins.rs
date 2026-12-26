@@ -128,7 +128,7 @@ pub fn yields_to_model(key: &str) -> bool {
 /// True for the words, not builtins here, that XPPAUT 8.5.2 keeps for itself: it refuses a file
 /// that declares one ("is a duplicate name") or has one as a function argument.
 pub fn xppaut_word(key: &str) -> bool {
-    matches!(key, "set" | "sum" | "of" | "end" | "ishift")
+    matches!(key, "set" | "sum" | "of" | "end" | "ishift" | "hom_bcs")
 }
 
 /// True for a name that PhaseCont reads as the model's own and XPPAUT 8.5.2 refuses to see

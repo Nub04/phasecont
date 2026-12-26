@@ -576,7 +576,8 @@ impl<'a> Checker<'a> {
             self.report(RESERVED_NAME, name.span, message, Vec::new());
             return;
         }
-        if xppaut_keeps(name.key()) {
+        // A parameter `hom_bcs` gets no warning, as probe `hom-bcs-name` pins it.
+        if xppaut_keeps(name.key()) && !(kind == SymbolKind::Parameter && name.key() == "hom_bcs") {
             // XPPAUT 8.5.2 refuses every other declaration of the name, but loads a file
             // with such an `aux` quantity and only reports it (measured 2026-12-24 and 26).
             let builtin = yields_to_model(name.key());
