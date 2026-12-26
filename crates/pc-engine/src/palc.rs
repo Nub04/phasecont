@@ -775,15 +775,33 @@ fn broken_step(
         .map_err(classify)
 }
 
-/// How the warnings about a jump of the states begin.
-pub(crate) const JUMP_WARNING: &str = "a state changed far more than the curve gives";
-
 /// Whether a state changed far more on the last step of `points` than the curve gives: with
 /// states far below 1 a step can jump past folds to another part of the curve, where no sign
 /// changes either.
 fn jumped(p: &dyn Problem, points: &[Point], opts: &Options) -> bool {
     p.checks_other_branch()
         && crate::ep::state_jump(&points[points.len() - 2..], opts.tol_x).is_some()
+}
+
+/// The run as it was before the first step that was refused because a state jumped.
+struct Held {
+    points: usize,
+    specials: usize,
+    warnings: usize,
+    doubted: usize,
+    x: Vec<f64>,
+    v: Vec<f64>,
+    h: f64,
+}
+
+impl Held {
+    /// Whether the shorter steps got on up to `at`: the curve turned in the parameter, or it
+    /// was followed farther than the refused step reached.
+    fn passed(&self, at: &Point) -> bool {
+        let n = self.x.len();
+        let (from, dir) = (self.x[n - 1], self.v[n - 1]);
+        at.tangent[n - 1] * dir < 0.0 || (at.alpha - from) * dir.signum() > self.h
+    }
 }
 
 /// The tests to look at on the last step of `points`, test t in bit t: all of them, but on
@@ -953,8 +971,9 @@ pub(crate) fn run_branch_with(
     let mut points = vec![first];
     let mut specials = Vec::new();
     let (lo, hi) = opts.bounds;
-    // The point from which jumps are taken after all, told of once a step got on from it.
-    let mut jumps_from = None;
+    // Where to go back to when the steps shorter than a refused jump do not get on. The
+    // points taken since are given out only once they stay.
+    let mut held: Option<Held> = None;
     let stop = 'run: {
         if let Err(e) = p.accept(&x) {
             break 'run classify(e);
@@ -973,13 +992,20 @@ pub(crate) fn run_branch_with(
         let mut doubted = 0;
         // The number of points that there is room for, as far as it was asked.
         let mut room_for = POINT_ROOM_FIRST;
-        // The step size at which a step was first refused because a state jumped, and whether
-        // such steps are taken after all because no shorter one got on.
-        let mut jump_refused = None;
+        // Set once the shorter steps did not get on: a jump is then taken as it is.
         let mut take_jumps = false;
         loop {
             if cancel.load(Ordering::Relaxed) {
                 break 'run StopReason::Cancelled;
+            }
+            if (points.len() > opts.max_steps || h < opts.hmin)
+                && let Some(back) = held.take()
+            {
+                points.truncate(back.points);
+                specials.truncate(back.specials);
+                warnings.truncate(back.warnings);
+                (doubted, x, v, h) = (back.doubted, back.x, back.v, back.h);
+                (take_jumps, landing) = (true, None);
             }
             if points.len() > opts.max_steps {
                 break 'run StopReason::MaxSteps;
@@ -992,12 +1018,6 @@ pub(crate) fn run_branch_with(
                 room_for = more;
             }
             if h < opts.hmin {
-                if let Some(refused) = jump_refused.take() {
-                    jumps_from = Some(points.len() - 1);
-                    take_jumps = true;
-                    h = refused;
-                    continue;
-                }
                 if let Some((bound, e)) = landing {
                     warnings.push(format!(
                         "the point on the bound {bound} could not be computed with any step"
@@ -1158,7 +1178,7 @@ pub(crate) fn run_branch_with(
                 if doubt {
                     warn_doubt(&mut warnings, &mut doubted, points.len() - 1, opts);
                 }
-                if guarded {
+                if guarded && held.is_none() {
                     on_point(&points[points.len() - 1]);
                 }
                 break 'run found.err().unwrap_or(reason);
@@ -1208,9 +1228,6 @@ pub(crate) fn run_branch_with(
             );
             if guarded && found.is_ok() && !(start_is_special && points.len() == 2) {
                 let jump = !take_jumps && !last_try && jumped(p, &points, opts);
-                if jump {
-                    jump_refused.get_or_insert(h);
-                }
                 let broken = match jump {
                     true => Ok(true),
                     false => broken_step(p, &points, &specials[kept.1..], h, opts, cancel),
@@ -1221,6 +1238,17 @@ pub(crate) fn run_branch_with(
                         points.pop();
                         warnings.truncate(kept.0);
                         specials.truncate(kept.1);
+                        if jump && held.is_none() {
+                            held = Some(Held {
+                                points: points.len(),
+                                specials: kept.1,
+                                warnings: kept.0,
+                                doubted,
+                                x: x.clone(),
+                                v: v.clone(),
+                                h,
+                            });
+                        }
                         h /= 2.0;
                         p.adapt(&mut x, &mut v, true);
                         continue;
@@ -1248,7 +1276,9 @@ pub(crate) fn run_branch_with(
             if doubt {
                 warn_doubt(&mut warnings, &mut doubted, points.len() - 1, opts);
             }
-            if guarded {
+            if let Some(back) = held.take_if(|back| back.passed(&points[points.len() - 1])) {
+                points[back.points..].iter().for_each(&mut *on_point);
+            } else if guarded && held.is_none() {
                 on_point(&points[points.len() - 1]);
             }
             if let Err(r) = found {
@@ -1260,21 +1290,14 @@ pub(crate) fn run_branch_with(
             x = x1;
             v = vn;
             p.adapt(&mut x, &mut v, false);
-            // A step of the refused size got through, so that place is passed.
-            if jump_refused.is_some_and(|refused| h >= refused) {
-                jump_refused = None;
-            }
             if iters <= 3 {
                 h = (1.3 * h).min(opts.hmax);
             }
         }
     };
-    if let Some(k) = jumps_from.filter(|&k| points.len() > k + 1) {
-        warnings.push(format!(
-            "{JUMP_WARNING} near point {k}, and no shorter step got on, so the run may have \
-             jumped to another part of the curve; check the points there with a smaller Hmin, \
-             or with the states in larger units"
-        ));
+    // A run that ended while points were held keeps them.
+    if let Some(back) = held {
+        points[back.points..].iter().for_each(on_point);
     }
     // A caller of the C interface reads the warnings, not the text of the stop.
     if let StopReason::Error(EngineError::BadProblem(m)) = &stop

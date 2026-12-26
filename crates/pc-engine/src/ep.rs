@@ -10,9 +10,7 @@ use crate::jumps;
 use crate::lost::{self, Spectrum};
 use crate::model::ModelEval;
 use crate::normal::{SITTING_TOL, attach_map_coefficients};
-use crate::palc::{
-    JUMP_WARNING, NOT_FINITE_STOP, residual_at_floor, run_branch_with, step_at_floor,
-};
+use crate::palc::{NOT_FINITE_STOP, residual_at_floor, run_branch_with, step_at_floor};
 use crate::problem::Problem;
 use crate::refine::{
     branch_point_between, branch_point_on, broken_branch_point, refine_specials, refined_hopf,
@@ -814,13 +812,11 @@ pub(crate) fn state_jump(points: &[Point], tol_x: f64) -> Option<usize> {
 
 /// Adds the warnings of `lost::lost_points` to an equilibrium or fixed point branch.
 fn lost_warnings(branch: &mut Branch, map: bool, opts: &Options, skip_first: bool) {
-    // The run already told of a jump that it took because no shorter step got on.
-    let told = branch.warnings.iter().any(|w| w.starts_with(JUMP_WARNING));
-    if let Some(k) = state_jump(&branch.points, opts.tol_x).filter(|_| !told) {
+    if let Some(k) = state_jump(&branch.points, opts.tol_x) {
         branch.warnings.push(format!(
-            "{JUMP_WARNING} between points {k} and {}, so the run may have jumped to another \
-             part of the curve; check the points there with a smaller Hmax, or with the states \
-             in larger units",
+            "a state changed far more than the curve gives between points {k} and {}, so the \
+             run may have jumped to another part of the curve; check the points there with a \
+             smaller Hmax, or with the states in larger units",
             k + 1
         ));
     }

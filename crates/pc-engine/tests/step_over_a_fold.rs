@@ -4,7 +4,7 @@
 // Test references may use the std functions; see clippy.toml.
 #![allow(clippy::disallowed_methods)]
 
-use pc_engine::{Branch, EpSetup, Evaluator, Options, build, continue_ep};
+use pc_engine::{Branch, EpSetup, Evaluator, Options, StopReason, build, continue_ep};
 use pc_ode::{MapLoader, SourceMap, load};
 use std::sync::atomic::AtomicBool;
 
@@ -55,4 +55,48 @@ fn a_step_past_the_folds_of_small_states_is_taken_again() {
             b.warnings
         );
     }
+}
+
+// With states near 1e-6 no shorter step gets past the fold. The run then goes on as it did
+// before the steps were refused: to the bound, with the warning of the jump. The points given
+// out while it ran are those of the branch.
+#[test]
+fn a_fold_that_no_shorter_step_passes_does_not_end_the_run() {
+    let y = "(-847609.19096369809)*x";
+    let mut map = SourceMap::new();
+    let top = map.add(
+        "t.ode",
+        format!("par a=1\nx'=-1.1797890002384703e-6*(a+{y}-({y})^3)\ndone\n"),
+    );
+    let l = load(top, &mut map, &mut MapLoader::new());
+    let mut m = build(&l.expanded, &l.info, Evaluator::Jit).expect("builds");
+    let opts = Options {
+        bounds: (-1.0, 1.5),
+        hmax: 0.3,
+        h0: 0.03,
+        hmin: 1e-9,
+        max_steps: 4000,
+        direction: -1.0,
+        ..Options::default()
+    };
+    let setup = EpSetup::new(0, vec![1.0], vec![-1.562_887_674_375_727_6e-6]);
+    let mut given = Vec::new();
+    let b = continue_ep(
+        m.as_mut(),
+        &setup,
+        &opts,
+        &AtomicBool::new(false),
+        &mut |p| {
+            given.push(p.alpha);
+        },
+    )
+    .unwrap();
+    assert_eq!(b.stop, StopReason::Bounds, "{:?}", b.warnings);
+    assert!(
+        b.warnings.iter().any(|w| w.contains("may have jumped")),
+        "{:?}",
+        b.warnings
+    );
+    let kept: Vec<f64> = b.points.iter().map(|p| p.alpha).collect();
+    assert_eq!(given, kept);
 }
