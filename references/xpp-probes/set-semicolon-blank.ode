@@ -1,7 +1,7 @@
 # set-semicolon-blank: Is a semicolon after a blank a separator in a set (XPPAUT 8.5.2)?
 # args: -uset s
 # xpp: va=5 vb=7
-# pc: ODE0020
+# pc: ok
 x'=0
 x(0)=1
 par a=1,b=2

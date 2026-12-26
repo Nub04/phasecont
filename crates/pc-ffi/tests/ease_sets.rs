@@ -188,3 +188,17 @@ fn a_set_in_an_array_block_is_listed_for_each_copy() {
         ])
     );
 }
+
+#[test]
+fn separators_before_and_between_entries_are_read() {
+    let both = vec![e("a", "5", Some(5.0)), e("b", "7", Some(7.0))];
+    for set in [
+        "set s {a=5 ; b=7}",
+        "set s {;a=5;b=7}",
+        "set s {, a=5, ;b=7}",
+    ] {
+        assert_eq!(entries(set), both, "{set}");
+    }
+    assert_eq!(entries("set s {, a=5}"), vec![e("a", "5", Some(5.0))]);
+    assert_eq!(entries("set s {;}"), vec![]);
+}

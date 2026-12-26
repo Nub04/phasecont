@@ -373,8 +373,11 @@ In the status column, "matches" means PhaseCont agrees with XPPAUT (same value, 
 | `set-repeat` | Which of two sets of one name runs (XPPAUT 8.5.2)? | `set s {a=5}`, `set s {b=7}`, `-internset 0 -uset s` | a=5 b=7 (both, in file order) | both are listed | matches |
 | `set-earlier` | Are the sets above the named one applied in a batch run (XPPAUT 8.5.2)? | `set u {a=9,b=9}`, `set t {a=8}`, `set s {b=6}`, `-internset 0 -uset t` | a=8 b=9 (u, then t) | each block is listed for itself | matches |
 | `set-repeat-apart` | Is a set between two sets of the named one applied (XPPAUT 8.5.2)? | `set s {a=5}`, `set t {b=7}`, `set s {a=7}`, `-internset 0 -uset s` | a=7 b=7 (all three) | each block is listed for itself | matches |
-| `set-semicolon-blank` | Is a semicolon after a blank a separator in a set (XPPAUT 8.5.2)? | `set s {a=5 ; b=7}` | a=5 b=7 | ODE0020 error | PhaseCont choice (the reader is unchanged) |
-| `set-lead-comma` | May a set start with a comma (XPPAUT 8.5.2)? | `set s {, a=5}` | a=5 | ODE0020 error | PhaseCont choice (the reader is unchanged) |
+| `set-semicolon-blank` | Is a semicolon after a blank a separator in a set (XPPAUT 8.5.2)? | `set s {a=5 ; b=7}` | a=5 b=7 | a=5 b=7 | matches |
+| `set-lead-comma` | May a set start with a comma (XPPAUT 8.5.2)? | `set s {, a=5}` | a=5 | a=5 | matches |
+| `set-double-separator` | Are two separators in a row read in a set (XPPAUT 8.5.2)? | `set s {a=5,, ;b=7}` | a=5 b=7 | a=5 b=7 | matches |
+| `set-end-separator` | May separators stand before the closing brace of a set (XPPAUT 8.5.2)? | `set s {a=5;b=7 ; ,}` | a=5 b=7 | a=5 b=7 | matches |
+| `set-tab-separator` | Are tabs around the separators of a set passed over (XPPAUT 8.5.2)? | `set s {<tab>,a=5<tab>;<tab>,b=7<tab>}` | a=5 b=7 | a=5 b=7 | matches |
 
 ## Notes
 

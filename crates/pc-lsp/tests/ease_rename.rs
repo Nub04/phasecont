@@ -481,3 +481,21 @@ fn an_unknown_method_and_bad_parameters_still_get_errors() {
         );
     }
 }
+
+#[test]
+fn a_name_is_renamed_on_set_lines_with_blanks_and_semicolons() {
+    for set in [
+        "set s {a=1 ; b=2}",
+        "set s {;a=1;b=2}",
+        "set s {, a=1, ;b=2}",
+        "set s {a=1;;b=2 ;}",
+        "set s {a =1 ;b=2}",
+    ] {
+        let got = renamed(&format!("par a=1, |b=2\nx'=a*x+b\n{set}\ndone\n"), "rate");
+        let want = format!(
+            "par a=1, rate=2\nx'=a*x+rate\n{}\ndone\n",
+            set.replace('b', "rate")
+        );
+        assert_eq!(got.as_deref(), Ok(want.as_str()), "{set}");
+    }
+}
