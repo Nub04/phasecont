@@ -4542,7 +4542,7 @@ classdef RunPanel < handle
                         end
                         v = regexp(w(j), "of the H point near point (\d+):", "tokens", "once");
                         if ~isempty(v)
-                            near = hopf(abs([hopf.Index] - str2double(v(1))) <= 1);
+                            near = hopf([hopf.Index] == str2double(v(1)));
                             at = [at arrayfun(@(s) s.P(br.FreeIndex), near(:).')]; %#ok<AGROW>
                         end
                     end
