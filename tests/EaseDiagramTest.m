@@ -198,6 +198,79 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             testCase.scriptGivesTheSameBranches(other);
         end
 
+        function aHopfClickSaysWhatEachTypeComputesAndFillsFree2(testCase)
+            st = testCase.open(EaseDiagramTest.Brusselator);
+            st.Plane.selectPoint(1);
+            r = st.Runner;
+            r.setFree("b");
+            r.setBounds([0.5 3]);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            r.pickSpecial(1, find([r.Branches{1}.Specials.Label] == "H", 1));
+            testCase.verifySubstring(st.Status, "LC (periodic orbits born here)");
+            testCase.verifySubstring(st.Status, "H (the curve of Hopf points)");
+            testCase.verifySubstring(st.Status, "Free 2 = a, the only other parameter.");
+            testCase.verifyEqual(r.Free2, "a");
+        end
+
+        function aRunThatUsesUpItsStepsSaysHowFarItGot(testCase)
+            st = testCase.open(EaseDiagramTest.Decay);
+            st.Plane.selectPoint(1);
+            r = st.Runner;
+            r.setFree("a");
+            r.setSteps(3);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            br = r.Branches{1};
+            testCase.verifySubstring(st.Status, "stopped after 3 steps;");
+            testCase.verifySubstring(st.Status, sprintf("(it reached a = %.6g)", br.Alpha(end)));
+        end
+
+        function aCycleBranchThatKeepsItsParameterIsExplained(testCase)
+            st = testCase.open("par mu=0.4" + newline + "x'=y" + newline ...
+                + "y'=mu*(1-x^2)*y-x" + newline + "init x=0.1, y=0" + newline + "done" + newline);
+            st.Plane.selectPoint(1);
+            r = st.Runner;
+            r.setFree("mu");
+            r.setDirection(-1);
+            r.setBounds([-1 1]);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            r.pickSpecial(1, find([r.Branches{1}.Specials.Label] == "H", 1));
+            r.setSteps(20);
+            r.setBounds([-1 1]);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            br = r.Branches{end};
+            testCase.assertEqual(br.Type, "LC");
+            testCase.verifySubstring(st.Status, "mu stayed at 0 along the whole branch");
+            testCase.verifySubstring(st.Status, "first Lyapunov coefficient 0");
+        end
+
+        function aFoldAndAHopfPointAtOnePlaceAreNamedZH(testCase)
+            st = testCase.open("par mu=1" + newline + "x'=mu-x^2" + newline + "y'=x*y-z" ...
+                + newline + "z'=y+x*z" + newline + "init x=1, y=0, z=0" + newline + "done" + newline);
+            r = st.Runner;
+            st.Plane.selectPoint(find(arrayfun(@(p) p.U(1) > 0.5, st.Plane.AutoEquilibria)));
+            r.setFree("mu");
+            r.setDirection(-1);
+            r.setBounds([-1 2]);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            text = string(get(findobj(testCase.diagramAxes(st), "Tag", "pc-diagram-label"), "String"));
+            testCase.verifyTrue(any(contains(text, "LP H (ZH)")), strjoin(text, "; "));
+        end
+
+        function warningsThatDifferInNumbersAreOneLine(testCase)
+            w = ["H point at r = 0.5: no normal form coefficient: x"; ...
+                "H point at r = -1.25e-03: no normal form coefficient: x"; ...
+                "roots with a positive real part are missing (first: point 4, 3 of 4 found)"; ...
+                "roots with a positive real part are missing (first: point 9, 1 of 4 found)"];
+            out = phasecont.app.RunPanel.groupWarnings(w);
+            testCase.verifyNumElements(out, 2);
+            testCase.verifyEqual(nnz(endsWith(out, "(2 places)")), 2);
+        end
+
         function atMostTwentyEquilibriaAreFollowedAndTheStatusSaysSo(testCase)
             st = testCase.open("par r=1" + newline + "x'=sin(pi*x)" + newline + "y'=r-y" ...
                 + newline + "init x=1, y=1" + newline + "done" + newline);

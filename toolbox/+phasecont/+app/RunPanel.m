@@ -1654,7 +1654,9 @@ classdef RunPanel < handle
             % are one line with a count, and the advice about the mesh comes
             % first.
             list = unique(phasecont.app.RunPanel.windowWords(list(:)), "stable");
-            where = "\s*(between points \d+ and \d+|near point \d+|at alpha = [^:;,]+)";
+            where = "\s*(between points \d+ and \d+|from point \d+ to point \d+" ...
+                + "|near point \d+|\(first: point \d+[^)]*\)|at alpha = [^:;,]+" ...
+                + "|at [A-Za-z]\w* = [-+]?[0-9.]+(e[-+]?\d+)?)";
             keys = regexprep(list, where, " #");
             out = strings(0, 1);
             for key = unique(keys, "stable").'
@@ -3484,6 +3486,9 @@ classdef RunPanel < handle
                         hint = sprintf("its steps are small beside the states of this " ...
                             + "model: type Hmax = %.2g under More and click Start", h);
                     end
+                    a = br(k).Alpha(end, 1:numel(br(k).Free));
+                    hint = hint + " (it reached " ...
+                        + strjoin(br(k).Free(:).' + " = " + compose("%.6g", a(:).'), ", ") + ")";
                     parts(end+1) = sprintf("%s: %s, %s, stopped after %s; %s", what, ...
                         counted(size(br(k).Alpha, 1), "point", "points"), spec, ...
                         counted(size(br(k).Alpha, 1) - 1, "step", "steps"), hint); %#ok<AGROW>
@@ -3525,6 +3530,12 @@ classdef RunPanel < handle
             if state ~= "cancelled" && ~isempty(why)
                 text = text + " " + strjoin(why, " ");
             end
+            for k = 1:numel(br)
+                still = obj.stoodStill(br(k), call);
+                if still ~= ""
+                    text = text + " " + still;
+                end
+            end
             obj.Progress = sum(arrayfun(@(b) size(b.Alpha, 1), br));
         end
 
@@ -3549,6 +3560,31 @@ classdef RunPanel < handle
                 obj.Earlier = "";
             elseif empty && bitand(halves, 1)
                 said = "";
+            end
+        end
+
+        function text = stoodStill(~, br, call)
+            % What it means that a branch of cycles kept its parameter, or "".
+            % The measure is that of the engine's warning of a vertical
+            % branch (SPEC, the Run panel).
+            text = "";
+            a = br.Alpha;
+            if br.Type ~= "LC" || size(a, 1) < 3 || size(a, 2) ~= 1 ...
+                    || any(contains(br.Warnings, "the parameter does not change"))
+                return
+            end
+            tol = 1e-10;
+            given = lastValue(call(3:end), "TolX");
+            if isscalar(given)
+                tol = given;
+            end
+            if max(a) - min(a) <= 10 * tol * (1 + abs(a(1)))
+                name = br.Free(1);
+                text = sprintf("%s stayed at %.6g along the whole branch: all these cycles " ...
+                    + "exist at that one value of %s (a conservative model, or a Hopf point " ...
+                    + "with first Lyapunov coefficient 0), and their size and period change " ...
+                    + "along it. For another %s, set it and start an orbit in the plane.", ...
+                    name, round(a(1), 6, "significant") + 0, name, name);
             end
         end
 
@@ -4069,6 +4105,7 @@ classdef RunPanel < handle
             labels = flipud(findobj(obj.Ui.Axes, "Tag", "pc-diagram-label"));
             [sx, sy] = obj.pixelScale();
             labels = oneLabelAPlace(labels, sx, sy);
+            obj.nameZeroHopf(labels, sx);
             curve = obj.curvePixels(sx, sy);
             frame = [obj.Ui.Axes.XLim * sx, obj.Ui.Axes.YLim * sy];
             placed = zeros(0, 4);
@@ -4121,6 +4158,37 @@ classdef RunPanel < handle
                     t.HorizontalAlignment = sides((c(1) > 0) + 1);
                     t.VerticalAlignment = ends((c(2) > 0) + 1);
                     t.Position = [x0 / sx, y0 / sy, 0];
+                end
+            end
+        end
+
+        function nameZeroHopf(obj, labels, sx)
+            % A fold and a Hopf point at one place that the engine calls a
+            % zero-Hopf point are labeled "LP H (ZH)". The stored labels stay.
+            if obj.View ~= "branches"
+                return
+            end
+            at = zeros(1, 0);
+            for k = 1:numel(obj.Branches)
+                br = obj.Branches{k};
+                w = br.Warnings(startsWith(br.Warnings, "H point at ") ...
+                    & contains(br.Warnings, "zero-Hopf point"));
+                if isscalar(br.Free) && br.Free == obj.DiagramFree
+                    for j = 1:numel(w)
+                        v = regexp(w(j), "^H point at \S+ = ([^:]+):", "tokens", "once");
+                        if ~isempty(v)
+                            at(end+1) = str2double(v(1)); %#ok<AGROW>
+                        end
+                    end
+                end
+            end
+            for t = labels(:).'
+                parts = split(string(t.String), ", ");
+                % The warning gives six digits of the value.
+                here = any(abs(at - t.UserData(1)) <= max(6 / sx, 1e-5 * abs(t.UserData(1))));
+                if here && any(parts == "LP") && any(parts == "H")
+                    rest = parts(parts ~= "LP" & parts ~= "H");
+                    t.String = char(strjoin(["LP H (ZH)"; rest], ", "));
                 end
             end
         end
@@ -4698,8 +4766,16 @@ classdef RunPanel < handle
                 obj.Ui.Type.Value = char(first);
                 obj.refreshControls();
                 obj.showSeed();
+                said = arrayfun(@(t) t + " (" + typeWords(obj.Model, label, t) + ")", types);
                 msg = msg + " " + label + " point: the seed of the next run. Types offered: " ...
-                    + strjoin(types, ", ") + ".";
+                    + strjoin(said, ", ") + ".";
+                % A curve takes a second free parameter; with two there is one.
+                others = obj.Model.Parameters(obj.Model.Parameters ~= obj.Free);
+                if numel(obj.Model.Parameters) == 2 && isscalar(others) && obj.Free2 == "" ...
+                        && any(arrayfun(@phasecont.app.RunPanel.isCurveType, types))
+                    obj.setFree2(others);
+                    msg = msg + " Free 2 = " + others + ", the only other parameter.";
+                end
             elseif br.Type == "LC"
                 obj.clearStart();
                 obj.SeedBranch = hit.Branch;
@@ -5035,6 +5111,44 @@ switch type
         style = "-.";
     otherwise
         style = ":";
+end
+end
+
+function text = typeWords(m, label, type)
+% What a run of TYPE from a point with LABEL computes, in a few words.
+switch type
+    case "LC"
+        text = "periodic orbits born here";
+        if label == "PD"
+            text = "the cycles of twice the period";
+        elseif label == "BPC"
+            text = "the other branch of cycles";
+        end
+    case "H"
+        text = "the curve of Hopf points";
+    case "LP"
+        text = "the curve of folds";
+    case "LPC"
+        text = "the curve of folds of cycles";
+    case "PD"
+        text = "the curve of period doublings";
+    case "NS"
+        text = "the curve of torus points";
+        if m.IsMap
+            text = "the curve of Neimark-Sacker points";
+        end
+    case "HOM"
+        text = "the curve of homoclinic orbits";
+    otherwise
+        text = "equilibria from this point";
+        if m.IsMap
+            text = "fixed points from this point";
+        end
+        if label == "BP"
+            text = "the other branch through this point";
+        elseif label == "PD"
+            text = "the points of twice the period";
+        end
 end
 end
 
