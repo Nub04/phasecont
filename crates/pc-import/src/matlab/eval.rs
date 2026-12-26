@@ -2586,6 +2586,7 @@ impl<'a> Interp<'a> {
                 };
                 let idx = self.eval_indices(f, args, len, name, column)?;
                 self.select(f, ex.at, name, v, idx)
+                    .map(|v| as_column(v, args))
             }
             V::Poison(_) => self.read_name(f, ex.at, name),
         }
@@ -2611,11 +2612,12 @@ impl<'a> Interp<'a> {
                 out.push(s);
             }
         }
-        Ok(if idx.1 {
+        let v = if idx.1 {
             norm(out, if len == 1 { true } else { row })
         } else {
             V::S(out.remove(0))
-        })
+        };
+        Ok(as_column(v, args))
     }
 
     /// True when `b` in `v(a,b)` is the number 1, so that `v(a,1)` of a column `v` is `v(a)`.
@@ -3461,6 +3463,7 @@ impl<'a> Interp<'a> {
             Some(V::Poison(_)) | None => V::Empty,
             Some(v) => v.clone(),
         };
+        let absent = matches!(cur, V::Empty);
         // A copy of the state or parameter vector is an ordinary vector once it changes.
         let cur = self.as_vec(f, at, cur)?;
         let (mut elems, mut row) = match cur {
@@ -3476,6 +3479,7 @@ impl<'a> Interp<'a> {
                 ));
             }
         };
+        let two = args.len() == 2;
         let args = match args {
             [_, b] if (!row || elems.len() < 2) && self.second_index_is_one(f, b, name)? => {
                 row = false;
@@ -3491,19 +3495,51 @@ impl<'a> Interp<'a> {
                 format!("`{name}(i,j) = ...` indexes a matrix; use `{name}(k)`"),
             ));
         }
-        // Indices may grow the vector by one: they are checked against length + 1.
-        f.ends.push(elems.len());
-        let iv = self.eval(f, &args[0]);
-        f.ends.pop();
-        let iv = self.as_vec(f, at, iv?)?;
-        let ids: Vec<Sc> = match iv {
-            V::S(s) => vec![s],
-            V::Vec(e, _) => e.into_vec(),
-            _ => return Err(self.e(f, args[0].at, Kind::Unsupported, "an index must be numbers")),
+        // `x(:) = ...` and `x(:,1) = ...` name every element there is; no index is read.
+        let all = matches!(args[0].k, Ek::Colon);
+        let ids: Vec<Sc> = if all {
+            Vec::new()
+        } else {
+            // Indices may grow the vector by one: they are checked against length + 1.
+            f.ends.push(elems.len());
+            let iv = self.eval(f, &args[0]);
+            f.ends.pop();
+            match self.as_vec(f, at, iv?)? {
+                V::S(s) => vec![s],
+                V::Vec(e, _) => e.into_vec(),
+                _ => {
+                    return Err(self.e(
+                        f,
+                        args[0].at,
+                        Kind::Unsupported,
+                        "an index must be numbers",
+                    ));
+                }
+            }
         };
         let v = self.as_vec(f, at, v)?;
+        // The places of a colon are the elements `x` has; `x(:,1)` of a variable without a
+        // value becomes the column that is assigned.
+        let places = match (all, elems.len(), &v) {
+            (false, ..) => ids.len(),
+            (true, 0, V::S(_)) if two && absent => 1,
+            (true, 0, V::Vec(e, _)) if two && absent && !e.is_empty() => e.len(),
+            (true, 0, _) => {
+                return Err(self.e(
+                    f,
+                    at,
+                    Kind::Unsupported,
+                    format!(
+                        "`{name}(:) = ...` is translated when `{name}` already has its elements; \
+                         create it first, for example `{name} = zeros(n,1)`, or write \
+                         `{name} = ...` for the whole vector"
+                    ),
+                ));
+            }
+            (true, n, _) => n,
+        };
         let vals: Vec<Sc> = match v {
-            V::S(s) => vec![s; ids.len()],
+            V::S(s) => vec![s; places],
             V::Vec(e, _) => e.into_vec(),
             V::Empty => {
                 return Err(self.e(
@@ -3522,14 +3558,21 @@ impl<'a> Interp<'a> {
                 ));
             }
         };
-        if vals.len() != ids.len() {
+        if vals.len() != places {
             return Err(self.e(
                 f,
                 at,
                 Kind::Mismatch,
-                format!("{} values are assigned to {} places", vals.len(), ids.len()),
+                format!("{} values are assigned to {places} places", vals.len()),
             ));
         }
+        let ids = if all {
+            (1..=places)
+                .map(|i| Sc::num(i as f64))
+                .collect::<Result<Vec<_>>>()?
+        } else {
+            ids
+        };
         for (s, val) in ids.iter().zip(vals) {
             if s.lg {
                 return Err(self.e(
@@ -5265,6 +5308,14 @@ pub fn norm(mut e: Vec<Sc>, row: bool) -> V {
         V::S(e.remove(0))
     } else {
         V::Vec(e.into(), row)
+    }
+}
+
+/// `x(:)` is a column, whatever shape `x` has.
+fn as_column(v: V, args: &[Ex]) -> V {
+    match (v, args) {
+        (V::Vec(e, _), [a]) if matches!(a.k, Ek::Colon) => V::Vec(e, false),
+        (v, _) => v,
     }
 }
 
