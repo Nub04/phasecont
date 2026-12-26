@@ -428,8 +428,11 @@ classdef LatexStudio < handle
             end
             errs = app.Result.Errors;
             if k < 1 || k > numel(errs)
-                error("phasecont:app:noSuchError", ...
-                    "There are %d errors, so %d is not one of them.", numel(errs), k);
+                said = sprintf("There are %d errors", numel(errs));
+                if isscalar(errs)
+                    said = "There is 1 error";
+                end
+                error("phasecont:app:noSuchError", "%s, so %d is not one of them.", said, k);
             end
             lines = app.errorContext(errs(k));
             app.Ui.List.Value = app.Ui.List.Items{k};
@@ -795,8 +798,11 @@ classdef LatexStudio < handle
                 list = st.Runner.Branches;
             end
             if k < 1 || k > numel(list)
-                error("phasecont:app:noBranch", ...
-                    "The diagram has %d branches, so %d is not one of them.", numel(list), k);
+                said = sprintf("The diagram has %d branches", numel(list));
+                if isscalar(list)
+                    said = "The diagram has 1 branch";
+                end
+                error("phasecont:app:noBranch", "%s, so %d is not one of them.", said, k);
             end
             br = list{k};
         end
