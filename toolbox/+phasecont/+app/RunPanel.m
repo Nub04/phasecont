@@ -281,9 +281,11 @@ classdef RunPanel < handle
         % A left button press on the diagram, the data point and the pointer
         % position in pixels, or [].
         Click = []
-        % The special point picked last, or [] after a plain point, and the
-        % label of a point at the same place as the one that a click takes.
-        LastPick = []
+        % The special point picked last, as [number of branches, branch,
+        % point], or [] after a plain point: a click takes the other point of
+        % its place only while no branch came after it. AlsoHere is the label
+        % of the point that the next click there takes.
+        LastPick (1,:) double = double.empty(1, 0)
         AlsoHere (1,1) string = ""
         % The window that lists the warnings of the branches, or empty.
         WarningFigure = []
@@ -922,6 +924,7 @@ classdef RunPanel < handle
             end
             obj.Images = obj.Images([]);
             obj.Branches = cell(1, 0);
+            obj.LastPick = double.empty(1, 0);
             obj.BranchCalls = cell(1, 0);
             obj.BranchRuns = zeros(1, 0);
             obj.markSaved();
@@ -3801,13 +3804,9 @@ classdef RunPanel < handle
             [names, order] = sort(names);
             list = list(order);
             i = find(names == hit.Label, 1);
-            last = obj.LastPick;
-            if ~isempty(last)
-                for k = 1:numel(list)
-                    sp = obj.Branches{list{k}.Branch}.Specials(list{k}.Special);
-                    if sp.Label == last.Label && isequal(sp.P, last.P) && isequal(sp.U, last.U)
-                        i = mod(k, numel(list)) + 1;
-                    end
+            for k = 1:numel(list)
+                if isequal(obj.LastPick, [numel(obj.Branches), list{k}.Branch, list{k}.Special])
+                    i = mod(k, numel(list)) + 1;
                 end
             end
             hit = list{i};
@@ -3827,11 +3826,11 @@ classdef RunPanel < handle
             n = numel(obj.Model.Variables);
             special = hit.Special > 0;
             label = "";
-            obj.LastPick = [];
+            obj.LastPick = double.empty(1, 0);
             if special
                 sp = br.Specials(hit.Special);
                 label = sp.Label;
-                obj.LastPick = sp;
+                obj.LastPick = [numel(obj.Branches), hit.Branch, hit.Special];
             end
             orbitType = any(br.Type == ["LC" "LPC" "PD" "NS" "HOM"]) && ~obj.Model.IsMap;
             orbit = zeros(0, n);

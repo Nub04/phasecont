@@ -110,6 +110,12 @@ classdef StudioHandRunTest < matlab.unittest.TestCase
             testCase.verifyEqual(sort([string(first.Label) string(second.Label)]), both);
             third = r.clickDiagram(at(1), at(2));
             testCase.verifyEqual(third.Label, first.Label);
+            % The same diagram drawn anew: the next click is a first click.
+            r.clearDiagram();
+            st.Plane.setParameter("c", 1);
+            testCase.diagram(st);
+            again = r.clickDiagram(at(1), at(2));
+            testCase.verifyEqual(again.Label, first.Label);
         end
 
         function aRunWithoutBoundsOpensOnTheRangeOfTheSlider(testCase)
