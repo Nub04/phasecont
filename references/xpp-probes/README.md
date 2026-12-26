@@ -386,6 +386,7 @@ In the status column, "matches" means PhaseCont agrees with XPPAUT (same value, 
 | `set-double-separator` | Are two separators in a row read in a set (XPPAUT 8.5.2)? | `set s {a=5,, ;b=7}` | a=5 b=7 | a=5 b=7 | matches |
 | `set-end-separator` | May separators stand before the closing brace of a set (XPPAUT 8.5.2)? | `set s {a=5;b=7 ; ,}` | a=5 b=7 | a=5 b=7 | matches |
 | `set-tab-separator` | Are tabs around the separators of a set passed over (XPPAUT 8.5.2)? | `set s {<tab>,a=5<tab>;<tab>,b=7<tab>}` | a=5 b=7 | a=5 b=7 | matches |
+| `set-trailing-separator` | May separators follow the closing brace of a set (XPPAUT 8.5.2)? | `set s {a=5} ;,` | a=5 (it reads nothing after the brace) | a=5; other text after the brace stays ODE0021 | PhaseCont choice |
 
 ## Notes
 

@@ -139,3 +139,29 @@ fn what_xppaut_does_not_read_stays_an_error() {
         );
     }
 }
+
+/// XPPAUT 8.5.2 reads nothing after the `}` of a set. Separators there hide
+/// nothing and are passed over; other text is still reported, since its values
+/// would not be read (probe `set-trailing-separator`).
+#[test]
+fn separators_after_the_closing_brace_are_passed_over() {
+    for line in [
+        "set s {a=5};",
+        "set s {a=5},",
+        "set s {a=5} ;",
+        "set s {a=5} ;;",
+        "set s {a=5} , ;",
+        "set s {a=5}\t;\t",
+        "set s {a=5};;  # c",
+    ] {
+        assert_eq!(entries(line), read(&[("a", "5")]), "{line:?}");
+    }
+    for line in ["set s {a=5};b=7", "set s {a=5}, b=7", "set s {a=5} ; }"] {
+        let text = format!("par a=1,b=2\nx'=-a*x+b\n{line}\ndone\n");
+        let (_, diagnostics) = parse(&text, FileId(0));
+        assert!(
+            diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{line:?}"
+        );
+    }
+}

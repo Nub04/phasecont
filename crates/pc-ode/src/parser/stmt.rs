@@ -2011,7 +2011,12 @@ impl StmtParser<'_> {
         loop {
             match self.kind(0) {
                 TokenKind::RBrace => {
+                    // XPPAUT reads nothing after the `}`; separators there
+                    // hide nothing.
                     self.advance();
+                    while matches!(self.kind(0), TokenKind::Comma | TokenKind::Semicolon) {
+                        self.advance();
+                    }
                     return;
                 }
                 TokenKind::Comma | TokenKind::Semicolon => {
