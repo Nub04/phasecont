@@ -473,7 +473,7 @@ if id == 0
         add("SCAN010", double(firstError.line), sprintf("%s (%s)", ...
             phasecont.internal.diagnosticText(firstError), string(firstError.code)));
     else
-        add("SCAN010", NaN, refusal);
+        add("SCAN010", NaN, phasecont.internal.noiseNote(refusal));
     end
 elseif summary.states > 1000
     add("SCAN011", NaN, sprintf( ...

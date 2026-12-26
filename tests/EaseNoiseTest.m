@@ -33,6 +33,35 @@ classdef EaseNoiseTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(said, ".."), said);
         end
 
+        function scanModelSaysItToo(testCase, Noisy)
+            R = phasecont.scanModel(Text = Noisy);
+            said = join(R.Findings.Message(R.Findings.Tier == "refused"), newline);
+            testCase.verifyEqual(R.Verdict, "refused");
+            testCase.verifySubstring(said, "for simulation only");
+            testCase.verifySubstring(said, ...
+                "PhaseCont has no noise terms yet (XPPAUT runs them).");
+        end
+
+        function noiseBesideAGlobalEventSaysBoth(testCase)
+            for model = ["wiener w" + newline + "x'=-x+w" + newline + "global 1 x-1 {x=0}", ...
+                    "x'=-x+z" + newline + "markov z 2" + newline + "{0} {1}" + ...
+                    newline + "{1} {0}" + newline + "global 1 x-1 {x=0}"]
+                scan = phasecont.scanModel(Text = model);
+                for said = [testCase.refusal(model), ...
+                        join(scan.Findings.Message(scan.Findings.Tier == "refused"), newline)]
+                    testCase.verifySubstring(said, "global events");
+                    testCase.verifySubstring(said, ...
+                        "PhaseCont has no noise terms yet (XPPAUT runs them).");
+                    testCase.verifyFalse(contains(said, ".."), said);
+                end
+            end
+        end
+
+        function scanModelSaysNothingAboutNoiseForAGlobalEvent(testCase)
+            R = phasecont.scanModel(Text = "x'=1" + newline + "global 1 x-1 {x=0}");
+            testCase.verifyFalse(any(contains(R.Findings.Message, "noise")));
+        end
+
         function aGlobalEventSaysNothingAboutNoise(testCase)
             said = testCase.refusal("x'=1" + newline + "global 1 x-1 {x=0}");
             testCase.verifySubstring(said, "global events");

@@ -948,12 +948,18 @@ fn prescan(model: &Model, info: &ModelInfo, errors: &mut Vec<IrError>, allow_del
     let reported = errors.iter().any(|e| e.kind == IrErrorKind::SimulationOnly);
     if info.simulation_only && !reported {
         let span = global_span.or(sim_span).unwrap_or(DUMMY_SPAN);
-        let msg = match global_span {
-            Some(_) => {
+        // A front end adds its sentence about noise terms where the message
+        // says that the model has noise (a `wiener` or `markov` line).
+        let msg = match (global_span, sim_span) {
+            (Some(_), Some(_)) => {
+                "the model is for simulation only and has noise; PhaseCont does not run global events yet \
+                 (XPPAUT does)"
+            }
+            (Some(_), None) => {
                 "the model is for simulation only; PhaseCont does not run global events yet \
                  (XPPAUT does)"
             }
-            None => "the model is for simulation only",
+            (None, _) => "the model is for simulation only",
         };
         errors.push(IrError::new(IrErrorKind::SimulationOnly, span, msg));
     }
