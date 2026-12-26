@@ -1,0 +1,8 @@
+# A relaxation oscillator as mu grows, and a third state that follows x at the rate k.
+# One multiplier is exp(-k T) with T the period.
+par mu=0, k=0.2
+x'=y
+y'=(mu-x*x)*y-x
+w'=k*(x-w)
+init x=0, y=0, w=0
+done

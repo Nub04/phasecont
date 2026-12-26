@@ -1,0 +1,10 @@
+# A repelling planar cycle of radius sqrt(al) and period 2 pi, in the coordinates u = x + y,
+# v = y. The multipliers are 1 and exp(4 pi k al).
+par al=1, k=3
+x=u-v
+y=v
+g=k*(x*x+y*y-al)
+u'=g*(x+y)-y+x
+v'=x+g*y
+init u=0, v=0
+done

@@ -252,7 +252,7 @@ classdef EnsemblePanel < handle
             obj.Busy = true;
             obj.Studio.claimBusy("ensemble");
             obj.refreshControls();
-            obj.setStatus(sprintf("Ensemble running: %d members.", size(x0, 2)) + obj.droppedText());
+            obj.setStatus("Ensemble running: " + memberCount(size(x0, 2)) + "." + obj.droppedText());
             obj.startTimer();
         end
 
@@ -529,9 +529,16 @@ classdef EnsemblePanel < handle
             if ~isnan(s) && (s < 0 || s ~= fix(s))
                 error("phasecont:app:badOption", "Samples must be a whole number of 0 or more.");
             end
+            if obj.Model.IsMap && ~(t1 >= 1 && t1 == fix(t1))
+                error("phasecont:app:badOption", ...
+                    "For a map T is the end iterate: type a whole number of 1 or more in T.");
+            end
             if isnan(s) || s == 0
                 tspan = [0 t1];
             else
+                if obj.Model.IsMap && t1 <= 1e12 && mod(t1, s) ~= 0
+                    error("phasecont:app:badOption", "%s", samplesOfAMap(s, t1));
+                end
                 try
                     tspan = linspace(0, t1, s + 1);
                 catch
@@ -756,6 +763,9 @@ classdef EnsemblePanel < handle
             t = "";
             if obj.Dropped > 0
                 t = sprintf(" %d grid points of the window had no model coordinates and were dropped.", obj.Dropped);
+                if obj.Dropped == 1
+                    t = " 1 grid point of the window had no model coordinates and was dropped.";
+                end
             end
         end
 
@@ -799,8 +809,8 @@ classdef EnsemblePanel < handle
             obj.draw();
             obj.fillTable();
             lab = res.Label;
-            text = sprintf("Ensemble: %d members on %s (%s), %s precision, %.1f s.", ...
-                res.Members, lab.Backend, lab.Device, lab.Precision, toc(obj.Started));
+            text = sprintf("Ensemble: %s on %s (%s), %s precision, %.1f s.", ...
+                memberCount(res.Members), lab.Backend, lab.Device, lab.Precision, toc(obj.Started));
             nOk = nnz(res.Status == "ok");
             text = text + sprintf(" %d ended ok.", nOk);
             text = text + obj.droppedText();
@@ -975,6 +985,10 @@ classdef EnsemblePanel < handle
         end
 
         function guard(obj, action)
+            if isscalar(obj.Model) && ~isvalid(obj.Model)
+                obj.setStatus("The model of this window was deleted. Open a model to go on.");
+                return
+            end
             try
                 action();
             catch err
@@ -1083,4 +1097,27 @@ v = mean(x, "omitnan");
 if isnan(v)
     v = '-';
 end
+end
+
+function text = memberCount(n)
+% "1 member" or "N members".
+text = sprintf("%d members", n);
+if n == 1
+    text = "1 member";
+end
+end
+
+% A map keeps whole iterates only, so Samples has to divide the end iterate
+% N, the T of the tab: name the numbers next to the typed one that do.
+function text = samplesOfAMap(s, n)
+    k = 1:floor(sqrt(n));
+    k = k(mod(n, k) == 0);
+    d = unique([k, n ./ k]);
+    near = unique([max(d(d <= s)), min(d(d >= s))]);
+    what = "does not divide T = %.0f";
+    if s > n
+        what = "is more than T = %.0f";
+    end
+    text = sprintf("Samples = %.0f " + what + ": a map keeps whole iterates only. Type %s in Samples.", ...
+        s, n, strjoin(compose("%.0f", near), " or "));
 end

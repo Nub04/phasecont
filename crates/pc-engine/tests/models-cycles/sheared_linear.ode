@@ -1,0 +1,11 @@
+# A planar Hopf cycle of period 2 pi with three linear states that the cycle drives
+# strongly. The couplings are one-way, so the multipliers are 1, exp(-4 pi al),
+# exp(-2 pi r1), exp(2 pi r2) and exp(-2 pi (r1 + 1)) however strong they are.
+par al=0, r1=10, r2=-0.3, c=30
+x'=al*x-y-x*(x*x+y*y)
+y'=x+al*y-y*(x*x+y*y)
+w'=-r1*(w-c*x)
+v'=r2*v+c*x*y
+u'=-(r1+1)*(u-c*w*y)
+init x=0, y=0, w=0, v=0, u=0
+done

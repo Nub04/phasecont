@@ -10,6 +10,7 @@
 
 use super::basis::CollocationBasis;
 use super::codim2::nontrivial;
+use super::fast::SMALL;
 use super::flat_fold::{
     add_flat_folds, check_fold_coefficients, false_turn, locate_flat_folds, vertical_fold_warnings,
     vertical_warning,
@@ -30,7 +31,7 @@ use crate::palc::{Corrected, correct, num, run_branch_with, tangent_or_kernel};
 use crate::problem::Problem;
 use pc_ir::EntryKind;
 use pc_linalg::{eigenvalues, eigvec};
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -225,6 +226,7 @@ pub fn continue_cycle(
         flat = locate_flat_folds(&mut p, &branch, &folds, opts, cancel);
     }
     gate_warnings(&mut branch, &p.inner.gated, planar, jumps, off, &flat);
+    doubt_warning(&mut branch, &p.inner.doubted);
     let (free, params, ncol) = match start {
         CycleStart::Orbit(s) => (s.free, &s.params, s.ncol),
         CycleStart::Hopf(h) => (h.free, &h.params, h.ncol),
@@ -785,12 +787,16 @@ fn near_hopf(p: &mut Scaled<CycleProblem>, x: &[f64], eigs: &[(f64, f64)], perio
     let Ok(Some(mono)) = p.state_jacobian(x) else {
         return false;
     };
-    // As at a point of the branch: multipliers that the matrix cannot give are not used.
+    // As at a point of the branch: multipliers that the matrix cannot give are not used,
+    // and where it is too large to hold them `gate` leaves those of the intervals.
     let Ok(Some(mono)) = p.inner.gate(&p.xp, mono) else {
         return false;
     };
-    eigenvalues(&mono, eigs.len())
-        .is_ok_and(|m| m.iter().filter(|m| near(m.0, m.1)).count() >= there)
+    let Ok(mut there_now) = eigenvalues(&mono, eigs.len()) else {
+        return false;
+    };
+    p.refine_eigenvalues(x, &mut there_now).is_ok()
+        && there_now.iter().filter(|m| near(m.0, m.1)).count() >= there
 }
 
 /// The first amplitude that goes with the size of the states that oscillate: [`FIRST_PART`]
@@ -987,6 +993,10 @@ fn mesh_reason(branch: &Branch, period: bool) -> String {
     format!("the mesh is too coarse, increase NTST or NCOL{grew}")
 }
 
+/// Why the multipliers are lost where their spread is the cause: no mesh helps with that.
+const SPREAD_REASON: &str = "the multipliers are too far apart for one matrix to hold them, and \
+                             a finer mesh does not help";
+
 /// [`floquet_warning_for`] without jumps and without periods.
 #[cfg(test)]
 fn floquet_warning(branch: &mut Branch, trivial: usize) {
@@ -1004,6 +1014,49 @@ pub(crate) fn zero_amplitude_warning(branch: &mut Branch, modes: u8) {
              periodic orbits ends; the branch stops at the last point before it"
                 .into(),
         );
+    }
+}
+
+/// The warnings on the points where a multiplier is in doubt (the module `fast`). `doubted`
+/// holds their (alpha, T) bits, with the multiplier. A large one has its own text, and it
+/// must not stand for a point where the stability itself is in doubt.
+fn doubt_warning(branch: &mut Branch, doubted: &HashMap<(u64, u64), (f64, f64)>) {
+    let total = branch.points.len();
+    for large in [false, true] {
+        let mut found = branch
+            .points
+            .iter()
+            .filter_map(|pt| {
+                let period = pt.u.last().copied().unwrap_or(f64::NAN);
+                doubted.get(&(pt.alpha.to_bits(), period.to_bits()))
+            })
+            .filter(|z| (z.0.hypot(z.1) > 1.0 / SMALL) == large);
+        let Some(&(re, im)) = found.next() else {
+            continue;
+        };
+        let count = 1 + found.count();
+        let first = if im == 0.0 {
+            format!("{re:.3e}")
+        } else {
+            format!("a pair of modulus {:.3e}", re.hypot(im))
+        };
+        branch.warnings.push(if large {
+            format!(
+                "at {count} of {total} points a large Floquet multiplier is wrong (the first is \
+                 the one shown as {first}): along its direction the Jacobian grows much faster \
+                 than that number says, so a mesh interval is too long for it. Increase NTST; \
+                 it lies far outside the unit circle either way, and its size does not spoil the \
+                 others"
+            )
+        } else {
+            format!(
+                "at {count} of {total} points a Floquet multiplier is wrong (the first is the \
+                 one shown as {first}): along its direction the Jacobian grows or decays much \
+                 faster than that number says, so a mesh interval is too long for it. Increase \
+                 NTST, which may need to be many times larger, and do not read the stability \
+                 from that multiplier"
+            )
+        });
     }
 }
 
@@ -1040,7 +1093,7 @@ fn coarse_mesh_warning(branch: &mut Branch, states: usize) {
 /// `jumps` holds the jumping operations of the model (see the module `jumps`).
 fn gate_warnings(
     branch: &mut Branch,
-    gated: &HashSet<(u64, u64)>,
+    gated: &HashMap<(u64, u64), bool>,
     planar: bool,
     jumps: u8,
     off: f64,
@@ -1050,7 +1103,13 @@ fn gate_warnings(
         let period = pt.u.last().copied().unwrap_or(f64::NAN);
         (pt.alpha.to_bits(), period.to_bits())
     };
-    let gated = || branch.points.iter().filter(|pt| gated.contains(&key(pt)));
+    let spread = |pt: &Point| gated.get(&key(pt)) == Some(&true);
+    let gated = || {
+        branch
+            .points
+            .iter()
+            .filter(|pt| gated.contains_key(&key(pt)))
+    };
     let count = gated().count();
     if count > 0 {
         let total = branch.points.len();
@@ -1084,10 +1143,12 @@ fn gate_warnings(
             "at {count} of {total} points the monodromy matrix cannot give the Floquet \
              multipliers (no trivial Floquet multiplier within {off} of 1{second})"
         );
-        let why = if jumps == 0 {
-            mesh_reason(branch, true)
-        } else {
+        let why = if jumps != 0 {
             jump_reason(jumps)
+        } else if gated().all(spread) {
+            SPREAD_REASON.into()
+        } else {
+            mesh_reason(branch, true)
         };
         branch.warnings.push(format!("{head}; {what}; {why}"));
     }
@@ -1248,6 +1309,15 @@ impl<P: Problem> Problem for Scaled<P> {
         self.inner.state_jacobian(&self.xp)
     }
 
+    fn refine_eigenvalues(
+        &mut self,
+        _x: &[f64],
+        eigs: &mut [(f64, f64)],
+    ) -> Result<(), EngineError> {
+        // The same x as in `state_jacobian`, so `xp` holds it: no second scaling.
+        self.inner.refine_eigenvalues(&self.xp, eigs)
+    }
+
     fn ep_tests(&self) -> bool {
         false
     }
@@ -1393,6 +1463,35 @@ mod tests {
             stop: StopReason::MaxSteps,
             warnings: Vec::new(),
         }
+    }
+
+    /// The large multiplier at one point and a small one at a later point are two different
+    /// findings: the text for the large one says that the stability can still be read.
+    #[test]
+    fn a_wrong_large_multiplier_does_not_hide_a_wrong_small_one() {
+        let ok: &[(f64, f64)] = &[(1.0, 0.0), (0.3, 0.0)];
+        let mut b = branch_of(&[ok, ok, ok]);
+        let mut doubted = HashMap::new();
+        for (i, mu) in [(2.5e13, 0.0), (0.97, 0.0), (3e13, 0.0)]
+            .into_iter()
+            .enumerate()
+        {
+            b.points[i].alpha = i as f64;
+            doubted.insert(((i as f64).to_bits(), 0.0_f64.to_bits()), mu);
+        }
+        doubt_warning(&mut b, &doubted);
+        let w = &b.warnings;
+        assert_eq!(w.len(), 2, "{w:?}");
+        assert!(
+            w[0].starts_with("at 1 of 3 points a Floquet multiplier is wrong"),
+            "{w:?}"
+        );
+        assert!(w[0].contains("shown as 9.700e-1"), "{w:?}");
+        assert!(
+            w[1].starts_with("at 2 of 3 points a large Floquet multiplier is wrong"),
+            "{w:?}"
+        );
+        assert!(w[1].contains("shown as 2.500e13"), "{w:?}");
     }
 
     #[test]

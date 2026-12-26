@@ -1,4 +1,4 @@
-function [ode, warnings] = importText(format, text, optsJson, skipped)
+function [ode, warnings] = importText(format, text, optsJson, skipped, taken)
 %IMPORTTEXT Run the engine importer and return .ode text.
 %   [ODE, W] = phasecont.internal.importText(FORMAT, TEXT, OPTS, SKIPPED)
 %   calls pckern("import", FORMAT, TEXT, OPTS) with FORMAT "sbml" or
@@ -10,13 +10,17 @@ function [ode, warnings] = importText(format, text, optsJson, skipped)
 %   and xml. The message carries line and column when the importer knows
 %   them. SKIPPED names captured variables that were not passed on, each
 %   with its reason; an `undeclared` error mentions them, and so does any
-%   other error whose message names one of them. Importer warnings are
+%   other error whose message names one of them. TAKEN is that of
+%   phasecont.internal.importRequest: when it is not empty and the importer
+%   builds a model, its first message is raised as
+%   phasecont:import:unsupported. Importer warnings are
 %   raised as phasecont:import:warning, and returned in W.
 arguments
     format (1,1) string {mustBeMember(format, ["sbml" "matlab"])}
     text (1,1) string {mustBeNonmissing}
     optsJson (1,1) string = ""
     skipped (:,1) string = strings(0, 1)
+    taken (:,1) string = strings(0, 1)
 end
 
 if optsJson == ""
@@ -48,6 +52,9 @@ if ~r.ok
             "because they are not real finite double or logical vectors: " + join(skipped, ", ");
     end
     phasecont.internal.displayError(string(e.id), "%s", msg);
+end
+if ~isempty(taken)
+    phasecont.internal.displayError("phasecont:import:unsupported", "%s", taken(1));
 end
 ode = string(r.ode);
 if isempty(r.warnings)

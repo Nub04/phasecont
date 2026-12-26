@@ -179,7 +179,7 @@ classdef FitPanel < handle
                 error("phasecont:app:busy", "A fit is going.");
             end
             obj.Studio.requireIdle();
-            [m, x0, p, t, Y, args] = obj.call();
+            [m, x0, p, t, Y, args, note] = obj.call();
             obj.Busy = true;
             obj.Studio.claimBusy("fit");
             release = onCleanup(@() obj.release());
@@ -201,9 +201,13 @@ classdef FitPanel < handle
             clear release
             obj.fillTable();
             obj.draw();
-            obj.setStatus(sprintf("Fit: cost %.6g after %d iterations, stop %s%s.", ...
-                r.Cost, r.Iterations, r.Stop, convergedText(r)) ...
-                + obj.apartText() + obj.shortText() + obj.lineText() + obj.outsideText());
+            said = sprintf("Fit: cost %.6g after %d iterations, stop %s%s.", ...
+                r.Cost, r.Iterations, r.Stop, convergedText(r));
+            if r.Iterations == 1
+                said = replace(said, "after 1 iterations", "after 1 iteration");
+            end
+            obj.setStatus(said ...
+                + obj.apartText() + obj.shortText() + obj.lineText() + obj.outsideText() + note);
         end
 
         function clearOverlay(obj)
@@ -332,8 +336,11 @@ classdef FitPanel < handle
             end
         end
 
-        function [t, Y] = readData(text)
+        function [t, Y, note] = readData(text)
             % The times and the values of a Data field (see the class help).
+            % NOTE names the variable read from a .mat file and says when
+            % the file holds others, else it is "".
+            note = "";
             text = strtrim(string(text));
             if text == ""
                 error("phasecont:app:badOption", "Data is required: a workspace variable or a file.");
@@ -343,7 +350,7 @@ classdef FitPanel < handle
             elseif isfile(text)
                 [~, ~, ext] = fileparts(text);
                 if lower(ext) == ".mat"
-                    [S, why] = phasecont.app.FitPanel.loadData(text);
+                    [S, why, others] = phasecont.app.FitPanel.loadData(text);
                     names = fieldnames(S);
                     if isempty(names) && why ~= ""
                         phasecont.internal.displayError("phasecont:app:badOption", "%s", why);
@@ -352,6 +359,11 @@ classdef FitPanel < handle
                             "A .mat data file must hold exactly one numeric variable.");
                     end
                     D = S.(names{1});
+                    [~, file, ext] = fileparts(text);
+                    note = " Read the variable " + names{1} + " of " + file + ext + ".";
+                    if others > 0
+                        note = note + " Its other variables were left out.";
+                    end
                 else
                     D = readmatrix(text);
                     % A file with decimal commas is refused only when it was not read
@@ -390,13 +402,14 @@ classdef FitPanel < handle
             Y = D(:, 2:end);
         end
 
-        function [S, why] = loadData(file)
+        function [S, why, others] = loadData(file)
             % MATLAB runs code of a .mat file when it loads some kinds of
             % variables, so of a file only its plain real numbers are
             % loaded (phasecont.internal.matNumbers). WHY says what to do
             % about a table, an object or a figure of the file, and is ""
             % when there is none.
             [S, other] = phasecont.internal.matNumbers(file);
+            others = numel(other);
             why = "";
             for kind = ["table" "sparse" "complex" "object"]
                 for k = 1:numel(other)
@@ -429,7 +442,7 @@ classdef FitPanel < handle
     end
 
     methods (Access = private)
-        function [m, x0, p, t, Y, args] = call(obj)
+        function [m, x0, p, t, Y, args, note] = call(obj)
             plane = obj.Studio.Plane;
             if isempty(plane) || ~isvalid(plane)
                 error("phasecont:app:noPlane", "There is no phase plane.");
@@ -441,13 +454,21 @@ classdef FitPanel < handle
             end
             obj.refreshX0();
             obj.requireInputs();
-            [t, Y] = phasecont.app.FitPanel.readData(obj.Ui.Data.Value);
+            [t, Y, note] = phasecont.app.FitPanel.readData(obj.Ui.Data.Value);
             fitNames = names(obj.Ui.Fit.Value);
             obsNames = names(obj.Ui.Observe.Value);
             if size(Y, 2) ~= numel(obsNames)
-                error("phasecont:fit:badData", "The data have %d columns after the time " ...
-                    + "column, but Observe names %d variables. Give one column per name, in the order of Observe.", ...
-                    size(Y, 2), numel(obsNames));
+                have = size(Y, 2) + " columns";
+                if size(Y, 2) == 1
+                    have = "1 column";
+                end
+                named = numel(obsNames) + " variables";
+                if isscalar(obsNames)
+                    named = "1 variable";
+                end
+                error("phasecont:fit:badData", "The data have %s after the time " ...
+                    + "column, but Observe names %s. Give one column per name, in the order of Observe.%s", ...
+                    have, named, note);
             end
             x0Text = strtrim(string(obj.Ui.X0.Value));
             try
@@ -767,6 +788,11 @@ classdef FitPanel < handle
         end
 
         function guard(obj, action)
+            plane = obj.Studio.Plane;
+            if ~isempty(plane) && isvalid(plane) && ~isvalid(plane.Model)
+                obj.setStatus("The model of this window was deleted. Open a model to go on.");
+                return
+            end
             try
                 action();
             catch err

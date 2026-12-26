@@ -706,6 +706,9 @@ for k = 1:numel(labels)
         t.Units = "data";
         continue
     end
+    % The first free place inside the axes; a free place that runs over
+    % their edge only when there is none inside.
+    over = 0;
     for c = 1:numel(up)
         t.HorizontalAlignment = sides(c);
         t.VerticalAlignment = ends(c);
@@ -722,8 +725,18 @@ for k = 1:numel(labels)
                 | box(1) >= placed(:, 1) + placed(:, 3) + 4 ...
                 | box(2) + box(4) <= placed(:, 2) + 2 ...
                 | box(2) >= placed(:, 2) + placed(:, 4) - 2)
-            break
+            if all(box(1:2) >= min(low, high) - [3 4]) ...
+                    && all(box(1:2) + box(3:4) <= max(low, high) + [3 4])
+                over = 0;
+                break
+            elseif over == 0
+                over = c;
+                there = {t.Position, t.HorizontalAlignment, t.VerticalAlignment, box};
+            end
         end
+    end
+    if over > 0
+        [t.Position, t.HorizontalAlignment, t.VerticalAlignment, box] = there{:};
     end
     placed(end+1, :) = box; %#ok<AGROW>
     t.Units = "data";

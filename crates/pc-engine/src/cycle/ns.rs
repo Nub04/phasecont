@@ -224,7 +224,11 @@ impl<'a> NsProblem<'a> {
 /// or `BadProblem` when there is no complex pair.
 fn critical_kappa(outer: &mut CycleProblem<'_>, x: &[f64]) -> Result<f64, EngineError> {
     let n = outer.n();
-    let eigs = eigenvalues(&outer.monodromy(x)?, n)?;
+    let mono = outer.monodromy(x)?;
+    let eigs = match outer.replacement(&mono) {
+        Some(values) => values,
+        None => eigenvalues(&mono, n)?,
+    };
     let off = |e: &(f64, f64)| (e.0.hypot(e.1) - 1.0).abs();
     // The trivial multiplier 1 is left out first: where it is double, as at a fold of
     // cycles, rounding splits it into a pair close to 1 that is not the pair of an NS point.
@@ -317,6 +321,14 @@ impl Problem for NsProblem<'_> {
             self.inner.forget();
         }
         self.outer.state_jacobian(x)
+    }
+
+    fn refine_eigenvalues(
+        &mut self,
+        x: &[f64],
+        eigs: &mut [(f64, f64)],
+    ) -> Result<(), EngineError> {
+        self.outer.refine_eigenvalues(x, eigs)
     }
 
     fn ep_tests(&self) -> bool {

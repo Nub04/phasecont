@@ -13,17 +13,18 @@
 //! direction that contracts or expands strongly in the cycle that loses every digit.
 
 use super::basis::{CollocationBasis, NCOL_RANGE};
+use super::problem::{agrees, large_entry};
 use crate::branch::{Branch, Point};
 use crate::error::EngineError;
 use crate::model::ModelEval;
 use crate::normal::{At, Cv};
 use pc_ir::EntryKind;
-use pc_linalg::{BlockSystem, CondenseShape, Condenser, eigenvalues};
+use pc_linalg::{BlockSystem, CondenseShape, Condenser, eigenvalues, product_eigenvalues};
 use std::cell::RefCell;
 use std::f64::consts::{PI, SQRT_2};
 
 /// The steps of the two Weyl sequences that give the generic borders, as on an NS curve.
-const GOLDEN: f64 = 0.618_033_988_749_894_9;
+pub(super) const GOLDEN: f64 = 0.618_033_988_749_894_9;
 
 /// A bifurcation of a limit cycle that has a normal form coefficient.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -234,7 +235,7 @@ struct Lin<'a> {
 
 /// The first `len` values of the Weyl sequence of `step`, in [-1/2, 1/2): a border with a
 /// part along any fixed vector.
-fn weyl(len: usize, step: f64) -> Vec<f64> {
+pub(super) fn weyl(len: usize, step: f64) -> Vec<f64> {
     (1..=len).map(|q| (q as f64 * step).fract() - 0.5).collect()
 }
 
@@ -387,8 +388,9 @@ impl Grid {
         bc
     }
 
-    /// The monodromy matrix of g' = T M g, n by n column-major, mapping g(0) to g(1).
-    fn monodromy(&self, nn: usize, mat: &[Vec<f64>]) -> Result<Vec<f64>, EngineError> {
+    /// The multipliers of g' = T M g: the eigenvalues of its monodromy matrix, or those from
+    /// the intervals where that matrix is too large to hold them and the two differ.
+    fn multipliers(&self, nn: usize, mat: &[Vec<f64>]) -> Result<Vec<(f64, f64)>, EngineError> {
         let (blocks, _) = self.blocks(nn, 1, mat, &[], None);
         let shape = CondenseShape::new(nn, self.m(), self.nint(), 1)?;
         let bc = Grid::boundary(nn, 1, 1.0);
@@ -400,7 +402,16 @@ impl Grid {
         };
         self.with_condenser(shape, |cond| {
             cond.condense_intervals(&sys, shape.parallel_pays())?;
-            Ok(cond.monodromy()?)
+            let mono = cond.monodromy()?;
+            let product = eigenvalues(&mono, nn)?;
+            if large_entry(&mono)
+                && let Ok(transfers) = cond.interval_transfers()
+                && let Ok(own) = product_eigenvalues(&transfers, nn)
+                && !agrees(&product, &own)
+            {
+                return Ok(own);
+            }
+            Ok(product)
         })
     }
 
@@ -808,8 +819,8 @@ fn ns(
         None => {
             // The multiplier of the pair with the argument in (0, pi) that is closest to
             // the unit circle.
-            let mono = g.monodromy(n, &orb.a)?;
-            let mu = eigenvalues(&mono, n)?
+            let mu = g
+                .multipliers(n, &orb.a)?
                 .into_iter()
                 .filter(|&(_, im)| im > 0.0)
                 .min_by(|a, b| {

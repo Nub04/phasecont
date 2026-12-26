@@ -326,6 +326,7 @@ classdef ModelEditor < handle
                 app (1,1) phasecont.app.ModelEditor
                 file (1,1) string
             end
+            app.forgetDeleted();
             if isempty(app.Model)
                 error("phasecont:app:noModel", ...
                     "There is no model to save. Click Check first.");
@@ -356,6 +357,7 @@ classdef ModelEditor < handle
                 app (1,1) phasecont.app.ModelEditor
                 options.Visible (1,1) string {mustBeMember(options.Visible, ["on" "off"])} = "on"
             end
+            app.forgetDeleted();
             if isempty(app.Model)
                 error("phasecont:app:noModel", ...
                     "There is no model yet. Click Check first.");
@@ -449,6 +451,7 @@ classdef ModelEditor < handle
         function ok = checkTab(app, byUser)
             % check, and, when BYUSER, a question before the branches of a
             % diagram that are in no saved session go with the old model.
+            app.forgetDeleted();
             try
                 app.Typed.names = strings(0, 1);
                 app.Typed.values = zeros(0, 1);
@@ -476,7 +479,7 @@ classdef ModelEditor < handle
             shared = true;
             if byUser && app.holdsUnsaved()
                 now = app.Studio.Model;
-                if now.Source == m.Source
+                if ~isempty(now) && isvalid(now) && now.Source == m.Source
                     % The same text is the same model: nothing to replace.
                     m = now;
                     shared = false;
@@ -663,8 +666,29 @@ classdef ModelEditor < handle
                         "Column", str2double(tok{2}), ...
                         "Message", string(tok{3}), "Id", id);
                 end
+                if app.Tab == "Equations"
+                    one.Message = app.sayEquations(one.Message);
+                end
                 d(end+1, 1) = one; %#ok<AGROW>
             end
+        end
+
+        function said = sayEquations(app, said)
+            % An engine message about the Equations box without the name of
+            % the file that the box is read as, which the user never wrote.
+            said = regexprep(said, "^equations\.ode(:\d+:\d+)?:\s*", "");
+            if said ~= "the model has no ODE and no map"
+                return
+            end
+            said = "No equation was read. ";
+            text = cellstr(strtrim(app.lines(app.Ui.Eq)));
+            made = regexp(text, "^[A-Za-z]\w*\(\s*[A-Za-z]\w*(\s*,\s*[A-Za-z]\w*)*\s*\)\s*=", "once", "match");
+            k = find(~cellfun(@isempty, made), 1);
+            if ~isempty(k)
+                said = string(text{k}) + " defines a function, not an equation. ";
+            end
+            said = said + "Write each equation on a line of its own, as x' = -x " ...
+                + "or dx/dt = -x (a map as x(t+1) = ...).";
         end
 
         function [d, notes] = takeNotes(app, d)
@@ -1288,7 +1312,20 @@ classdef ModelEditor < handle
     end
 
     methods (Access = private)
+        function forgetDeleted(app)
+            % A model that was deleted is none: the next check builds one.
+            if ~isempty(app.Model) && ~isvalid(app.Model)
+                app.Model = phasecont.Model.empty;
+            end
+        end
+
         function onPhasePlane(app)
+            if ~isempty(app.Model) && ~isvalid(app.Model)
+                % The model was deleted: build it again from the tab.
+                if ~app.checkTab(true) || ~isvalid(app)
+                    return
+                end
+            end
             if isempty(app.Model) && ~isempty(app.Diagnostics)
                 % Check has run and failed: keep saying so.
                 app.setStatus(sprintf("%d problem(s). No model yet. Correct " ...
@@ -1300,7 +1337,7 @@ classdef ModelEditor < handle
                     && ~isempty(st.Plane) && isvalid(st.Plane)
                 % The button replaces no plane that already shows this
                 % model, and asks before unsaved branches go.
-                if st.Plane.Model.Source == app.Model.Source
+                if isvalid(st.Plane.Model) && st.Plane.Model.Source == app.Model.Source
                     app.guard(@() st.show("Plane"));
                     return
                 end

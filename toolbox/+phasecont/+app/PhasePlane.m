@@ -395,6 +395,8 @@ classdef PhasePlane < handle
         % the axes, which it keeps over every redraw.
         ColorRuns (1,:) cell = cell(1, 0)
         ColorSlots (1,:) double = zeros(1, 0)
+        % The place of the color order that the opening run took.
+        OpeningSlot (1,1) double = 0
         % The bit Pending: the opening run waits for a start value or N.
         Marks (1,1) uint8 = 0
         % What Reset goes back to, as the plane was when the model opened.
@@ -700,6 +702,7 @@ classdef PhasePlane < handle
                 % of the window.
                 app.takeSessionRows();
                 app.takeCases(appFields);
+                app.takeSessionRange(appFields);
             end
             app.openTimeTab();
             app.keepOpened();
@@ -1273,7 +1276,8 @@ classdef PhasePlane < handle
             % window, axes, arrows, nullclines, parameters, slice, slider
             % rows, Max steps, click mode). The z axis of a 3D view is not
             % kept. The boxes From, To, Steps, More, Roots N and ReMin of the
-            % Run tab are kept when they are filled.
+            % Run tab are kept when they are filled, and Dir, NTST, NCOL and
+            % Find equilibria when they differ from what opens.
             arguments
                 app (1,1) phasecont.app.PhasePlane
                 file (1,1) string
@@ -1352,6 +1356,7 @@ classdef PhasePlane < handle
             app.updateEquilibria(false);
             app.takeSessionRows();
             app.takeCases(phasecont.internal.sessionCodec.readApp(file));
+            app.takeSessionRange(phasecont.internal.sessionCodec.readApp(file));
             app.checkOrbits(false);
             app.openTimeTab();
             app.keepOpened();
@@ -1440,6 +1445,9 @@ classdef PhasePlane < handle
         function refreshTheme(app)
             % Redraw with the colors of the theme that the figure shows. The
             % Studio window calls this when its theme changes.
+            if app.modelGone()
+                return
+            end
             app.onTheme();
         end
 
@@ -1928,6 +1936,9 @@ classdef PhasePlane < handle
         function updateColorLine(app)
             % The line under the plot says what its marks and colors mean and
             % what a click does, for the view that shows.
+            if app.modelGone()
+                return
+            end
             if ~isfield(app.Ui, "ColorLine") || ~isvalid(app.Ui.ColorLine)
                 return
             end
@@ -2115,6 +2126,9 @@ classdef PhasePlane < handle
             % variable that is not plotted; a click on the 2D tab turns it
             % off. The Time tab leaves the z axis as it is.
             % The user chose this tab, so a new model keeps it.
+            if app.modelGone()
+                return
+            end
             if isappdata(app.Ui.Tabs, "pcTimeByApp")
                 rmappdata(app.Ui.Tabs, "pcTimeByApp");
             end
@@ -2299,6 +2313,9 @@ classdef PhasePlane < handle
         function onLimits(app)
             % A limit changed. Wait until the limits stop changing, then
             % take them over once (onLimitsSettled), not once per frame.
+            if app.modelGone()
+                return
+            end
             if app.ZIndex == 0 || app.limitsMatch()
                 return
             end
@@ -2320,6 +2337,9 @@ classdef PhasePlane < handle
         function onLimitsSettled(app)
             % The 3D axes limits are the view now: take them as the window
             % and the z range, redraw the field and run the search again.
+            if isvalid(app) && app.modelGone()
+                return
+            end
             if ~isvalid(app) || app.ZIndex == 0 || app.limitsMatch()
                 return
             end
@@ -2374,7 +2394,7 @@ classdef PhasePlane < handle
                 app.drawItem(tr(k));
                 if tr(k).Stop ~= "End"
                     stops(end+1) = " Stopped early at t = " + sprintf("%.4g", tr(k).T(end)) ...
-                        + " (" + tr(k).Stop + ")" + app.stopReason(tr(k).Stop); %#ok<AGROW>
+                        + " (" + tr(k).Stop + ")" + app.stopReason(tr(k)); %#ok<AGROW>
                 end
             end
             if none
@@ -2409,13 +2429,13 @@ classdef PhasePlane < handle
             end
         end
 
-        function text = stopReason(app, stop)
-            % What a run of an ODE that stopped early says after "(STOP)".
-            switch stop
+        function text = stopReason(app, run)
+            % What the run of an ODE that stopped early says after "(STOP)".
+            switch run.Stop
                 case "MaxSteps"
                     text = sprintf(": it reached Max steps = %d; change Max steps under More.", app.stepLimit());
                 case "Error"
-                    text = ": the model could not be evaluated there (NaN or infinity, for example).";
+                    text = phasecont.internal.planeErrorText(run.Warnings);
                 case "StepTooSmall"
                     text = ": the step length became too small; the solution may blow up, " ...
                         + "or the model may be stiff there.";
@@ -2965,16 +2985,17 @@ classdef PhasePlane < handle
             loose = loose(keep);
         end
 
-        function E = foundRows(app, d, noLine)
-            % The equilibria that the search found, one row each, in the
-            % first D coordinates of the axes; with NOLINE without those
-            % that have a zero eigenvalue, the points of a line.
+        function E = foundRows(app, d, noLine, more)
+            % The equilibria that the search found and those of MORE, one
+            % row each, in the first D coordinates of the axes; with NOLINE
+            % without those that have a zero eigenvalue, the points of a
+            % line.
             E = zeros(0, d);
             idx = app.plottedIndices();
             if app.oneAxis()
                 idx = app.XIndex;
             end
-            for pt = app.AutoEquilibria
+            for pt = [reshape(app.AutoEquilibria, 1, []), more]
                 if noLine && app.zeroRate(pt)
                     continue
                 end
@@ -3014,7 +3035,12 @@ classdef PhasePlane < handle
             % the window on the next press.
             % A line of equilibria runs through every window: its points,
             % counted, would widen the window at each press.
-            E = app.foundRows(size(P, 2), app.notIsolated());
+            % The equilibria of the box count too: a window zoomed far in
+            % found only those inside it.
+            pts = app.equilibriaOfBox(box, zbox);
+            zero = arrayfun(@(pt) app.zeroRate(pt), pts);
+            noLine = app.notIsolated() || nnz(zero) >= app.LineCount;
+            E = app.foundRows(size(P, 2), noLine, pts);
             if ~isempty(P)
                 out = false(size(E, 1), 1);
                 for k = 1:size(P, 2)
@@ -3041,6 +3067,23 @@ classdef PhasePlane < handle
                     if size(P, 2) == 3
                         zw = paddedRange(P(:, 3));
                     end
+            end
+        end
+
+        function pts = equilibriaOfBox(app, w, zw)
+            % The equilibria of the box W and z range ZW of Fit; none when
+            % the window is that box, whose search is on screen already, or
+            % where the search is off, does not apply or fails.
+            pts = phasecont.Point.empty(1, 0);
+            if sameRanges(w, app.Window) && sameRanges(zw, app.ZWindow) ...
+                    || ~app.EquilibriaOn || app.Coordinates ~= "euclidean" ...
+                    || ~app.autoApplicable() || app.Model.IsDelay || app.missingText() ~= ""
+                return
+            end
+            try
+                pts = reshape(app.searchBox(w, zw), 1, []);
+            catch
+                % The box can leave the domain of the model.
             end
         end
 
@@ -3724,7 +3767,7 @@ classdef PhasePlane < handle
             plain = any(textField(f, "coordinates") == ["" "euclidean"]);
             bad = strings(1, 0);
             for key = ["x" "window" "T" "direction" "field" "nullclines" "parameters" "slice" ...
-                    "sliders" "maxSteps" "clickMode"]
+                    "sliders" "maxSteps" "clickMode" "equilibria"]
                 if ~isfield(f, key)
                     continue
                 end
@@ -3824,6 +3867,11 @@ classdef PhasePlane < handle
                     if ok
                         app.NullclinesOn = true;
                     end
+                case "equilibria"
+                    ok = isequal(v, false) && app.autoApplicable() && ~m.IsDelay;
+                    if ok
+                        app.EquilibriaOn = false;
+                    end
                 case "parameters"
                     names = string(v.names(:));
                     values = double(v.values(:));
@@ -3887,6 +3935,9 @@ classdef PhasePlane < handle
             if app.NullclinesOn
                 f.nullclines = true;
             end
+            if app.autoApplicable() && ~m.IsDelay && ~app.EquilibriaOn
+                f.equilibria = false;
+            end
             if ~isempty(app.MaxSteps)
                 f.maxSteps = app.MaxSteps;
             end
@@ -3909,6 +3960,13 @@ classdef PhasePlane < handle
                 given = ~isnan(app.Slice(:).');
                 f.slice = struct("names", {cellstr(vars(given))}, ...
                     "values", reshape(app.Slice(given), 1, []), "missing", {cellstr(vars(~given))});
+            end
+            % A y range of the phase line that the app computed stays one it
+            % computes after the file is opened, also when the parameters of
+            % the file give another range.
+            if app.View == "line" && bitand(app.Marks, app.YGivenBit) == 0 ...
+                    && any(isfield(f, ["window" "parameters"]))
+                f.yComputed = true;
             end
         end
 
@@ -5637,6 +5695,9 @@ classdef PhasePlane < handle
         function refreshControls(app)
             % Put the state of the app into the controls. Setting a Value
             % in code does not call the callbacks.
+            if app.modelGone()
+                return
+            end
             ui = app.Ui;
             m = app.Model;
             app.updateCoordNote();
@@ -6034,6 +6095,7 @@ classdef PhasePlane < handle
             end
             mine = app.Generation;
             model = app.Model;
+            app.OpeningSlot = app.Axes.ColorOrderIndex;
             [ran, why] = app.openingRun();
             if ~isvalid(app)
                 return
@@ -6472,6 +6534,15 @@ classdef PhasePlane < handle
             removed = app.userRunCount();
             o = app.Opened;
             changed = ~isequal(app.Params, o.Params);
+            % The opening run takes the color it had at the opening: its own
+            % place while it is here, else the one noted then.
+            slot = max(app.OpeningSlot, 1);
+            if ~isempty(app.OpeningRuns)
+                at = runAt(app.ColorRuns, app.OpeningRuns{1});
+                if ~isempty(at)
+                    slot = app.ColorSlots(at);
+                end
+            end
             app.Params = o.Params;
             app.Slice = o.Slice;
             app.T = o.T;
@@ -6481,6 +6552,9 @@ classdef PhasePlane < handle
             app.Items = cell(1, 0);
             app.InitialRuns = cell(1, 0);
             app.OpeningRuns = cell(1, 0);
+            app.ColorRuns = cell(1, 0);
+            app.ColorSlots = zeros(1, 0);
+            app.Axes.ColorOrderIndex = slot;
             app.Generation = app.Generation + 1;
             if isequal([app.XIndex app.YIndex], o.Pair) && app.Coordinates == o.Coordinates
                 app.Window = o.Window;
@@ -7006,6 +7080,9 @@ classdef PhasePlane < handle
         function fitHeading(app)
             % The line above the buttons: the equations when they fit on it,
             % else the name of the model.
+            if app.modelGone()
+                return
+            end
             if ~isfield(app.Ui, "Heading") || ~isvalid(app.Ui.Heading)
                 return
             end
@@ -7021,6 +7098,9 @@ classdef PhasePlane < handle
 
         function fitPlot(app)
             % Place what depends on the size of the axes again.
+            if app.modelGone()
+                return
+            end
             app.placeLabels();
             app.redrawOrbits();
             app.fitStart();
@@ -7051,6 +7131,9 @@ classdef PhasePlane < handle
             % Size the note and status rows of the control column to their
             % text, so the column needs no scroll bar when the text is short.
             % Studio calls this when the width of the column changes.
+            if app.modelGone()
+                return
+            end
             if ~isfield(app.Ui, "Left") || ~isvalid(app.Ui.Left)
                 return
             end
@@ -7134,6 +7217,14 @@ classdef PhasePlane < handle
                     color = h.Color;
                     return
                 end
+            end
+        end
+
+        function takeSessionRange(app, f)
+            % The y range of the phase line in the session file F was one
+            % the app computed: it computes it again after a zoom.
+            if isfield(f, "yComputed") && isequal(f.yComputed, true)
+                app.Marks = bitand(app.Marks, bitcmp(app.YGivenBit));
             end
         end
 
@@ -7238,7 +7329,8 @@ classdef PhasePlane < handle
         function hideCrowded(app)
             % Of the type labels with one word, and of the point names, show
             % only those clear of the ones before: the points of a line of
-            % equilibria would stack them. The boxes are estimates in
+            % equilibria would stack them, and there a label hides any that
+            % would lie on it. The marks all stay. The boxes are estimates in
             % pixels, since reading Extent draws the figure.
             ax = app.Axes;
             ip = ax.InnerPosition;
@@ -7250,9 +7342,16 @@ classdef PhasePlane < handle
                 ip(3:4) = [400 400];
             end
             scale = ip(3:4) ./ [diff(ax.XLim) diff(ax.YLim)];
+            % On a line of equilibria the labels of all kinds stand in one
+            % crowd: each is checked against every one before it.
+            line = app.notIsolated();
+            boxes = zeros(0, 4);
+            words = strings(0, 1);
             for tag = ["pc-auto-label" "pc-point-name"]
-                boxes = zeros(0, 4);
-                words = strings(0, 1);
+                if ~line
+                    boxes = zeros(0, 4);
+                    words = strings(0, 1);
+                end
                 for t = reshape(flip(findobj(ax, "Tag", tag)), 1, [])
                     at = (t.Position(1:2) - [ax.XLim(1) ax.YLim(1)]) .* scale;
                     wide = app.CharPixels * strlength(t.String) + 4;
@@ -7263,7 +7362,14 @@ classdef PhasePlane < handle
                     if tag == "pc-auto-label"
                         word = string(t.String);
                     end
-                    crowded = any(words == word & box(1) < boxes(:, 2) & box(2) > boxes(:, 1) ...
+                    if line && tag == "pc-auto-label"
+                        % The margin of the text moves its letters away from
+                        % the point.
+                        box = box + [0, 6, -5 * (t.VerticalAlignment == "top"), ...
+                            5 * (t.VerticalAlignment == "bottom")];
+                    end
+                    same = words == word | line;
+                    crowded = any(same & box(1) < boxes(:, 2) & box(2) > boxes(:, 1) ...
                         & box(3) < boxes(:, 4) & box(4) > boxes(:, 3));
                     t.Visible = ~crowded;
                     if ~crowded
@@ -7389,10 +7495,23 @@ classdef PhasePlane < handle
 
         % ---- callbacks ----
 
+        function gone = modelGone(app)
+            % True when the model of the plane was deleted: the callbacks of
+            % the window then do nothing, and the status says why, once.
+            gone = ~isempty(app.Model) && ~isvalid(app.Model);
+            text = "The model of this window was deleted. Open a model to go on.";
+            if gone && app.Status ~= text
+                app.setStatus(text);
+            end
+        end
+
         function guard(app, action)
             % Run a callback body. A failure goes to the status line and
             % the controls go back to the state of the app. A window that was
             % closed during the callback leaves nothing to report to.
+            if app.modelGone()
+                return
+            end
             try
                 action();
             catch err
@@ -7405,6 +7524,9 @@ classdef PhasePlane < handle
         end
 
         function onClick(app)
+            if app.modelGone()
+                return
+            end
             if app.View == "delay"
                 return
             end
@@ -7445,6 +7567,9 @@ classdef PhasePlane < handle
         end
 
         function onWheel(app, ev)
+            if app.modelGone()
+                return
+            end
             app.wheelAt(ev.VerticalScrollCount, app.pointerPixel());
         end
 
@@ -7488,6 +7613,9 @@ classdef PhasePlane < handle
 
         function takeWheel(app)
             % The wheel rests: the limits are the window now.
+            if isvalid(app) && app.modelGone()
+                return
+            end
             if isvalid(app) && app.ZIndex == 0
                 app.takeAxes();
             end
@@ -7775,6 +7903,9 @@ classdef PhasePlane < handle
         end
 
         function onScaleT(app, factor)
+            if app.modelGone()
+                return
+            end
             T = app.runTime();
             if isempty(T)
                 return
@@ -7877,7 +8008,7 @@ classdef PhasePlane < handle
                 app.Items{find(at, 1)} = new;
                 app.replaceInitial(old, new);
                 if new.Stop ~= "End"
-                    note = " A run stopped early (" + new.Stop + ")" + app.stopReason(new.Stop);
+                    note = " A run stopped early (" + new.Stop + ")" + app.stopReason(new);
                 end
             end
             app.redrawItems();
@@ -8064,6 +8195,9 @@ classdef PhasePlane < handle
         end
 
         function onClear(app)
+            if app.modelGone()
+                return
+            end
             app.clear();
         end
 
@@ -8208,7 +8342,7 @@ end
 
 function relabel(app)
 % Size callback of the plane tabs: put the type labels at their pixel offset.
-if isvalid(app)
+if isvalid(app) && ~app.modelGone()
     app.fitPlot();
 end
 end
@@ -8217,7 +8351,7 @@ function relabelMoved(app)
 % Size event of the axes: place the labels again when the axes have another
 % size than the labels were placed for.
 if isvalid(app) && ~isempty(app.Axes) && isvalid(app.Axes) ...
-        && any(abs(app.Axes.InnerPosition(3:4) - app.LabelSize) > 1)
+        && any(abs(app.Axes.InnerPosition(3:4) - app.LabelSize) > 1) && ~app.modelGone()
     app.placeLabels();
 end
 end

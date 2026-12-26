@@ -927,6 +927,9 @@ classdef RunPanel < handle
 
         function refreshTheme(obj)
             % Draw again with the colors of the theme the figure shows.
+            if isscalar(obj.Model) && ~isvalid(obj.Model)
+                return
+            end
             obj.drawAll();
         end
 
@@ -1017,7 +1020,8 @@ classdef RunPanel < handle
         function s = fieldsToSave(obj)
             % The texts of the boxes of the Run tab that a session keeps,
             % From, To, Steps, More, Roots N and ReMin, each only when it
-            % differs from the empty box of a new model.
+            % differs from the empty box of a new model, and Dir, NTST and
+            % NCOL when they differ from +1, 40 and 4.
             s = struct();
             for f = ["From" "To" "Steps" "More" "RootsN" "ReMin"]
                 text = char(obj.Ui.(f).Value);
@@ -1025,12 +1029,20 @@ classdef RunPanel < handle
                     s.(f) = text;
                 end
             end
+            kept = keptBoxes();
+            for k = 1:size(kept, 1)
+                text = char(obj.Ui.(kept{k, 2}).Value);
+                if ~strcmp(text, kept{k, 3})
+                    s.(kept{k, 1}) = text;
+                end
+            end
         end
 
         function note = loadFields(obj, s)
             % NOTE = loadFields(obj, S) puts the texts of fieldsToSave into
-            % the boxes; a box that S does not name is emptied. NOTE is ""
-            % or says that something of S was not read.
+            % the boxes; a box that S does not name gets what the tab
+            % opens with. NOTE is "" or says that something of S was not
+            % read.
             obj.requireIdle();
             note = "";
             bad = "Some Run settings of the session were not read. Check the boxes of the Run tab.";
@@ -1038,14 +1050,31 @@ classdef RunPanel < handle
             for f = names
                 obj.Ui.(f).Value = '';
             end
+            kept = keptBoxes();
+            for k = 1:size(kept, 1)
+                obj.Ui.(kept{k, 2}).Value = kept{k, 3};
+            end
             if ~isstruct(s) || ~isscalar(s)
                 note = bad;
                 return
             end
             for f = names(isfield(s, cellstr(names)))
                 v = s.(f);
-                if (ischar(v) && (isrow(v) || isempty(v))) || (isstring(v) && isscalar(v))
+                if isTextValue(v)
                     obj.Ui.(f).Value = char(v);
+                else
+                    note = bad;
+                end
+            end
+            for k = 1:size(kept, 1)
+                if ~isfield(s, kept{k, 1})
+                    continue
+                end
+                v = s.(kept{k, 1});
+                box = obj.Ui.(kept{k, 2});
+                text = isTextValue(v);
+                if text && (~isprop(box, "Items") || any(strcmp(char(v), box.Items)))
+                    box.Value = char(v);
                 else
                     note = bad;
                 end
@@ -1262,7 +1291,7 @@ classdef RunPanel < handle
                 if st.State ~= "running"
                     obj.finishRun();
                 else
-                    obj.Ui.Progress.Text = char(countPoints(st.Points));
+                    obj.Ui.Progress.Text = char(counted(st.Points, "point", "points"));
                     obj.setStatus(obj.runText(st.Points));
                 end
             catch err
@@ -1281,11 +1310,19 @@ classdef RunPanel < handle
     end
 
     methods (Static, Hidden)
-        function text = plainError(err, inRunTab)
+        function text = plainError(err, inRunTab, type)
             % The message of the MException ERR in plain words, with the
             % engine's own text after it, for the failures of the engine that
             % say nothing to act on; any other message is left as it is. With
-            % INRUNTAB true the advice names the boxes of the Run tab.
+            % INRUNTAB true the advice names the boxes of the Run tab. TYPE is
+            % the Type of the run; without it the start is that of an
+            % equilibrium.
+            what = "";
+            if nargin > 2 && type == "LC"
+                what = "cycle";
+            elseif nargin > 2 && phasecont.app.RunPanel.isCurveType(type)
+                what = "curve";
+            end
             said = string(err.message);
             text = "";
             option = regexp(said, "^Invalid argument name '(\w+)'", "tokens", "once");
@@ -1301,8 +1338,31 @@ classdef RunPanel < handle
             end
             switch string(err.identifier)
                 case "phasecont:engine:numeric"
-                    if contains(said, "likely causes") || contains(said, newline)
+                    if nargin > 1 && inRunTab && contains(said, "if the states are far from 1 in size")
+                        % No first orbit next to a Hopf point: the engine
+                        % names H0, which the Run tab takes under More.
+                        text = "No first orbit of the cycle was found next to the Hopf point. " ...
+                            + "If the states are far from 1 in size, set H0 under More to " ...
+                            + "about 0.01 of their size, or rescale the model.";
+                        if contains(said, "may not move it")
+                            % The Free parameter is as likely the cause.
+                            text = "No first orbit of the cycle was found next to the " ...
+                                + "Hopf point. First check that Free moves the Hopf " ...
+                                + "point: the parameter of its branch does. If it does " ...
+                                + "and the states are far from 1 in size, set H0 under " ...
+                                + "More to about 0.01 of their size, or rescale the model.";
+                        end
+                        said = regexprep(said, "(; the first orbit next to the Hopf point " ...
+                            + "was not found: |; )if the states are far from 1 in size[^\n]*", "");
+                    elseif contains(said, "likely causes") || contains(said, newline)
                         % The engine or continuation names the cause itself.
+                    elseif contains(said, "singular matrix") && what ~= ""
+                        text = "No " + what + " was found from this start: Newton's method met a " ...
+                            + "singular matrix. Try another start point or other free parameters.";
+                    elseif contains(said, "Newton failed") && what ~= ""
+                        text = "Newton's method did not converge from this start: no " + what ...
+                            + " was found near it. Try another start, or raise MaxNewton " ...
+                            + "under More.";
                     elseif contains(said, "singular matrix")
                         % The engine gave no cause, so none is named here.
                         text = "No equilibrium was found from this start: Newton's method met a " ...
@@ -2279,6 +2339,9 @@ classdef RunPanel < handle
         end
 
         function refreshControls(obj)
+            if isscalar(obj.Model) && ~isvalid(obj.Model)
+                return
+            end
             ui = obj.Ui;
             idle = ~obj.Busy;
             on = matlab.lang.OnOffSwitchState(idle);
@@ -2368,11 +2431,15 @@ classdef RunPanel < handle
 
         function guard(obj, action)
             % Run a callback body; a failure goes to the status line.
+            if isscalar(obj.Model) && ~isvalid(obj.Model)
+                obj.setStatus("The model of this window was deleted. Open a model to go on.");
+                return
+            end
             try
                 action();
             catch err
                 if isvalid(obj) && ~isempty(obj.Studio) && isvalid(obj.Studio)
-                    obj.setStatus(phasecont.app.RunPanel.plainError(err, true));
+                    obj.setStatus(phasecont.app.RunPanel.plainError(err, true, obj.Type));
                     obj.refreshControls();
                 end
             end
@@ -2644,7 +2711,7 @@ classdef RunPanel < handle
                     obj.drawAll();
                 end
                 obj.refreshControls();
-                text = "The run failed: " + phasecont.app.RunPanel.plainError(err, true);
+                text = "The run failed: " + phasecont.app.RunPanel.plainError(err, true, obj.Type);
                 if ~isempty(obj.Reach)
                     % In front: the line is cut where the window ends.
                     text = unreached(obj.Reach) + " " + text;
@@ -2682,7 +2749,7 @@ classdef RunPanel < handle
                 from = "the " + obj.Seed.Label + " point";
             end
             text = sprintf("%s run in %s from %s: %s. Cancel stops it.", ...
-                obj.Type, strjoin(obj.freeNames(), ", "), from, countPoints(points));
+                obj.Type, strjoin(obj.freeNames(), ", "), from, counted(points, "point", "points"));
             if ~isempty(obj.Pressing) && obj.Pressing.Default
                 text = text + sprintf(" Diagram takes up to %d steps each way.", obj.DiagramSteps);
             end
@@ -2728,18 +2795,19 @@ classdef RunPanel < handle
                         hint = sprintf("its steps are small beside the states of this " ...
                             + "model: type Hmax = %.2g under More and click Start", h);
                     end
-                    parts(end+1) = sprintf("%s: %s, %s, stopped after %d steps; %s", what, ...
-                        countPoints(size(br(k).Alpha, 1)), spec, size(br(k).Alpha, 1) - 1, hint); %#ok<AGROW>
+                    parts(end+1) = sprintf("%s: %s, %s, stopped after %s; %s", what, ...
+                        counted(size(br(k).Alpha, 1), "point", "points"), spec, ...
+                        counted(size(br(k).Alpha, 1) - 1, "step", "steps"), hint); %#ok<AGROW>
                 else
                     stop = br(k).Stop;
                     if phasecont.app.RunPanel.isCurveType(br(k).Type)
                         stop = stop + boundMet(br(k), call);
                     end
                     parts(end+1) = sprintf("%s: %s, stop %s, %s", what, ...
-                        countPoints(size(br(k).Alpha, 1)), stop, spec); %#ok<AGROW>
-                    advice(end+1) = stopAdvice(br(k)); %#ok<AGROW>
+                        counted(size(br(k).Alpha, 1), "point", "points"), stop, spec); %#ok<AGROW>
                 end
-                warnings = [warnings; br(k).Warnings(:)]; %#ok<AGROW>
+                [advice(end+1), held] = stopAdvice(br(k)); %#ok<AGROW>
+                warnings = [warnings; br(k).Warnings(~ismember(br(k).Warnings(:), held))]; %#ok<AGROW>
             end
             if state == "cancelled"
                 text = "Cancelled. " + strjoin(parts, "; ") + ".";
@@ -4295,22 +4363,32 @@ end
 s = orderfields(s, ["NHist" "Count"]);
 end
 
-function text = stopAdvice(br)
-% What to do about a branch that ended for a reason other than its bounds,
-% its steps or a cancel, or "".
+function [text, held] = stopAdvice(br)
+% What to say about a branch that ended for a reason other than its bounds,
+% its steps or a cancel, or "", and in HELD the warnings of BR that the text
+% holds, which the list of warnings leaves out. A reason of the engine is
+% said once and in place of a guess; where it gives none, the text says
+% what may have stopped the run.
 text = "";
+held = strings(0, 1);
 if isempty(br.Alpha) || ~any(br.Stop == ["StepTooSmall" "Singular" "Error"])
     return
 end
 free = br.Free(:).';
 at = strjoin(free + " = " + compose("%.6g", br.Alpha(end, 1:numel(free))), ", ");
-switch br.Stop
-    case "StepTooSmall"
-        why = "the model may stop being defined there, or lower Hmin or raise TolF under More";
-    case "Singular"
-        why = "the model may not be defined past it, or two branches may meet there";
-    otherwise
-        why = "the model may not be defined past it; set From and To to end the run before it";
+w = br.Warnings(:);
+held = w(startsWith(w, ["the run stopped: " "the step became too small because" ...
+    "the step became too small where " "no step was taken: " ...
+    "the curve could not be followed beyond " "the curve stopped at its start: "]) ...
+    | (startsWith(w, "the point on the bound ") & contains(w, "could not be computed")));
+if ~isempty(held)
+    why = strjoin(regexprep(held, "^(the run stopped: )?(bad problem: )?", ""), "; ");
+elseif br.Stop == "StepTooSmall"
+    why = "the model may stop being defined there, or lower Hmin or raise TolF under More";
+elseif br.Stop == "Singular"
+    why = "the model may not be defined past it, or two branches may meet there";
+else
+    why = "an error ended it; set From and To to end the run before it";
 end
 text = "The run stopped near " + at + ": " + why + ".";
 end
@@ -4342,11 +4420,22 @@ if ~isempty(br)
 end
 end
 
-function text = countPoints(n)
-% "1 point" or "N points".
-text = sprintf("%d points", n);
+function kept = keptBoxes()
+% The boxes of the Run tab that open filled: the key of a session, the box
+% and the text it opens with.
+kept = {"Dir", "Direction", '+1'; "NTST", "Ntst", '40'; "NCOL", "Ncol", '4'};
+end
+
+function tf = isTextValue(v)
+% True for a value of a session that a box can take.
+tf = (ischar(v) && (isrow(v) || isempty(v))) || (isstring(v) && isscalar(v));
+end
+
+function text = counted(n, one, many)
+% "1 point" or "N points": N with the word for that count.
+text = sprintf("%d %s", n, many);
 if n == 1
-    text = "1 point";
+    text = "1 " + one;
 end
 end
 

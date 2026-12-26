@@ -1,0 +1,21 @@
+# The flip pair and the state s of spread_coupled in the coordinates z1 = x3 + s,
+# z2 = x4 + z1 and z3 = s + z2, so that no coordinate plane holds the eigenvector of the
+# multiplier -1 and the rounding of exp(-k pi) reaches it.
+par b=0.2, k=-20
+s=z3-z2
+x3=z1-s
+x4=z2-z1
+x1=y1-s
+x2=y2-0.7*s
+r=x1^2+x2^2
+q=x3^2+x4^2
+d3=-0.5*x3-x4 + (x1*x3+x2*x4) - q*x3
+d4=x3-0.5*x4 + (x2*x3-x1*x4) - q*x4
+ds=-k*s
+y1'=b*x1-2*x2-r*x1 + ds
+y2'=2*x1+b*x2-r*x2 + 0.7*ds
+z1'=d3+ds
+z2'=d4+d3+ds
+z3'=ds+d4+d3+ds
+init y1=0, y2=0, z1=0, z2=0, z3=0
+done
