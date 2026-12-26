@@ -4507,13 +4507,20 @@ classdef RunPanel < handle
             at = zeros(1, 0);
             for k = 1:numel(obj.Branches)
                 br = obj.Branches{k};
-                w = br.Warnings(startsWith(br.Warnings, "H point at ") ...
-                    & contains(br.Warnings, "zero-Hopf point"));
-                if isscalar(br.Free) && br.Free == obj.DiagramFree
+                w = br.Warnings(contains(br.Warnings, "zero-Hopf point"));
+                if isscalar(br.Free) && br.Free == obj.DiagramFree && ~isempty(w)
+                    sp = br.Specials;
+                    hopf = sp(string({sp.Label}) == "H");
                     for j = 1:numel(w)
+                        % A warning names the value of the point, or its row.
                         v = regexp(w(j), "^H point at \S+ = ([^:]+):", "tokens", "once");
                         if ~isempty(v)
                             at(end+1) = str2double(v(1)); %#ok<AGROW>
+                        end
+                        v = regexp(w(j), "of the H point near point (\d+):", "tokens", "once");
+                        if ~isempty(v)
+                            near = hopf(abs([hopf.Index] - str2double(v(1))) <= 1);
+                            at = [at arrayfun(@(s) s.P(br.FreeIndex), near(:).')]; %#ok<AGROW>
                         end
                     end
                 end
