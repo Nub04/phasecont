@@ -395,6 +395,8 @@ classdef PhasePlane < handle
         % the axes, which it keeps over every redraw.
         ColorRuns (1,:) cell = cell(1, 0)
         ColorSlots (1,:) double = zeros(1, 0)
+        % The place of the color order that the opening run took.
+        OpeningSlot (1,1) double = 0
         % The bit Pending: the opening run waits for a start value or N.
         Marks (1,1) uint8 = 0
         % What Reset goes back to, as the plane was when the model opened.
@@ -6037,6 +6039,7 @@ classdef PhasePlane < handle
             end
             mine = app.Generation;
             model = app.Model;
+            app.OpeningSlot = app.Axes.ColorOrderIndex;
             [ran, why] = app.openingRun();
             if ~isvalid(app)
                 return
@@ -6475,6 +6478,15 @@ classdef PhasePlane < handle
             removed = app.userRunCount();
             o = app.Opened;
             changed = ~isequal(app.Params, o.Params);
+            % The opening run takes the color it had at the opening: its own
+            % place while it is here, else the one noted then.
+            slot = max(app.OpeningSlot, 1);
+            if ~isempty(app.OpeningRuns)
+                at = runAt(app.ColorRuns, app.OpeningRuns{1});
+                if ~isempty(at)
+                    slot = app.ColorSlots(at);
+                end
+            end
             app.Params = o.Params;
             app.Slice = o.Slice;
             app.T = o.T;
@@ -6484,6 +6496,9 @@ classdef PhasePlane < handle
             app.Items = cell(1, 0);
             app.InitialRuns = cell(1, 0);
             app.OpeningRuns = cell(1, 0);
+            app.ColorRuns = cell(1, 0);
+            app.ColorSlots = zeros(1, 0);
+            app.Axes.ColorOrderIndex = slot;
             app.Generation = app.Generation + 1;
             if isequal([app.XIndex app.YIndex], o.Pair) && app.Coordinates == o.Coordinates
                 app.Window = o.Window;

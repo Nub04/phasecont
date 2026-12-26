@@ -455,6 +455,25 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             end
         end
 
+        function resetGivesTheOpeningRunItsColorAgain(testCase)
+            st = phasecont.app.Studio(Visible = "off");
+            testCase.addTeardown(@() delete(st));
+            file = testCase.folder() + "/decay.ode";
+            writelines(testCase.Decay + "done", file);
+            st.Editor.openFile(file);
+            testCase.resize(st, 1400, 850);
+            p = st.Plane;
+            opening = testCase.runColors(p);
+            testCase.assertNotEmpty(opening);
+            p.clickAt(1, 0.5);
+            p.clickAt(0.5, 1);
+            testCase.press(st, "pc-btn-reset");
+            testCase.verifyEqual(testCase.runColors(p), opening);
+            p.clickAt(1, 0.5);
+            testCase.press(st, "pc-btn-reset");
+            testCase.verifyEqual(testCase.runColors(p), opening);
+        end
+
     end
 
     methods
