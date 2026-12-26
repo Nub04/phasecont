@@ -87,8 +87,8 @@ classdef RunPanel < handle
     %   that point (the free ones and the others of the branch; the status
     %   names the others that changed), sets the slice to its state and marks
     %   the state in the plane (a cycle is drawn). Clicking a labeled point
-    %   also makes it the seed of the next run and offers the types that
-    %   start there (LP: LP; H: LC and H;
+    %   also makes it the seed of the next run, says in words what it is and
+    %   offers the types that start there (LP: LP; H: LC and H;
     %   LPC: LPC; PD: PD and LC; NS: NS; a map PD: PD and EP; where two points
     %   lie at one place, a second click takes the other). A BP or a BPC
     %   is not a start: the run that made the branch is loaded and repeated
@@ -399,8 +399,12 @@ classdef RunPanel < handle
                 end
             end
             if isempty(pt)
+                if obj.Model.IsDelay
+                    error("phasecont:app:noSeed", "%s", obj.noSeedText());
+                end
                 error("phasecont:app:noSeed", ...
-                    "There is no equilibrium to use. Pick a row of the Points list or click an equilibrium in the plane.");
+                    "There is no equilibrium to use. Pick a row of the Points list, " ...
+                    + "or set Click to Equilibrium under More, click near one and press Use pick.");
             end
             obj.setSeed(pt);
         end
@@ -2273,19 +2277,20 @@ classdef RunPanel < handle
             ui.Index.Layout.Row = 5;
             ui.Index.Layout.Column = 4;
             lbl(g, 5, 5, "State");
-            ui.State = uieditfield(g, "text", Tag = "pc-run-state", Placeholder = "x y", ...
+            ui.State = uieditfield(g, "text", Tag = "pc-run-state", ...
+                Placeholder = char(strjoin(obj.Model.Variables, " ")), ...
                 Tooltip = "Start from this state instead of the seed (a delay model starts here)", ...
                 ValueChangedFcn = @(~, ~) obj.guard(@() obj.stateEdited()));
             ui.State.Layout.Row = 5;
             ui.State.Layout.Column = 6;
             lbl(g, 6, 1, "Roots N");
             ui.RootsN = uieditfield(g, "text", Tag = "pc-run-rootsn", Placeholder = "delay", ...
-                Tooltip = "N of Roots = struct(N, ReMin), for a delay model");
+                Tooltip = "Delay model: the degree of the approximation that finds the characteristic roots, for example 30");
             ui.RootsN.Layout.Row = 6;
             ui.RootsN.Layout.Column = 2;
             lbl(g, 6, 3, "ReMin");
             ui.ReMin = uieditfield(g, "text", Tag = "pc-run-remin", Placeholder = "delay", ...
-                Tooltip = "ReMin of Roots = struct(N, ReMin), for a delay model; below 0");
+                Tooltip = "Delay model: the smallest real part of the characteristic roots to look for, below 0");
             ui.ReMin.Layout.Row = 6;
             ui.ReMin.Layout.Column = 4;
             lbl(g, 7, 1, "More");
@@ -3859,6 +3864,7 @@ classdef RunPanel < handle
                 clear done
             end
             msg = strjoin(compose("%s = %.6g", br.Free(:), values(:)), ", ") + ".";
+            msg = strip(msg + " " + pointWords(label));
             if obj.AlsoHere ~= ""
                 msg = msg + " The " + obj.AlsoHere + " point lies here too: click again for it.";
                 obj.AlsoHere = "";
@@ -4555,6 +4561,25 @@ function text = article(type)
 text = "A";
 if any(type == ["H" "LP" "LPC" "NS"])
     text = "An";
+end
+end
+
+function text = pointWords(label)
+% What the label of a special point stands for, as a sentence, or "".
+% The names of the LaTeX tables, the README and docs/SPEC.md.
+labels = ["LP" "BP" "H" "PD" "NS" "LPC" "BPC" "CP" "BT" "ZH" "GH" "HH" ...
+    "CPC" "GPD" "CH" "R1" "R2" "R3" "R4" "LPPD" "LPNS"];
+words = ["a fold" "a branch point" "a Hopf point" "a period doubling" ...
+    "a torus (Neimark-Sacker) point" "a fold of cycles" "a branch point of cycles" ...
+    "a cusp" "a Bogdanov-Takens point" "a zero-Hopf point" ...
+    "a generalized Hopf (Bautin) point" "a Hopf-Hopf point" "a cusp of cycles" ...
+    "a generalized period doubling" "a Chenciner point" "a 1:1 resonance" ...
+    "a 1:2 resonance" "a 1:3 resonance" "a 1:4 resonance" "a fold-flip point" ...
+    "a fold-Neimark-Sacker point"];
+text = "";
+k = find(labels == label, 1);
+if ~isempty(k)
+    text = label + " is " + words(k) + ".";
 end
 end
 

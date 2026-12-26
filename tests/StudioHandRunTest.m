@@ -160,6 +160,41 @@ classdef StudioHandRunTest < matlab.unittest.TestCase
             testCase.verifyNotEqual(ax.XLim, [from to]);
             testCase.verifyFalse(contains(st.Status, "double click"), st.Status);
         end
+
+        function useThePickSaysHowToPick(testCase)
+            st = testCase.open(testCase.Pitchfork);
+            st.Plane.setParameter("r", 1);
+            testCase.assertGreaterThan(numel(st.Plane.AutoEquilibria), 1);
+            said = "";
+            try
+                st.Runner.useSelection();
+            catch err
+                said = string(err.message);
+                testCase.verifyEqual(string(err.identifier), "phasecont:app:noSeed");
+            end
+            testCase.verifySubstring(said, "Click to Equilibrium");
+            testCase.verifySubstring(said, "Use pick");
+        end
+
+        function theStateBoxNamesTheVariables(testCase)
+            st = testCase.open(testCase.Pitchfork);
+            testCase.verifyEqual(string(testCase.one(st, "pc-run-state").Placeholder), "x");
+            st = testCase.open(testCase.Hopf);
+            testCase.verifyEqual(string(testCase.one(st, "pc-run-state").Placeholder), "x y");
+        end
+
+        function aClickSaysTheNameOfThePointInWords(testCase)
+            st = testCase.hopfDiagram();
+            r = st.Runner;
+            [b, j] = testCase.special(r, "H");
+            r.pickSpecial(b, j);
+            testCase.verifySubstring(st.Status, "H is a Hopf point.");
+            for tag = ["pc-run-rootsn" "pc-run-remin"]
+                tip = string(testCase.one(st, tag).Tooltip);
+                testCase.verifyFalse(contains(tip, "struct("), tip);
+                testCase.verifySubstring(tip, "characteristic roots");
+            end
+        end
     end
 
     methods
