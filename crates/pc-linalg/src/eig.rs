@@ -15,15 +15,21 @@ const UNEVEN: f64 = 1024.0;
 /// Sweeps over the matrix at most; the balancing ends by itself after a few.
 const MAX_SWEEPS: usize = 100;
 
-/// `B = D^-1 A D` with `D = diag(2^e)`: the eigenvalues are those of `A`, and `D y` is an
-/// eigenvector of `A` for an eigenvector `y` of `B`.
+/// The matrix the solver gets in place of a badly scaled one, `B = D^-1 P^T A P D` with `P`
+/// an order of the states and `D = diag(2^e)`: the eigenvalues are those of `A`, and
+/// `P D y` is an eigenvector of `A` for an eigenvector `y` of `B`.
 struct Balanced {
     b: Vec<f64>,
+    /// The state of `A` at each index of `B`.
+    order: Vec<usize>,
     e: Vec<i32>,
+    /// The sizes of the diagonal blocks of `B`, below which `B` is 0.
+    blocks: Vec<usize>,
 }
 
 impl Balanced {
-    /// `D y` for `y = re + i im`, times the power of two that brings its largest part below 1.
+    /// `P D y` for `y = re + i im`, times the power of two that brings its largest part below
+    /// 1.
     fn back(&self, re: &mut [f64], im: &mut [f64]) {
         let top = re
             .iter()
@@ -34,10 +40,11 @@ impl Balanced {
             .map(|(m, e)| exponent(m).saturating_add(e))
             .max()
             .unwrap_or(0);
-        for ((r, i), &e) in re.iter_mut().zip(im).zip(&self.e) {
+        let (y_re, y_im) = (re.to_vec(), im.to_vec());
+        for (((&at, &e), r), i) in self.order.iter().zip(&self.e).zip(y_re).zip(y_im) {
             let e = e.saturating_sub(top);
-            *r = times_pow2(*r, e);
-            *i = times_pow2(*i, e);
+            re[at] = times_pow2(r, e);
+            im[at] = times_pow2(i, e);
         }
     }
 }
@@ -55,31 +62,92 @@ fn norm2(values: impl Iterator<Item = f64> + Clone) -> f64 {
     m * values.map(|v| (v / m) * (v / m)).sum::<f64>().sqrt()
 }
 
-/// The balanced form of the finite n-by-n column-major matrix `a`, for a matrix whose
-/// states are measured in units far apart; `None` when `a` is to be used as it is.
+/// A row and a column of one index of the finite n-by-n column-major matrix `a` whose largest
+/// entries are more than [`UNEVEN`] apart.
+fn uneven(a: &[f64], n: usize) -> bool {
+    (0..n).any(|i| {
+        let column = largest(a[n * i..n * i + n].iter().copied());
+        let row = largest(a[i..].iter().step_by(n).copied());
+        column > 0.0 && row > 0.0 && (column > UNEVEN * row || row > UNEVEN * column)
+    })
+}
+
+/// The largest entry of the finite n-by-n column-major matrix `a` stands on its diagonal, or
+/// there is one as large.
+fn under_its_diagonal(a: &[f64], n: usize) -> bool {
+    largest(a.iter().copied()) <= largest(a.iter().step_by(n.saturating_add(1)).copied())
+}
+
+/// The strongly connected states of the n-by-n column-major matrix `a`, where state `i` reads
+/// state `j` if `a[i, j]` is not 0 (R. E. Tarjan, "Depth-first search and linear graph
+/// algorithms", *SIAM J. Comput.* 1, 1972). No state reads a state of an earlier set, so in
+/// this order `a` is block upper triangular. The states of a set are in rising order.
+fn blocks(a: &[f64], n: usize) -> Vec<Vec<usize>> {
+    // The number of a state in the order of its first visit; 0 before that, and
+    // `usize::MAX` once its set is closed, which no `low` can take.
+    let mut number = vec![0_usize; n];
+    let mut low = vec![0_usize; n];
+    let mut open = Vec::with_capacity(n);
+    // The path from the root: a state and the next state to look at.
+    let mut path: Vec<(usize, usize)> = Vec::with_capacity(n);
+    let mut sets = Vec::new();
+    let mut count = 0_usize;
+    for root in 0..n {
+        if number[root] != 0 {
+            continue;
+        }
+        let mut enter = Some(root);
+        loop {
+            if let Some(v) = enter.take() {
+                count = count.saturating_add(1);
+                (number[v], low[v]) = (count, count);
+                open.push(v);
+                path.push((v, 0));
+            }
+            let Some(&mut (v, ref mut next)) = path.last_mut() else {
+                break;
+            };
+            while *next < n && enter.is_none() {
+                let w = *next;
+                *next += 1;
+                if a[v + n * w] != 0.0 {
+                    if number[w] == 0 {
+                        enter = Some(w);
+                    } else {
+                        low[v] = low[v].min(number[w]);
+                    }
+                }
+            }
+            if enter.is_some() {
+                continue;
+            }
+            path.pop();
+            if let Some(&(u, _)) = path.last() {
+                low[u] = low[u].min(low[v]);
+            }
+            if low[v] == number[v] {
+                let from = open.iter().rposition(|&w| w == v).unwrap_or(0);
+                let mut set = open.split_off(from);
+                set.sort_unstable();
+                set.iter().for_each(|&w| number[w] = usize::MAX);
+                sets.push(set);
+            }
+        }
+    }
+    // A set is closed after every set that it reads.
+    sets.reverse();
+    sets
+}
+
+/// The powers of two that balance the finite n-by-n column-major matrix `a`, or `None` where
+/// the balanced matrix would have a larger entry than it or there is no memory.
 ///
 /// The algorithm is that of Parlett and Reinsch (1969) with scales that are powers of two,
 /// so that no digit changes, in the form that James, Langou and Lowery give as Algorithm 3
 /// ("On matrix balancing and eigenvector computation", arXiv:1401.5766): the 2-norms of a
 /// row and a column take the diagonal in. Leaving it out can scale a nearly triangular
 /// matrix until its eigenvectors have no accurate digit.
-///
-/// A matrix is used as it is, with the same bits of its eigenvalues as before, unless a row
-/// and its column are [`UNEVEN`], its largest entry stands off the diagonal (balancing keeps
-/// the diagonal) and the balanced matrix has no larger entry than it.
-fn balanced(a: &[f64], n: usize) -> Option<Balanced> {
-    let size = largest(a.iter().copied());
-    if size <= largest(a.iter().step_by(n.saturating_add(1)).copied()) {
-        return None;
-    }
-    let uneven = (0..n).any(|i| {
-        let column = largest(a[n * i..n * i + n].iter().copied());
-        let row = largest(a[i..].iter().step_by(n).copied());
-        column > 0.0 && row > 0.0 && (column > UNEVEN * row || row > UNEVEN * column)
-    });
-    if !uneven {
-        return None;
-    }
+fn scales(a: &[f64], n: usize) -> Option<Vec<i32>> {
     let mut b = Vec::new();
     b.try_reserve_exact(a.len()).ok()?;
     b.extend_from_slice(a);
@@ -124,7 +192,82 @@ fn balanced(a: &[f64], n: usize) -> Option<Balanced> {
             break;
         }
     }
-    (largest(b.iter().copied()) <= size).then_some(Balanced { b, e })
+    (largest(b.iter().copied()) <= largest(a.iter().copied())).then_some(e)
+}
+
+/// The form in which the eigenvalues of the finite n-by-n column-major matrix `a` are
+/// computed where its states are measured in units far apart; `None` when `a` is to be used
+/// as it is, with the same bits of its eigenvalues as without this.
+///
+/// Only an [`uneven`] matrix is touched. It is split into the blocks of its strongly
+/// connected states ([`blocks`]), where the entries that are exactly 0 decide: the
+/// eigenvalues of a block triangular matrix are those of its diagonal blocks, so each block
+/// is solved by itself. An uneven block is balanced ([`scales`]). In a block whose largest
+/// entry is on the diagonal (balancing keeps the diagonal) the states are first put in the
+/// order of the size of their diagonal entry, the largest first: the QR algorithm computes
+/// the small eigenvalues of a matrix graded downward accurately (G. W. Stewart, "On the
+/// eigensystems of graded matrices", University of Maryland TR-2000-01). A 2 by 2 block
+/// of this kind is left as it is; neither step gains anything there.
+fn balanced(a: &[f64], n: usize) -> Option<Balanced> {
+    if !uneven(a, n) || (n == 2 && under_its_diagonal(a, n)) {
+        return None;
+    }
+    let sets = blocks(a, n);
+    let mut changed = sets.len() > 1;
+    let mut order = Vec::with_capacity(n);
+    let mut e = Vec::with_capacity(n);
+    let mut sizes = Vec::with_capacity(sets.len());
+    let mut block = Vec::new();
+    for mut set in sets {
+        let m = set.len();
+        let mut own = None;
+        if m > 1 {
+            let part = |block: &mut Vec<f64>, set: &[usize]| {
+                block.clear();
+                block.extend(
+                    set.iter()
+                        .flat_map(|&j| set.iter().map(move |&i| a[i + n * j])),
+                );
+            };
+            block.try_reserve_exact(m.saturating_mul(m)).ok()?;
+            part(&mut block, &set);
+            let graded = under_its_diagonal(&block, m);
+            if !(graded && m == 2) {
+                let size = |i: usize| a[i + n * i].abs();
+                if graded && !set.is_sorted_by(|&i, &j| size(i) >= size(j)) {
+                    set.sort_by(|&i, &j| size(j).total_cmp(&size(i)));
+                    part(&mut block, &set);
+                    changed = true;
+                }
+                if uneven(&block, m) {
+                    own = scales(&block, m).filter(|e| e.iter().any(|&k| k != 0));
+                }
+            }
+        }
+        changed |= own.is_some();
+        e.extend(own.unwrap_or_else(|| vec![0; m]));
+        order.append(&mut set);
+        sizes.push(m);
+    }
+    if !changed {
+        return None;
+    }
+    let mut b = Vec::new();
+    b.try_reserve_exact(a.len()).ok()?;
+    for (&j, &ej) in order.iter().zip(&e) {
+        b.extend(
+            order
+                .iter()
+                .zip(&e)
+                .map(|(&i, &ei): (&usize, &i32)| times_pow2(a[i + n * j], ej.saturating_sub(ei))),
+        );
+    }
+    Some(Balanced {
+        b,
+        order,
+        e,
+        blocks: sizes,
+    })
 }
 
 fn decompose(a: &[f64], n: usize) -> Result<Eigen<f64>, LinalgError> {
@@ -143,29 +286,50 @@ pub fn eigenvalues(a: &[f64], n: usize) -> Result<Vec<(f64, f64)>, LinalgError> 
     }
     check(a, n, n)?;
     let own = balanced(a, n);
-    let m = own.as_ref().map_or(a, |o| &o.b);
+    let m: &[f64] = own.as_ref().map_or(a, |o| &o.b);
     // The eigenvalues only: no Schur vectors and no eigenvectors are formed. This is
     // `MatRef::eigenvalues` with a workspace whose allocation can fail: that one ends the
     // process where the memory does not give it, 16 n^2 bytes and more.
     let par = get_global_parallelism();
     let no = ComputeEigenvectors::No;
-    let work = evd_scratch::<f64>(n, no, no, par, Default::default());
+    // Block by block where the matrix fell apart into blocks, and else the whole matrix.
+    let whole = [n];
+    let sizes = own.as_ref().map_or(&whole[..], |o| &o.blocks);
+    let widest = sizes.iter().copied().max().unwrap_or(n);
+    let work = evd_scratch::<f64>(widest, no, no, par, Default::default());
     let no_room = LinalgError::NoRoom { rows: n, cols: n };
     let mut work = MemBuffer::try_new(work).map_err(|_| no_room)?;
-    let (mut re, mut im) = (Diag::<f64>::zeros(n), Diag::<f64>::zeros(n));
-    evd_real(
-        MatRef::from_column_major_slice(m, n, n),
-        re.as_mut(),
-        im.as_mut(),
-        None,
-        None,
-        par,
-        MemStack::new(&mut work),
-        Default::default(),
-    )
-    .map_err(|_| LinalgError::NoConvergence)?;
-    let (re, im) = (re.column_vector(), im.column_vector());
-    let mut ev: Vec<(f64, f64)> = (0..n).map(|i| (re[i], im[i])).collect();
+    let mut block = Vec::new();
+    let mut ev: Vec<(f64, f64)> = Vec::with_capacity(n);
+    for &k in sizes {
+        let at = ev.len();
+        if k == 1 && n > 1 {
+            ev.push((m[at + n * at], 0.0));
+            continue;
+        }
+        let part = if k == n {
+            m
+        } else {
+            block.clear();
+            block.try_reserve_exact(k * k).map_err(|_| no_room)?;
+            block.extend((at..at + k).flat_map(|j| &m[at + n * j..at + k + n * j]));
+            &block[..]
+        };
+        let (mut re, mut im) = (Diag::<f64>::zeros(k), Diag::<f64>::zeros(k));
+        evd_real(
+            MatRef::from_column_major_slice(part, k, k),
+            re.as_mut(),
+            im.as_mut(),
+            None,
+            None,
+            par,
+            MemStack::new(&mut work),
+            Default::default(),
+        )
+        .map_err(|_| LinalgError::NoConvergence)?;
+        let (re, im) = (re.column_vector(), im.column_vector());
+        ev.extend((0..k).map(|i| (re[i], im[i])));
+    }
     if ev.iter().any(|(r, i)| !r.is_finite() || !i.is_finite()) {
         return Err(LinalgError::NotFinite);
     }
@@ -269,8 +433,9 @@ fn residual(a: &[f64], n: usize, lam: (f64, f64), (re, im): &(Vec<f64>, Vec<f64>
 ///
 /// The phase is fixed so that the component of largest modulus is real and positive.
 ///
-/// The vector of a balanced matrix, moved back, carries the rounding of that matrix times the
-/// scales, which have no bound where the matrix is reducible. So its residual on `a` is
+/// Where the matrix is [`balanced`], the vector is that of the whole of `B`, blocks and their
+/// couplings together, moved back. It carries the rounding of `B` times the scales, which
+/// have no bound where the matrix is reducible. So its residual on `a` is
 /// measured, and where it is not at rounding level the vector of `a` as it stands is computed
 /// too and the one with the smaller residual is returned.
 pub fn eigvec(

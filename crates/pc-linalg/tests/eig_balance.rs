@@ -182,3 +182,127 @@ fn a_decoupled_state_does_not_spoil_the_eigenvectors() {
         4,
     );
 }
+
+/// Column-major matrix of `block` (3 by 3) with one more state at index `at`, whose diagonal
+/// entry is `rate` and which nothing couples to the others.
+fn beside(block: &[f64], at: usize, rate: f64) -> Vec<f64> {
+    let old = |i: usize| i - usize::from(i > at);
+    (0..16)
+        .map(|k| match (k % 4, k / 4) {
+            (i, j) if i == at && j == at => rate,
+            (i, j) if i == at || j == at => 0.0,
+            (i, j) => block[old(i) + 3 * old(j)],
+        })
+        .collect()
+}
+
+/// The largest entry of the matrix is the rate of a fast state, on the diagonal. The other
+/// states are measured in units far apart, and their eigenvalues must not depend on it.
+#[test]
+fn a_fast_state_beside_badly_scaled_ones_keeps_their_eigenvalues() {
+    let (d, e) = (1e5, 1e10);
+    let h = std::f64::consts::FRAC_1_SQRT_2;
+    let exact = [[0.5, h, 0.5], [h, 0.0, -h], [0.5, -h, 0.5]];
+    for at in 0..4 {
+        let a = beside(&tridiagonal(d, e), at, -1e12);
+        let ev = eigenvalues(&a, 4).unwrap();
+        for (got, want) in ev.iter().zip(TRIDIAGONAL.into_iter().chain([-1e12])) {
+            assert!(
+                (got.0 - want).abs() <= 1e-13 * want.abs() && got.1 == 0.0,
+                "fast state {at}: {ev:?}"
+            );
+        }
+        // Each eigenvalue comes with its own vector, in the units of the matrix.
+        for (lam, v) in ev.iter().zip(exact) {
+            let mut want = vec![v[0], v[1] * d, v[2] * e];
+            want.insert(at, 0.0);
+            let norm = want.iter().map(|w| w * w).sum::<f64>().sqrt();
+            want.iter_mut().for_each(|w| *w /= norm);
+            let (vr, vi) = eigvec(&a, 4, *lam).unwrap();
+            let sign = (vr.iter().zip(&want).map(|(g, w)| g * w).sum::<f64>()).signum();
+            for (got, want) in vr.iter().zip(&want) {
+                assert!(
+                    (got * sign - want).abs() <= 1e-12 * want.abs().max(d / e),
+                    "fast state {at}, {lam:?}: {vr:?}"
+                );
+            }
+            assert!(vi.iter().all(|v| *v == 0.0), "{vi:?}");
+        }
+    }
+}
+
+/// A fast state that reads one of them, or that one of them reads, and nothing back: with the
+/// matrix solved whole these gave 13 +- 26i and -32, so a stable point read unstable.
+#[test]
+fn a_fast_state_coupled_one_way_leaves_the_slow_eigenvalues() {
+    let slow = tridiagonal(1e5, 1e10);
+    for k in [3, 12] {
+        let mut a = beside(&slow, 3, -1e12);
+        a[k] = 1.0;
+        let ev = eigenvalues(&a, 4).unwrap();
+        for (got, want) in ev.iter().zip(TRIDIAGONAL.into_iter().chain([-1e12])) {
+            assert!(
+                (got.0 - want).abs() <= 1e-13 * want.abs() && got.1 == 0.0,
+                "entry {k}: {ev:?}"
+            );
+        }
+        for lam in ev {
+            let (vr, vi) = eigvec(&a, 4, lam).unwrap();
+            let res = residual(&a, 4, lam, &vr, &vi);
+            assert!(res < 1e-15 * 1e12, "entry {k}, {lam:?}: {res}");
+        }
+    }
+}
+
+/// The same with the fast state coupled weakly both ways, so that the matrix does not fall
+/// apart. The values were computed in quadruple precision.
+#[test]
+fn a_weakly_coupled_fast_state_keeps_the_slow_eigenvalues() {
+    let (d, e) = (1e5, 1e10);
+    let first = mat([
+        [-1e12, 1.0, 0.5 / d, 0.0],
+        [1.0, -2.0, 1.0 / d, 0.0],
+        [0.5 * d, d, -2.0, d / e],
+        [0.0, 0.0, e / d, -2.0],
+    ]);
+    let last = mat([
+        [-2.0, 1.0 / d, 0.0, 1.0],
+        [d, -2.0, d / e, 0.5 * d],
+        [0.0, e / d, -2.0, 0.0],
+        [1.0, 0.5 / d, 0.0, -1e12],
+    ]);
+    let want = [
+        -0.585_786_437_626_176_3,
+        -1.999_999_999_999_5,
+        -3.414_213_562_373_073_6,
+        -1e12,
+    ];
+    for a in [first, last] {
+        let ev = eigenvalues(&a, 4).unwrap();
+        for (got, want) in ev.iter().zip(want) {
+            assert!(
+                (got.0 - want).abs() <= 1e-13 * want.abs() && got.1 == 0.0,
+                "{ev:?}"
+            );
+        }
+        for lam in ev {
+            let (vr, vi) = eigvec(&a, 4, lam).unwrap();
+            let res = residual(&a, 4, lam, &vr, &vi);
+            assert!(res < 1e-15 * 1e12, "{lam:?}: {res}");
+        }
+    }
+}
+
+/// A matrix that falls apart into blocks: a chain in which no state is read back. The
+/// eigenvalues of such a matrix are its diagonal, whatever the couplings are.
+#[test]
+fn states_that_nothing_reads_back_have_their_rates_as_eigenvalues() {
+    for a in [
+        mat([[-1.0, 0.0, 0.0], [1e8, -1e-5, 0.0], [1.0, 1.0, -1e12]]),
+        mat([[-1e12, 1.0, 1.0], [0.0, -1e-5, 1e8], [0.0, 0.0, -1.0]]),
+    ] {
+        let ev = eigenvalues(&a, 3).unwrap();
+        assert_eq!(ev, [(-1e-5, 0.0), (-1.0, 0.0), (-1e12, 0.0)]);
+        check_residuals(&a, 3);
+    }
+}
