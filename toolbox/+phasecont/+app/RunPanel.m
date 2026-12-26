@@ -281,10 +281,10 @@ classdef RunPanel < handle
         % A left button press on the diagram, the data point and the pointer
         % position in pixels, or [].
         Click = []
-        % The special point picked last, as [number of branches, branch,
-        % point], or [] after a plain point: a click takes the other point of
-        % its place only while no branch came after it. AlsoHere is the label
-        % of the point that the next click there takes.
+        % The special point picked last, as [branch, point], or [] after a
+        % plain point and after a change of the branches: the next click at
+        % its place takes the other point there. AlsoHere is the label of the
+        % point that the next click takes.
         LastPick (1,:) double = double.empty(1, 0)
         AlsoHere (1,1) string = ""
         % The window that lists the warnings of the branches, or empty.
@@ -875,6 +875,7 @@ classdef RunPanel < handle
             obj.requireIdle();
             obj.Images = obj.Images([]);
             obj.Branches = list;
+            obj.LastPick = double.empty(1, 0);
             obj.BranchCalls = repmat({cell(1, 0)}, 1, numel(list));
             obj.BranchRuns = zeros(1, numel(list));
             obj.markSaved();
@@ -1953,6 +1954,7 @@ classdef RunPanel < handle
             if ~cancelled && n > 0
                 obj.Images = obj.Images([]);
                 obj.Branches(gone) = [];
+                obj.LastPick = double.empty(1, 0);
                 obj.BranchCalls(gone) = [];
                 obj.BranchRuns(gone) = [];
                 note = sprintf("Replaced the %d branches of the last Diagram press.", n);
@@ -2615,6 +2617,7 @@ classdef RunPanel < handle
         function keepRun(obj, br, call)
             % The branches BR of one run, made by CALL, go into the diagram.
             obj.RunCount = obj.RunCount + 1;
+            obj.LastPick = double.empty(1, 0);
             for k = 1:numel(br)
                 obj.Branches{end+1} = br(k);
                 obj.BranchCalls{end+1} = call;
@@ -3805,7 +3808,7 @@ classdef RunPanel < handle
             list = list(order);
             i = find(names == hit.Label, 1);
             for k = 1:numel(list)
-                if isequal(obj.LastPick, [numel(obj.Branches), list{k}.Branch, list{k}.Special])
+                if isequal(obj.LastPick, [list{k}.Branch, list{k}.Special])
                     i = mod(k, numel(list)) + 1;
                 end
             end
@@ -3830,7 +3833,7 @@ classdef RunPanel < handle
             if special
                 sp = br.Specials(hit.Special);
                 label = sp.Label;
-                obj.LastPick = [numel(obj.Branches), hit.Branch, hit.Special];
+                obj.LastPick = [hit.Branch, hit.Special];
             end
             orbitType = any(br.Type == ["LC" "LPC" "PD" "NS" "HOM"]) && ~obj.Model.IsMap;
             orbit = zeros(0, n);
