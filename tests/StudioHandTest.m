@@ -166,5 +166,23 @@ classdef StudioHandTest < matlab.unittest.TestCase
             testCase.verifyEqual(app.Status, "Not applied yet: click Check.");
         end
 
+        % ---- the value box of a slider ----
+
+        function theValueBoxOfASliderShowsTheExponent(testCase)
+            [st, p] = testCase.open("par mu=0.4" + newline + "x'=y" + newline ...
+                + "y'=mu*(1-x^2)*y-x" + newline + "done" + newline);
+            box = testCase.one(st, "pc-slider-value-1");
+            for v = [-8.12252e-18 8.12252e-100 -0.000123456 -123456 0.4]
+                p.setParameter("mu", v);
+                shown = strtrim(string(sprintf(box.ValueDisplayFormat, box.Value)));
+                testCase.verifyEqual(str2double(shown), v, shown, RelTol = 0.05);
+                testCase.verifyLessThanOrEqual(strlength(shown), 10, shown);
+                row = box.Parent;
+                width = row.ColumnWidth{box.Layout.Column};
+                testCase.verifyGreaterThanOrEqual(width, 7 * strlength(shown) + 8, shown);
+                testCase.verifySubstring(string(box.Tooltip), sprintf("%.15g", v));
+            end
+        end
+
     end
 end
