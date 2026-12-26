@@ -1331,14 +1331,17 @@ fn block_residual(b: &[f64], m: usize, z: C, size: f64, floor: f64) -> Option<f6
     })
 }
 
-/// The eigenvalues of `u.block`, as roots.
-fn block_roots(u: &Unread, floor: f64) -> Result<Vec<CharRoot>, EngineError> {
+/// The eigenvalues of `u.block` with `Re >= re_min`, as roots.
+fn block_roots(u: &Unread, floor: f64, re_min: f64) -> Result<Vec<CharRoot>, EngineError> {
     let k = u.free.len();
     let mut roots = Vec::with_capacity(k);
     for part in strong_parts(&u.block, k) {
         let m = part.len();
         if m == 1 {
             let i = part[0];
+            if u.block[i * k + i] < re_min {
+                continue;
+            }
             roots.push(CharRoot {
                 re: u.block[i * k + i],
                 im: 0.0,
@@ -1362,10 +1365,22 @@ fn block_roots(u: &Unread, floor: f64) -> Result<Vec<CharRoot>, EngineError> {
         let b = scaled_copy(&lin, BADLY_SCALED).map_or(lin.a0, |(scaled, _)| scaled.a0);
         let size = frobenius(&b);
         let columns: Vec<f64> = (0..m * m).map(|x| b[(x % m) * m + x / m]).collect();
+        // The problem is real: one residual serves a pair, and none is formed for a root
+        // that is not asked for.
         for (re, im) in eigenvalues(&columns, m)? {
-            let z = C::new(re, im.abs());
+            if im < 0.0 || re < re_min {
+                continue;
+            }
+            let z = C::new(re, im);
             let residual = block_residual(&b, m, z, size, floor).unwrap_or(f64::EPSILON);
             roots.push(CharRoot { re, im, residual });
+            if im > 0.0 {
+                roots.push(CharRoot {
+                    re,
+                    im: -im,
+                    residual,
+                });
+            }
         }
     }
     Ok(roots)
@@ -1386,7 +1401,10 @@ fn transposed(p: &LinearDde) -> LinearDde {
 /// until neither has one (SPEC section 8c, "Roots that no delayed term reads"): `det Delta` of
 /// `p` is `prod (lambda - mu)` over these roots `mu` times `det Delta` of the smaller system.
 /// `None` when there is no such root.
-fn split_unread(p: &LinearDde) -> Result<Option<(LinearDde, Vec<CharRoot>)>, EngineError> {
+fn split_unread(
+    p: &LinearDde,
+    re_min: f64,
+) -> Result<Option<(LinearDde, Vec<CharRoot>)>, EngineError> {
     pc_linalg::room(p.dim, 2 * p.dim)?;
     let norms = frobenius_norms(p);
     let floor = tolerance_floor(&norms);
@@ -1399,7 +1417,7 @@ fn split_unread(p: &LinearDde) -> Result<Option<(LinearDde, Vec<CharRoot>)>, Eng
         let turned = rows.then(|| transposed(current));
         let q = turned.as_ref().unwrap_or(current);
         if let Some(u) = unread(q) {
-            roots.extend(block_roots(&u, floor)?);
+            roots.extend(block_roots(&u, floor, re_min)?);
             let smaller = LinearDde {
                 dim: u.pivot.len(),
                 a0: quotient(&q.a0, q.dim, &u),
@@ -1422,7 +1440,7 @@ fn split_unread(p: &LinearDde) -> Result<Option<(LinearDde, Vec<CharRoot>)>, Eng
 /// Finds the characteristic roots of `p` with `Re lambda >= o.re_min` (SPEC section 8c).
 pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, EngineError> {
     let read = validate(p, o)?;
-    let Some((rest, unread)) = split_unread(p)? else {
+    let Some((rest, unread)) = split_unread(p, o.re_min)? else {
         return search_roots(p, &read, o, 0);
     };
     let mut set = if rest.dim == 0 {
@@ -1437,8 +1455,7 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
         // These stay starts, so that the smaller system is searched with the same ones.
         search_roots(&rest, &delayed_states(&rest), o, p.dim - rest.dim)?
     };
-    set.roots
-        .extend(unread.into_iter().filter(|r| r.re >= o.re_min));
+    set.roots.extend(unread);
     set.roots
         .sort_by(|x, y| y.re.total_cmp(&x.re).then(y.im.total_cmp(&x.im)));
     Ok(set)
