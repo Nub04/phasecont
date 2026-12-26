@@ -66,6 +66,19 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             testCase.assertNumElements(ax, 1);
         end
 
+        function box = yBox(testCase, st)
+            boxes = findobj(st.Panels.Diagram, "Type", "uidropdown");
+            box = boxes(arrayfun(@(b) any(strcmp(b.Items, 'norm')), boxes));
+            testCase.assertNumElements(box, 1);
+        end
+
+        function y = drawnY(~, ax)
+            lines = findobj(ax, "-regexp", "Tag", "^pc-diagram-(stable|unstable)$");
+            y = vertcat(lines.YData);
+            y = y(:);
+            y = y(isfinite(y));
+        end
+
         function scriptGivesTheSameBranches(testCase, st)
             drawn = st.Runner.Branches;
             shown = get(groot, "DefaultFigureVisible");
@@ -269,6 +282,54 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             out = phasecont.app.RunPanel.groupWarnings(w);
             testCase.verifyNumElements(out, 2);
             testCase.verifyEqual(nnz(endsWith(out, "(2 places)")), 2);
+        end
+
+        function theCyclesCanBeDrawnByPeriodAndFrequency(testCase)
+            st = testCase.open(EaseDiagramTest.Brusselator);
+            st.Plane.selectPoint(1);
+            r = st.Runner;
+            testCase.verifyError(@() r.setYAxis("period"), "phasecont:app:badOption");
+            r.setFree("b");
+            r.setBounds([0.5 3]);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            r.pickSpecial(1, find([r.Branches{1}.Specials.Label] == "H", 1));
+            r.setSteps(10);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            lc = r.Branches{end};
+            testCase.assertEqual(lc.Type, "LC");
+            box = testCase.yBox(st);
+            testCase.verifyTrue(all(ismember({'x', 'y', 'norm', 'period', 'frequency (1/T)'}, box.Items)));
+            box.Value = 'period';
+            box.ValueChangedFcn(box, struct());
+            testCase.verifyEqual(r.YAxis, "period");
+            ax = testCase.diagramAxes(st);
+            testCase.verifyEqual(string(ax.YLabel.String), "period T");
+            testCase.verifyTrue(all(ismember(testCase.drawnY(ax), lc.Period)));
+            testCase.verifySubstring(st.Status, "equilibrium branches are not drawn");
+            r.pickPoint(numel(r.Branches), 5);
+            testCase.verifySubstring(st.Status, sprintf("Period %.6g, x from", lc.Period(5)));
+            r.setYAxis("frequency");
+            testCase.verifyEqual(string(ax.YLabel.String), "frequency (1/T)");
+            testCase.verifyTrue(all(ismember(testCase.drawnY(ax), 1 ./ lc.Period)));
+            r.pickPoint(numel(r.Branches), 5);
+            testCase.verifySubstring(st.Status, sprintf("Frequency %.6g", 1 / lc.Period(5)));
+            file = fullfile(testCase.applyFixture( ...
+                matlab.unittest.fixtures.TemporaryFolderFixture).Folder, "ease.tex");
+            err = testCase.verifyError(@() st.exportLatex(file, Branch = 2, Digits = 4), ...
+                "phasecont:app:badOption");
+            if ~isempty(err)
+                testCase.verifySubstring(err.message, "(x, y)");
+            end
+            % A run of equilibria goes back to a variable.
+            r.setType("EP");
+            st.Plane.selectPoint(1);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            testCase.verifyEqual(r.YAxis, "x");
+            r.clearDiagram();
+            testCase.verifyTrue(~any(strcmp(testCase.yBox(st).Items, 'period')));
         end
 
         function atMostTwentyEquilibriaAreFollowedAndTheStatusSaysSo(testCase)

@@ -577,12 +577,22 @@ classdef RunPanel < handle
 
         function setYAxis(obj, name)
             % setYAxis(obj, NAME) draws variable NAME, or "norm", against
-            % the free parameter. The diagram is drawn again.
+            % the free parameter. With a branch of cycles in the diagram NAME
+            % can be "period" or "frequency" (1 over the period) as well, and
+            % then only branches of cycles are drawn. A variable of that name
+            % comes first; the choice is then "orbit period" or "orbit
+            % frequency". The diagram is drawn again.
             arguments
                 obj (1,1) phasecont.app.RunPanel
                 name (1,1) string
             end
-            if ~any(name == [obj.Model.Variables(:); "norm"])
+            if ~any(name == obj.axisChoices())
+                [per, freq] = obj.periodKeys();
+                if any(name == [per freq])
+                    error("phasecont:app:badOption", "The diagram has no branch of " ...
+                        + "cycles, so there is no %s to draw. Click an H point and run " ...
+                        + "Type LC first.", name);
+                end
                 error("phasecont:model:unknownVariable", ...
                     "The y axis must be one of: %s, norm.", ...
                     strjoin(obj.Model.Variables, ", "));
@@ -590,6 +600,72 @@ classdef RunPanel < handle
             obj.YAxis = name;
             obj.Ui.YBox.Value = char(name);
             obj.drawAll();
+            way = obj.cycleAxis();
+            if way ~= "" && any(cellfun(@(b) b.Type == "EP" && isscalar(b.Free) ...
+                    && b.Free == obj.DiagramFree, obj.Branches))
+                obj.setStatus("Only branches of cycles have a " + way + ", so the " ...
+                    + "equilibrium branches are not drawn here. Choose a variable to see them.");
+            end
+        end
+
+        function [keys, labels] = axisChoices(obj)
+            % The y axes the diagram offers: each variable, the norm and, with
+            % a branch of cycles in view, their period and frequency.
+            keys = [obj.Model.Variables(:); "norm"].';
+            labels = keys;
+            lc = cellfun(@(b) b.Type == "LC" && isscalar(b.Free) && b.Free == obj.DiagramFree, ...
+                obj.Branches);
+            if any(lc)
+                [per, freq] = obj.periodKeys();
+                keys = [keys per freq];
+                labels = [labels per, freq + " (1/T)"];
+            end
+        end
+
+        function [per, freq] = periodKeys(obj)
+            per = "period";
+            freq = "frequency";
+            if any(obj.Model.Variables == per)
+                per = "orbit period";
+            end
+            if any(obj.Model.Variables == freq)
+                freq = "orbit frequency";
+            end
+        end
+
+        function way = cycleAxis(obj)
+            % "period" or "frequency" when the y axis shows that, else "".
+            [per, freq] = obj.periodKeys();
+            way = "";
+            if obj.YAxis == per
+                way = "period";
+            elseif obj.YAxis == freq
+                way = "frequency";
+            end
+        end
+
+        function offerAxes(obj)
+            % The box over the diagram lists what can be drawn now.
+            [keys, labels] = obj.axisChoices();
+            if obj.cycleAxis() ~= "" && ~any(keys == obj.YAxis)
+                obj.YAxis = obj.Model.Variables(1);
+            end
+            box = obj.Ui.YBox;
+            box.ItemsData = [];
+            box.Items = cellstr(labels);
+            if ~isequal(keys, labels)
+                box.ItemsData = cellstr(keys);
+            end
+            box.Value = char(obj.YAxis);
+        end
+
+        function T = periodAt(~, br, sp)
+            % The period at the special point SP of a branch of cycles.
+            if isfield(sp.Data, "period") && ~isempty(sp.Data.period)
+                T = sp.Data.period;
+            else
+                T = br.Period(sp.Index);
+            end
         end
 
         function args = options(obj)
@@ -717,6 +793,9 @@ classdef RunPanel < handle
                 obj.View = obj.viewKeyFor([obj.Free obj.Free2]);
                 obj.drawAll();
             else
+                if obj.Type ~= "LC" && obj.cycleAxis() ~= ""
+                    obj.YAxis = obj.Model.Variables(1);
+                end
                 obj.View = "branches";
                 obj.DiagramFree = obj.Free;
                 obj.refreshViews();
@@ -2706,6 +2785,7 @@ classdef RunPanel < handle
             % The items of the view box: Branches (one entry for each free
             % parameter when the branches have more than one) and one entry
             % for each pair of free parameters of the curves.
+            obj.offerAxes();
             keys = obj.viewKeys();
             if ~any(obj.View == ["branches" keys])
                 obj.View = "branches";
@@ -3688,7 +3768,7 @@ classdef RunPanel < handle
             % drawn in the parameter plane of the view; when the view has
             % the two parameters the other way round, the lines are swapped.
             run = obj.Current;
-            if isempty(run)
+            if isempty(run) || (~phasecont.app.RunPanel.isCurveType(obj.Type) && obj.cycleAxis() ~= "")
                 return
             end
             before = run.assembledRows();
@@ -3727,6 +3807,14 @@ classdef RunPanel < handle
         end
 
         function text = yLabel(obj, cycle)
+            way = obj.cycleAxis();
+            if way ~= ""
+                text = 'period T';
+                if way == "frequency"
+                    text = 'frequency (1/T)';
+                end
+                return
+            end
             if obj.YAxis == "norm"
                 text = "norm of the state";
             else
@@ -4412,7 +4500,19 @@ classdef RunPanel < handle
             ax = obj.Ui.Axes;
             br = obj.Branches{k};
             x = br.Alpha(:, 1);
-            [hi, lo] = obj.reduce(br, br.U);
+            way = obj.cycleAxis();
+            if way == ""
+                [hi, lo] = obj.reduce(br, br.U);
+            elseif br.Type == "LC"
+                hi = br.Period(:);
+                if way == "frequency"
+                    hi = 1 ./ hi;
+                end
+                lo = nan(size(hi));
+            else
+                % An equilibrium has no period.
+                return
+            end
             stable = br.Stable(:);
             if numel(stable) ~= numel(x)
                 stable = false(size(x));
@@ -4423,14 +4523,19 @@ classdef RunPanel < handle
             low = px;
             for j = 1:numel(sp)
                 px(j) = sp(j).P(br.FreeIndex);
-                [h, l] = obj.reduce(br, sp(j).U(:).');
+                if way == ""
+                    [h, l] = obj.reduce(br, sp(j).U(:).');
+                else
+                    h = obj.specialY(br, sp(j));
+                    l = NaN;
+                end
                 py(j) = h;
                 low(j) = l;
             end
             % The stability of the cycles of a delay model is not computed.
             unknown = br.Type == "LC" && size(br.Tests, 2) == 0;
             stabilityRuns(ax, x, hi, stable, color, sp, px, py, unknown);
-            if br.Type == "LC"
+            if br.Type == "LC" && way == ""
                 stabilityRuns(ax, x, lo, stable, color, sp, px, low, unknown);
             end
             rx = max(x) - min(x);
@@ -4866,6 +4971,9 @@ classdef RunPanel < handle
             % the stability of point K of a cycle branch, whose orbit is
             % ORBIT. A delay model has no stability test for cycles.
             name = obj.YAxis;
+            if obj.cycleAxis() ~= ""
+                name = obj.Model.Variables(1);
+            end
             if name == "norm"
                 y = sqrt(sum(orbit .^ 2, 2));
                 name = "the norm";
@@ -4873,6 +4981,9 @@ classdef RunPanel < handle
                 y = orbit(:, obj.Model.Variables == name);
             end
             text = sprintf("Period %.6g, %s from %.4g to %.4g", br.Period(k), name, min(y), max(y));
+            if obj.cycleAxis() == "frequency"
+                text = sprintf("Frequency %.6g, ", 1 / br.Period(k)) + text;
+            end
             if ~obj.Model.IsDelay
                 words = ["unstable" "stable"];
                 if neutralCycle(br.Eigenvalues(k, :))
@@ -4997,7 +5108,16 @@ classdef RunPanel < handle
         end
 
         function y = specialY(obj, br, sp)
-            [y, ~] = obj.reduce(br, sp.U(:).');
+            way = obj.cycleAxis();
+            if way == ""
+                [y, ~] = obj.reduce(br, sp.U(:).');
+            elseif br.Type ~= "LC"
+                y = NaN;
+            elseif way == "period"
+                y = obj.periodAt(br, sp);
+            else
+                y = 1 / obj.periodAt(br, sp);
+            end
         end
     end
 end

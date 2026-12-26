@@ -639,7 +639,8 @@ classdef LatexStudio < handle
             end
             if ~any(y == st.Model.Variables)
                 error("phasecont:app:badOption", ...
-                    "The diagram shows ""%s"", which is not a variable. Choose a variable on its y axis or give Var.", y);
+                    "The diagram shows ""%s"", which is not a variable. Choose a variable on its y axis (%s) or give Var.", ...
+                    y, strjoin(st.Model.Variables, ", "));
             end
             var = y;
         end
