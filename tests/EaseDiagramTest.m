@@ -259,7 +259,7 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             testCase.assertTrue(r.waitRun(90));
             br = r.Branches{1};
             testCase.verifySubstring(st.Status, "stopped after 3 steps;");
-            testCase.verifySubstring(st.Status, sprintf("(it reached a = %.6g)", br.Alpha(end)));
+            testCase.verifySubstring(st.Status, sprintf("go further. It reached a = %.6g.", br.Alpha(end)));
         end
 
         function aCycleBranchThatKeepsItsParameterIsExplained(testCase)
