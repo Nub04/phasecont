@@ -104,7 +104,7 @@ classdef Branch < handle
     %   Model        the phasecont.Model the run used
     %
     % Methods
-    %   points, plot, cycle, classify, tdplot
+    %   points, plot, cycle, classify, tdplot, toTable
 
     properties (SetAccess = private)
         Type (1,1) string = "EP"
@@ -187,6 +187,120 @@ classdef Branch < handle
             if isempty(pts)
                 pts = phasecont.Point.empty(0, 1);
             end
+        end
+
+        function tbl = toTable(br)
+            %TOTABLE The points of the branch as a table, for CSV or Excel.
+            %   TBL = toTable(BR) has one row per point, in the order of the
+            %   branch, and these columns:
+            %     the free parameter, two of them on a curve;
+            %     one column per variable, or for a branch of periodic orbits
+            %     (and for a curve of orbits) NAME_max and NAME_min of each
+            %     variable over the orbit, then period (T, the truncation
+            %     time, for "HOM");
+            %     Stable;
+            %     Label, the label of a special point, else "".
+            %
+            %   A special point usually lies between two rows of the branch.
+            %   Its Label is in the first row at or after it, the row that
+            %   BR.Specials(k).Index names, so the numbers of that row are
+            %   near the point and not equal to it. BR.points() gives the
+            %   special points themselves. Two labels in one row are joined by
+            %   a space. Stable is false on every row of a curve and of a
+            %   branch of cycles of a delay model, where no stability is
+            %   computed; TBL.Properties.Description says so.
+            %
+            %   A column keeps the name of the model where it can. A variable
+            %   or parameter called Stable or Label, say, gets a suffix such
+            %   as Label_1, and the Description says so. After delete(model)
+            %   the names stay.
+            %
+            %   Example
+            %     m = phasecont.Model.fromEquations("x' = a - x^2", ...
+            %         Params = struct(a = 1), Init = struct(x = 1));
+            %     br = phasecont.continuation(m, phasecont.equilibrium(m, 1), ...
+            %         Free = "a", Direction = -1, Bounds = [-0.5 1.5]);
+            %     tbl = toTable(br);
+            %     writetable(tbl, "branch.csv");
+            if ~isscalar(br)
+                error("phasecont:model:badBranch", ...
+                    "toTable works on one Branch at a time; call it per element.");
+            end
+            npts = size(br.Alpha, 1);
+            names = strings(1, 0);
+            data = cell(1, 0);
+            for k = 1:size(br.Alpha, 2)
+                if numel(br.Free) >= k && br.Free(k) ~= ""
+                    names(end+1) = br.Free(k); %#ok<AGROW>
+                elseif npts > 0
+                    names(end+1) = "alpha" + k; %#ok<AGROW>
+                else
+                    continue
+                end
+                data{end+1} = br.Alpha(:, k); %#ok<AGROW>
+            end
+            % stateCount divides by the orbit length of a cycle row.
+            n = br.stateCount();
+            if ~(isfinite(n) && n == round(n))
+                n = 0;
+            end
+            vars = br.stateNames();
+            if isempty(vars)
+                vars = "u" + (1:n);
+            end
+            if br.isCycleType()
+                if size(br.U, 1) == npts && n > 0
+                    orbit = reshape(br.U, npts, n, []);
+                    for k = 1:n
+                        one = reshape(orbit(:, k, :), npts, size(orbit, 3));
+                        names(end+(1:2)) = vars(k) + ["_max" "_min"];
+                        data(end+(1:2)) = {max(one, [], 2), min(one, [], 2)};
+                    end
+                end
+                if numel(br.Period) == npts
+                    if br.Type == "HOM"
+                        names(end+1) = "T";
+                    else
+                        names(end+1) = "period";
+                    end
+                    data{end+1} = br.Period;
+                end
+            elseif size(br.U, 1) == npts
+                for k = 1:n
+                    names(end+1) = vars(k); %#ok<AGROW>
+                    data{end+1} = br.U(:, k); %#ok<AGROW>
+                end
+            end
+            stable = br.Stable;
+            if numel(stable) ~= npts
+                stable = NaN(npts, 1);
+            end
+            labels = strings(npts, 1);
+            unplaced = strings(1, 0);
+            for k = 1:numel(br.Specials)
+                i = br.Specials(k).Index;
+                word = br.Specials(k).Label;
+                if isnan(i) || npts == 0
+                    unplaced(end+1) = word; %#ok<AGROW>
+                    continue
+                end
+                i = min(max(round(i), 1), npts);
+                labels(i) = strtrim(labels(i) + " " + word);
+            end
+            [names, notes] = phasecont.internal.tableNames(names, ["Stable" "Label"]);
+            names = [names "Stable" "Label"];
+            data = [data {stable, labels}];
+            if ~any(br.Type == ["EP" "LC"]) || (br.Type == "LC" && size(br.Tests, 2) == 0)
+                notes(end+1) = "Stable is false on every row: no stability is computed on this kind of branch.";
+            end
+            if br.Iterate > 1
+                notes(end+1) = sprintf("Each row is one point of a %d-cycle of the map.", br.Iterate);
+            end
+            if ~isempty(unplaced)
+                notes(end+1) = "Special points without a row: " + strjoin(unplaced, ", ") + ".";
+            end
+            tbl = table(data{:}, VariableNames = cellstr(names));
+            tbl.Properties.Description = char(strjoin(notes, " "));
         end
 
         function [t, x] = cycle(br, i)

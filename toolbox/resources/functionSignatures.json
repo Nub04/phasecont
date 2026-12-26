@@ -14,6 +14,12 @@
     {"name": "Tol", "kind": "namevalue"},
     {"name": "Parent", "kind": "namevalue"}
   ]},
+  "phasecont.Branch.toTable": {"inputs": [
+    {"name": "br", "kind": "required", "type": "phasecont.Branch"}
+  ]},
+  "phasecont.Trajectory.toTable": {"inputs": [
+    {"name": "tr", "kind": "required", "type": "phasecont.Trajectory"}
+  ]},
   "phasecont.closedOrbitChecks": {"inputs": [
     {"name": "m", "kind": "required", "type": "phasecont.Model"},
     {"name": "Region", "kind": "namevalue"},

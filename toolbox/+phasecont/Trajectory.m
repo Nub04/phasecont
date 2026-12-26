@@ -32,7 +32,7 @@ classdef Trajectory < handle
     %             columns, N rows) when the model has no only list
     %
     % Methods
-    %   plot
+    %   plot, toTable
 
     properties (SetAccess = private)
         T (:,1) double = zeros(0,1)
@@ -62,6 +62,9 @@ classdef Trajectory < handle
         % The listed aux columns, N-by-numel(AuxPick); empty when the run
         % had no aux columns.
         AuxStore (:,:) double = zeros(0,0)
+        % The names of the variables of the model of the run, so that they
+        % are still known after it was deleted.
+        VariableNames (1,:) string = strings(1,0)
     end
 
     properties (Dependent)
@@ -95,6 +98,9 @@ classdef Trajectory < handle
             for name = string(fieldnames(values))'
                 obj.(name) = values.(name);
             end
+            if ~isempty(obj.Model) && isvalid(obj.Model)
+                obj.VariableNames = obj.Model.Variables(:).';
+            end
             obj.mapOutput();
         end
 
@@ -121,6 +127,61 @@ classdef Trajectory < handle
             else
                 t = table(cols{:}, 'VariableNames', cellstr(obj.OutputNames));
             end
+        end
+
+        function tbl = toTable(tr)
+            %TOTABLE The run as a table, for CSV or Excel.
+            %   TBL = toTable(TR) has one row per row of TR: the time t (the
+            %   iterate n for a map), one column per variable, and the aux
+            %   quantities that the only line of the model file lists, which
+            %   are the ones a run stores.
+            %
+            %   A column keeps the name of the model where it can. A variable
+            %   called t, or n on a map, gets a suffix such as t_1, and
+            %   TBL.Properties.Description says so. The Description also says
+            %   when rows were left out (Thin) or the run stopped early.
+            %   After delete(model) the names stay.
+            %
+            %   Example
+            %     m = phasecont.Model.fromEquations(["x' = y" "y' = -x"], ...
+            %         Init = struct(x = 1, y = 0));
+            %     tr = phasecont.simulate(m, m.Init, [0 10]);
+            %     tbl = toTable(tr);
+            %     writetable(tbl, "run.csv");
+            if ~isscalar(tr)
+                error("phasecont:model:badTrajectory", ...
+                    "toTable works on one Trajectory at a time; call it per element.");
+            end
+            first = "t";
+            if tr.Map
+                first = "n";
+            end
+            names = tr.storedNames();
+            data = num2cell(tr.X(:, 1:numel(names)), 1);
+            notes = strings(1, 0);
+            src = tr.OutputSource;
+            aux = find(src < 0);
+            if ~isempty(aux) && isempty(tr.AuxStore) && ~isempty(tr.T)
+                notes(end+1) = "The run was stored without its aux columns " ...
+                    + "(" + strjoin(tr.OutputNames(aux), ", ") + "); run simulate again.";
+                warning("phasecont:simulate:noAuxColumns", "%s", ...
+                    phasecont.internal.displayText(notes(end)));
+            elseif ~isempty(aux) && ~isempty(tr.AuxStore)
+                for k = aux
+                    names(end+1) = tr.OutputNames(k); %#ok<AGROW>
+                    data{end+1} = tr.AuxStore(:, -src(k)); %#ok<AGROW>
+                end
+            end
+            [names, renamed] = phasecont.internal.tableNames(names, first);
+            tbl = table(tr.T, data{:}, VariableNames = cellstr([first names]));
+            notes = [renamed notes];
+            if ~isempty(tr.Thin)
+                notes(end+1) = sprintf("Rows were left out (Thin = %g).", tr.Thin);
+            end
+            if tr.Stop ~= "" && tr.Stop ~= "End"
+                notes(end+1) = "The run stopped early (" + tr.Stop + ").";
+            end
+            tbl.Properties.Description = char(strjoin(notes, " "));
         end
 
         function h = plot(tr, options)
@@ -168,6 +229,22 @@ classdef Trajectory < handle
             end
             if nargout == 0
                 clear h
+            end
+        end
+    end
+
+    methods (Access = private)
+        function names = storedNames(tr)
+            % The variable names that are still known: of the model, else
+            % those kept from the run, else x1, x2, ...
+            n = size(tr.X, 2);
+            if ~isempty(tr.Model) && isvalid(tr.Model)
+                names = tr.Model.Variables(:).';
+            else
+                names = tr.VariableNames;
+            end
+            if numel(names) ~= n
+                names = "x" + (1:n);
             end
         end
     end

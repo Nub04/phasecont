@@ -404,7 +404,11 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
             testCase.assertTrue(isKey(want, 'phasecont.Model.fromFile'));
             text = string(fileread(file));
             keys_ = string(regexp(text, '"(phasecont[\w.]*)"\s*:', "tokens"));
-            testCase.verifyEqual(sort(reshape(keys_, 1, [])), sort(string(want.keys)));
+            % Methods without an option have a row too, for their arguments.
+            plain = ["phasecont.Branch.toTable" "phasecont.Trajectory.toTable"];
+            testCase.verifyEmpty(setdiff(plain, keys_));
+            testCase.verifyEqual(sort(setdiff(reshape(keys_, 1, []), plain)), ...
+                sort(string(want.keys)));
             for name = string(want.keys)
                 field = matlab.lang.makeValidName(name, ReplacementStyle = "underscore");
                 if ~isfield(json, field)
