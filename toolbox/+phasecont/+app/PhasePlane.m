@@ -102,7 +102,16 @@ classdef PhasePlane < handle
     %
     % Points. Each marked point has a name (P1, P2, ...) on the plot, in the
     % points table and in the trace-determinant view. The line under the
-    % plot says what the colors and marks of the present view mean.
+    % plot says what the colors and marks of the present view mean. A click
+    % on a marked equilibrium (within 8 pixels) picks it and starts no run,
+    % and the pick stays while a slider or a table moves a parameter. The
+    % button Manifolds under the Points list draws the stable and unstable
+    % manifolds of a picked saddle.
+    %
+    % Runs. In the 2D view an arrow head on each run shows the way t
+    % increases. Continue, beside Run, goes on the last runs for another T.
+    % Hold, under More, keeps the curves shown now in a lighter color while
+    % parameters change; a second press releases them.
     %
     % Edits. A parameter edited in the table computes the runs on screen
     % again with the new value and solves the equilibria found by click from
@@ -208,7 +217,9 @@ classdef PhasePlane < handle
     % UserData; its vertices are refined on the true right-hand side, and
     % a pole or a jump draws no line), in the cobweb view pc-cobweb,
     % pc-cobweb-graph and pc-cobweb-diagonal, and on the phase line
-    % pc-line-graph, pc-line-zero and pc-line-end (the end of a run).
+    % pc-line-graph, pc-line-zero and pc-line-end (the end of a run). The
+    % arrow head of a run is pc-run-head, a manifold pc-manifold and a held
+    % curve pc-held-* after the tag it copies.
     % The automatic search uses pc-auto-equilibrium, pc-auto-label and the
     % table pc-auto-table; the ring of the picked point is pc-selected-point.
     % moveTo draws pc-moved-state (a diamond) and pc-moved-cycle. The point
