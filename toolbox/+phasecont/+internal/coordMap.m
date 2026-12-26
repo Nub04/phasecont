@@ -58,13 +58,15 @@ classdef coordMap
         function s = labels(sys, conv, vars)
             % The axis labels of the display coordinates, where VARS are
             % the names of the model variables in role order. A display
-            % coordinate is x, y or z; it is X, Y or Z when the model has a
-            % variable of that name, so no letter stands for two things.
+            % coordinate is x, y or z; when the model has a variable x or y
+            % they are X and Y (and Z on a sphere), so that x does not stand
+            % for two things.
             vars = string(vars);
             x = "x = ";
             y = "y = ";
             z = "z = ";
-            if any(vars == "x" | vars == "y")
+            named = any(vars == "x" | vars == "y");
+            if named
                 x = "X = ";
                 y = "Y = ";
             end
@@ -73,10 +75,6 @@ classdef coordMap
                     s = [x + vars(1) + " cos(" + vars(2) + ")", ...
                         y + vars(1) + " sin(" + vars(2) + ")"];
                 case "cylindrical"
-                    % z = z says one thing; z = w beside a variable z, two.
-                    if vars(3) ~= "z" && any(vars == "z")
-                        z = "Z = ";
-                    end
                     s = [x + vars(1) + " cos(" + vars(2) + ")", ...
                         y + vars(1) + " sin(" + vars(2) + ")", ...
                         z + vars(3)];
@@ -88,9 +86,7 @@ classdef coordMap
                         pol = vars(3);
                         az = vars(2);
                     end
-                    if any(vars == "x" | vars == "y" | vars == "z")
-                        x = "X = ";
-                        y = "Y = ";
+                    if named
                         z = "Z = ";
                     end
                     s = [x + vars(1) + " sin(" + pol + ") cos(" + az + ")", ...
