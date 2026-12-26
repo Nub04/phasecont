@@ -194,11 +194,10 @@ impl From<EvalError> for EngineError {
             ),
             EvalError::Malformed(m) => EngineError::Model(format!("malformed call DAG: {m}")),
             EvalError::Cancelled => EngineError::Cancelled,
-            // Only a compile sets a budget, so this is a model that cannot be compiled.
-            EvalError::Budget { func, cap } => EngineError::Model(format!(
-                "compiling the model evaluates its right-hand side once at the values of the \
-                 file, and that calls the recursive function {func} more than {cap} times; make \
-                 the argument of {func} smaller in the file"
+            // Only the one evaluation of a compile sets a budget, and it goes on without
+            // this error, as past the depth cap.
+            EvalError::Budget { func, cap } => EngineError::CallLimit(format!(
+                "the recursive function {func} was called more than {cap} times"
             )),
         }
     }

@@ -55,14 +55,39 @@ pub(crate) enum Corrected {
     Stop(StopReason),
 }
 
-/// Numbers of work vectors per unknown that one step may take beside its two Jacobians: the
+/// Numbers of work vectors per unknown that one step may take beside its dense blocks: the
 /// new point twice (kept and handed to the reader) with its state, tangent and mesh, and
 /// the vectors of the corrector, the tangent and the tests.
 const STEP_VECTORS: usize = 64;
 
+/// Numbers of vectors per unknown that a step takes beside its dense blocks. A step measured up
+/// to 600 states takes at most about 20; a part of them is there before the question is asked.
+const BLOCK_VECTORS: usize = 8;
+
+/// Numbers per unknown that one step of a problem with its own storage, a cycle, takes anew
+/// (measured: about 5).
+const MESH_VECTORS: usize = 8;
+
+/// The numbers that one step of a dense problem holds beside the points: its blocks
+/// ([`Problem::step_blocks`]) and its vectors. 0 for a problem that keeps its Jacobian in its
+/// own storage.
+fn dense_step(p: &dyn Problem) -> usize {
+    let n = p.dim();
+    if p.jacobian_len() != n.saturating_sub(1).saturating_mul(n) {
+        return 0;
+    }
+    n.saturating_mul(n)
+        .saturating_mul(p.step_blocks())
+        .saturating_add(n.saturating_mul(BLOCK_VECTORS))
+}
+
 /// What a step says when the memory does not give what it takes.
 const NO_STEP_MEMORY: &str = "not enough memory for another step; ask for fewer steps, fewer \
     states or, for a cycle, a smaller NTST";
+
+/// What a branch says when even its first step does not fit: fewer steps would not help.
+const NO_FIRST_STEP_MEMORY: &str =
+    "not enough memory for a step; ask for fewer states or, for a cycle, a smaller NTST";
 
 /// What a run says when its list of points cannot grow.
 const NO_POINT_MEMORY: &str = "not enough memory to keep more points; the points up to here are \
@@ -79,9 +104,10 @@ const POINT_ROOM_MOST: usize = 256;
 /// memory for what they hold: twice, since a run keeps a copy for the callers that read it
 /// while it runs. It also leaves, for each point so far, half of what a point holds, 192
 /// bytes, which is what is made of the points when the run ends, and a `Point`, which is what
-/// the list of that copy takes when it grows. Gives the number of points
+/// the list of that copy takes when it grows, and 1 MiB; or `step` bytes, what a step takes
+/// beside its point, when that is more. Gives the number of points
 /// up to which no further question is needed, or `None` when the memory does not give it.
-fn point_room(points: &mut Vec<Point>) -> Option<usize> {
+fn point_room(points: &mut Vec<Point>, step: usize) -> Option<usize> {
     let held = points.last().map_or(0, |p| {
         let reals = p.u.len() + p.tangent.len() + p.codim2.len() + p.mesh.len();
         reals * 8 + p.eigenvalues.len() * 16
@@ -90,16 +116,32 @@ fn point_room(points: &mut Vec<Point>) -> Option<usize> {
     let most = (POINT_ROOM_BYTES / held).clamp(1, POINT_ROOM_MOST);
     let more = points.len().min(most);
     points.try_reserve(more).ok()?;
+    // A run either goes on, and takes a step, or it ends, and makes its result: not both.
     let spare = points
         .len()
         .checked_mul(held / 2 + 192 + size_of::<Point>())?
-        .checked_add(1 << 20)?;
+        .checked_add(1 << 20)?
+        .max(step);
     let mut probe: Vec<u8> = Vec::new();
     probe
         .try_reserve_exact(held.checked_mul(2 * more)?.checked_add(spare)?)
         .ok()?;
     std::hint::black_box(probe.as_ptr());
     Some(points.len() + more)
+}
+
+/// Holds `numbers` numbers, for a part of a run that comes after its branch, while the points
+/// of the branch are made; an error when they cannot be had.
+pub(crate) fn keep_room(numbers: usize) -> Result<Vec<f64>, EngineError> {
+    let no = pc_linalg::LinalgError::NoRoom {
+        rows: 1,
+        cols: numbers,
+    };
+    let mut kept: Vec<f64> = Vec::new();
+    kept.try_reserve_exact(numbers).map_err(|_| no)?;
+    // The optimizer may drop an unused allocation and take it as done.
+    std::hint::black_box(kept.as_ptr());
+    Ok(kept)
 }
 
 /// The warning of a run whose step became too small because the model gave no finite value.
@@ -152,7 +194,9 @@ fn correct_noting(
     // A step also takes the memory of the point it gives and of its work vectors, in many
     // blocks that end the process when they are refused, and a long branch fills the memory
     // with its points. So ask for all of it first. `room` does not ask for small problems.
-    let step = (p.jacobian_len().saturating_mul(2)).saturating_add(n.saturating_mul(STEP_VECTORS));
+    let step = (p.jacobian_len().saturating_mul(2))
+        .saturating_add(n.saturating_mul(STEP_VECTORS))
+        .max(dense_step(p));
     if pc_linalg::room(1, step).is_err() {
         let e = EngineError::BadProblem(NO_STEP_MEMORY.into());
         return Corrected::Stop(StopReason::Error(e));
@@ -804,6 +848,10 @@ pub(crate) fn run_branch_with(
         ));
     }
     check_step_options(opts)?;
+    // The first point takes what a step takes.
+    if pc_linalg::room(1, dense_step(p)).is_err() {
+        return Err(EngineError::BadProblem(NO_FIRST_STEP_MEMORY.into()));
+    }
     let (mut v, det) = match tangent0 {
         Some(t0) => {
             if t0.len() != n {
@@ -864,6 +912,11 @@ pub(crate) fn run_branch_with(
         let mut doubted = 0;
         // The number of points that there is room for, as far as it was asked.
         let mut room_for = POINT_ROOM_FIRST;
+        let step_bytes = match dense_step(p) {
+            0 => p.dim().saturating_mul(MESH_VECTORS),
+            numbers => numbers,
+        }
+        .saturating_mul(size_of::<f64>());
         loop {
             if cancel.load(Ordering::Relaxed) {
                 break 'run StopReason::Cancelled;
@@ -872,7 +925,7 @@ pub(crate) fn run_branch_with(
                 break 'run StopReason::MaxSteps;
             }
             if points.len() >= room_for {
-                let Some(more) = point_room(&mut points) else {
+                let Some(more) = point_room(&mut points, step_bytes) else {
                     let e = EngineError::BadProblem(NO_POINT_MEMORY.into());
                     break 'run StopReason::Error(e);
                 };

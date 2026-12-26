@@ -946,7 +946,8 @@ fn handle(
             let mut out = vec![0.0; built.n()];
             // A function that calls itself could keep this evaluation busy for hours, on the
             // thread of the caller and with no cancel, so it has a budget of calls. Past it
-            // the error is a model error too (SPEC section 8af-5).
+            // the evaluation is given up as at the depth cap: the entry is compiled before it
+            // runs, so nothing of the compile is lost (SPEC section 8af-5).
             let warm = with_call_budget(COMPILE_CALL_BUDGET, || {
                 built.eval(&EntryKind::F, &ctx.warm_x, &p, &[], &mut out)
             });
