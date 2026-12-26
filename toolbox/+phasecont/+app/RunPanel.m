@@ -3881,10 +3881,47 @@ classdef RunPanel < handle
                     text = text + ", pink: " + obj.DiagramFree + " now";
                 end
             end
+            if obj.View ~= "branches"
+                text = obj.planeKey();
+            end
             obj.Ui.Key.Text = char(text);
             obj.Ui.Key.Tooltip = char(text);
             obj.Ui.Key.Visible = matlab.lang.OnOffSwitchState(text ~= "");
             obj.Ui.Grid.RowHeight{3} = 16 * (text ~= "");
+        end
+
+        function text = planeKey(obj)
+            % The line under a parameter plane: the line style of each curve type
+            % drawn, what the rings are and what the pink mark is.
+            ax = obj.Ui.Axes;
+            pair = split(obj.View, "|");
+            drawn = strings(1, 0);
+            for k = 1:numel(obj.Branches)
+                br = obj.Branches{k};
+                if phasecont.app.RunPanel.isCurveType(br.Type) && ~isempty(br.Alpha) ...
+                        && numel(br.Free) == 2 && all(sort(br.Free(:)) == sort(pair(:)))
+                    drawn(end+1) = br.Type; %#ok<AGROW>
+                end
+            end
+            parts = strings(1, 0);
+            styles = ["-" "--" "-." ":"];
+            words = ["solid" "dashed" "dash-dot" "dotted"];
+            for s = 1:numel(styles)
+                here = unique(drawn(arrayfun(@(t) string(curveStyle(t)) == styles(s), drawn)), "stable");
+                if ~isempty(here)
+                    parts(end+1) = words(s) + ": " + strjoin(here, ", "); %#ok<AGROW>
+                end
+            end
+            if ~isempty(findobj(ax, "Tag", "pc-diagram-special"))
+                parts(end+1) = "rings: special points";
+            end
+            if ~isempty(findobj(ax, "Tag", "pc-diagram-now"))
+                parts(end+1) = "pink: values now";
+            end
+            text = "";
+            if ~isempty(parts)
+                text = strjoin(parts, "; ");
+            end
         end
 
         function drawSeedMark(obj)
