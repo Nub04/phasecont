@@ -576,6 +576,10 @@ classdef ModelEditor < handle
         function m = build(app)
             % The model of the tab that is showing. Each tab goes through
             % the public builders, so it gets their checks.
+            % A warning of the parser is in the list under Check. It is not
+            % printed to the Command Window as well.
+            was = warning("off", "phasecont:model:parseWarning");
+            back = onCleanup(@() warning(was));
             switch app.Tab
                 case "Equations"
                     eq = app.lines(app.Ui.Eq);
@@ -1321,13 +1325,17 @@ classdef ModelEditor < handle
             tf = ~isempty(r) && isvalid(r) && r.unsaved() && ~isempty(st.Model);
         end
 
-        function tf = mayReplace(app)
+        function tf = mayReplace(app, ask)
+            % ASK says what a yes does.
             % False when the user keeps the unsaved branches.
+            if nargin < 2
+                ask = "Use the changed model and discard them?";
+            end
             tf = true;
             st = app.Studio;
             if ~isempty(st) && isvalid(st)
                 tf = st.mayDiscard("The diagram has branches that are not in a saved " ...
-                    + "session. Use the changed model and discard them?");
+                    + "session. " + ask);
             end
         end
 
@@ -1430,7 +1438,7 @@ classdef ModelEditor < handle
             % openAsked(app, FILE) is what the Open button does with the file
             % that was chosen: it asks first when unsaved branches would go,
             % then reads FILE.
-            if ~app.mayReplace() || ~isvalid(app)
+            if ~app.mayReplace("Open the file and discard them?") || ~isvalid(app)
                 return
             end
             [~, ~, ext] = fileparts(file);

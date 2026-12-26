@@ -515,6 +515,27 @@ classdef StudioHandTest < matlab.unittest.TestCase
             st.Confirm = @(~, ~) true;
         end
 
+        function theQuestionAfterOpenFileNamesTheFile(testCase)
+            st = testCase.freshStudio();
+            ed = st.Editor;
+            ed.setEquations("x' = r*x - x^3");
+            ed.setParameters("r = 1");
+            ed.setInitial("x = 0");
+            testCase.assertTrue(ed.check(), ed.Status);
+            st.Plane.selectPoint(1);
+            st.Runner.setBounds([0 2]);
+            st.Runner.start();
+            st.Runner.waitRun(60);
+            testCase.assertTrue(st.Runner.unsaved());
+            seen = containers.Map({'n', 'said'}, {0, ''});
+            st.Confirm = @(~, message) testCase.refuse(seen, message);
+            st.Figure.Visible = "on";
+            ed.openAsked("other.ode");
+            testCase.verifyEqual(string(seen('said')), "The diagram has branches that are " ...
+                + "not in a saved session. Open the file and discard them?");
+            st.Confirm = @(~, ~) true;
+        end
+
         function theBottomLineSaysThatAModelWasNotTaken(testCase)
             st = testCase.typedStudio();
             p = st.Plane;
@@ -562,6 +583,18 @@ classdef StudioHandTest < matlab.unittest.TestCase
             st.Editor.openAsked(text);
             testCase.verifySubstring(st.Editor.Status, ".txt");
             testCase.verifyEmpty(list.Items);
+        end
+
+        function oneWarningIsShownWholeAndStaysOutOfTheCommandWindow(testCase)
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+            st.Editor.setEquations(["x' = 2x - x^3"; "y' = -y"]);
+            st.Editor.setInitial("x = 1, y = 1");
+            said = evalc("testCase.pressCheck(st)");
+            testCase.verifyFalse(contains(said, "Warning"), said);
+            hint = testCase.one(st, "pc-editor-hint");
+            testCase.verifyEqual(string(hint.Visible), "on");
+            testCase.verifySubstring(string(hint.Text), "write `2*x`");
         end
 
         % ---- a narrow window ----
