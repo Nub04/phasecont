@@ -1507,23 +1507,19 @@ fn matrix_eigenvalues(
     Ok((ev, Some(nodes)))
 }
 
-/// Further starts for the smaller system that [`split_unread`] leaves of a model: each as the
+/// Further starts for the smaller system of a `whole` model: each as the
 /// eigenvalue of the whole model's `A_n` it comes from, the value to start from (both in the
-/// upper half plane) and how often the eigenvalue stands in that spectrum. `read` are the
-/// [`delayed_states`] of the whole model and `taken` the roots split off.
+/// upper half plane) and how often the eigenvalue stands in that spectrum. `listed` are the
+/// roots that the search of the smaller system has found.
 ///
 /// The value to start from is where Newton's method on the whole model ends from the
-/// eigenvalue, where that is a root right of `re_min`. An eigenvalue that is one of `taken`
-/// within the tolerance that joins roots is the value itself: on the whole model the run would
-/// end at that root, which is listed, and it is the costly run in a large model of which much
-/// is split off. None where the eigenvalues cannot be computed, as the list stands without
-/// them.
-fn further_starts(
-    p: &LinearDde,
-    read: &[usize],
-    o: &RootOptions,
-    taken: &[CharRoot],
-) -> Vec<(C, C, usize)> {
+/// eigenvalue, where that is a root right of `re_min`. An eigenvalue that is a root within the
+/// tolerance that joins roots needs no such run, as that would end there: at a listed root it
+/// gives nothing, and at a root that was split off the start is the eigenvalue itself. These
+/// runs are the costly ones in a large model of which much is split off. None where the
+/// eigenvalues cannot be computed, as the list stands without them.
+fn further_starts(whole: &Whole, o: &RootOptions, listed: &[Kept]) -> Vec<(C, C, usize)> {
+    let &(p, read, taken) = whole;
     let scaled = scaled_copy(p, BADLY_SCALED);
     let p = scaled.as_ref().map_or(p, |(p, _)| p);
     let tau_max = p.delays.iter().fold(0.0_f64, |m, (t, _)| m.max(*t));
@@ -1546,11 +1542,11 @@ fn further_starts(
         .filter(|&((re, im), _)| im >= 0.0 && re >= o.re_min - slack)
         .filter_map(|((re, im), weight)| {
             let start = C::new(re, im);
-            let split_off = |r: &CharRoot| {
-                let root = C::new(r.re, r.im);
-                (start - root).abs() <= DEDUPE_TOL * (floor + root.abs())
-            };
-            if taken.iter().any(split_off) {
+            let is = |root: C| (start - root).abs() <= DEDUPE_TOL * (floor + root.abs());
+            if listed.iter().any(|k| is(k.root)) {
+                return None;
+            }
+            if taken.iter().any(|r| is(C::new(r.re, r.im))) {
                 return Some((start, start, weight));
             }
             let (lam, rho, _) = refine_marked(p, &norms, start)?;
@@ -1559,6 +1555,9 @@ fn further_starts(
         })
         .collect()
 }
+
+/// A model that [`split_unread`] took a part of, its [`delayed_states`] and the roots split off.
+type Whole<'a> = (&'a LinearDde, &'a [usize], &'a [CharRoot]);
 
 /// Newton's method from `start`, and its result where that is a root (or an iterate of a run
 /// that did not settle, at a double one): the residual is at most the bound, and `det Delta`
@@ -1619,7 +1618,7 @@ fn keep(kept: &mut Vec<Kept>, from: usize, lam: C, rho: f64, start: C, weight: u
 pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, EngineError> {
     let read = validate(p, o)?;
     let Some((rest, unread)) = split_unread(p, o.re_min)? else {
-        return search_roots(p, &read, o, 0, &[]);
+        return search_roots(p, &read, o, 0, None);
     };
     let mut set = if rest.dim == 0 {
         RootSet {
@@ -1634,8 +1633,14 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
         // The whole model has the same roots as the smaller system and those split off. At an
         // `n` that is too small, Newton's method on it can end at one that it does not reach
         // on the smaller system from any eigenvalue ([`further_starts`]).
-        let further = further_starts(p, &read, o, &unread);
-        search_roots(&rest, &delayed_states(&rest), o, p.dim - rest.dim, &further)?
+        let whole = (p, &read[..], &unread[..]);
+        search_roots(
+            &rest,
+            &delayed_states(&rest),
+            o,
+            p.dim - rest.dim,
+            Some(whole),
+        )?
     };
     set.roots.extend(unread);
     set.roots
@@ -1646,13 +1651,13 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
 /// The roots that the pseudospectral matrix and Newton's method find, for a system that
 /// [`split_unread`] has nothing more to take from. `read` are its [`delayed_states`], `split` the
 /// number of dimensions that [`split_unread`] took from the model (0 when it took none).
-/// `further` are those of [`further_starts`], which can only add roots.
+/// `whole` is the model that a part was taken from, whose [`further_starts`] can only add roots.
 fn search_roots(
     p: &LinearDde,
     read: &[usize],
     o: &RootOptions,
     split: usize,
-    further: &[(C, C, usize)],
+    whole: Option<Whole>,
 ) -> Result<RootSet, EngineError> {
     let zero = |a: &[f64]| a.iter().all(|v| *v == 0.0);
     if zero(&p.a0) && p.delays.iter().all(|(_, a)| zero(a)) {
@@ -1738,12 +1743,12 @@ fn search_roots(
         k.landed = k.landed.max(at_root);
     }
     count_multiple(p, &mut kept, 0, floor, tau_max);
-    if !further.is_empty() {
+    if let Some(whole) = whole {
         let listed = kept.len();
         let mut more: Vec<(C, f64, C, usize, bool)> = Vec::new();
         // The runs made here: those from two values that are one root end alike.
         let mut tried: Vec<(C, Refined)> = Vec::new();
-        for &(start, via, weight) in further {
+        for (start, via, weight) in further_starts(&whole, o, &kept) {
             let tol = DEDUPE_TOL * (floor + via.abs());
             // It is in the list already.
             if kept[..listed].iter().any(|k| (via - k.root).abs() <= tol) {
@@ -2210,5 +2215,58 @@ mod tests {
         assert!(rho <= RESIDUAL_BOUND, "rho {rho:e}");
         assert_eq!(lam.im, 0.0, "{lam:?}");
         assert!((lam.re - 1e-7).abs() <= 1e-12 * 1e-7, "{lam:?}");
+    }
+
+    // `x_0' = -x_0 + x_0(t - 1) / 2` and `x_1' = -2 x_1`, which nothing delayed reads. Several
+    // eigenvalues of the whole model's matrix are roots to the last digits.
+    #[test]
+    fn no_run_is_made_on_the_whole_model_at_a_root_that_is_listed() {
+        let p = LinearDde {
+            dim: 2,
+            a0: vec![-1.0, 0.0, 0.0, -2.0],
+            delays: vec![(1.0, vec![0.5, 0.0, 0.0, 0.0])],
+        };
+        let o = RootOptions {
+            n: 20,
+            re_min: -3.0,
+        };
+        let set = characteristic_roots(&p, &o).unwrap();
+        let is_split_off = |r: &&CharRoot| r.re == -2.0 && r.im == 0.0;
+        let taken: Vec<CharRoot> = set.roots.iter().filter(is_split_off).copied().collect();
+        assert_eq!(taken.len(), 1, "{:?}", set.roots);
+        let listed: Vec<Kept> = set
+            .roots
+            .iter()
+            .filter(|r| !is_split_off(r) && r.im >= 0.0)
+            .map(|r| Kept {
+                root: C::new(r.re, r.im),
+                residual: r.residual,
+                times: 1,
+                landed: 1,
+                spread: 0.0,
+                pair: r.im > 0.0,
+            })
+            .collect();
+        assert!(!listed.is_empty(), "{:?}", set.roots);
+        let starts = further_starts(&(&p, &[0], &taken), &o, &listed);
+        for &(start, via, _) in &starts {
+            for k in &listed {
+                assert!(
+                    (start - k.root).abs() > DEDUPE_TOL * (1.0 + k.root.abs()),
+                    "a run from the listed root {:?}",
+                    k.root
+                );
+            }
+            if (start - C::new(-2.0, 0.0)).abs() <= 1e-12 {
+                assert_eq!((via.re, via.im), (start.re, start.im));
+            }
+        }
+        // The split-off root is a start of the smaller system.
+        assert!(
+            starts
+                .iter()
+                .any(|(start, ..)| (*start - C::new(-2.0, 0.0)).abs() <= 1e-12),
+            "no start at -2"
+        );
     }
 }
