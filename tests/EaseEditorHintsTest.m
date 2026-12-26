@@ -52,13 +52,13 @@ classdef EaseEditorHintsTest < matlab.unittest.TestCase
         function theOkLineNamesAFormulaLine(testCase)
             ed = testCase.typed(["x' = y"; "y = -4*x"]);
             testCase.verifySubstring(ed.Status, ...
-                "y is a formula, not a variable; for an equation write y' = ....");
+                "y is a formula and not a variable. For an equation write y' = ... there.");
         end
 
         function theOkLineNamesEveryFormulaLineOfAMap(testCase)
             ed = testCase.typed(["x(t+1) = r + s"; "r = x^2"; "s = 2*x"]);
-            testCase.verifySubstring(ed.Status, "r, s are formulas, not variables; " ...
-                + "for an equation write r(t+1) = ..., s(t+1) = ....");
+            testCase.verifySubstring(ed.Status, "r, s are formulas and not variables. " ...
+                + "For an equation write r(t+1) = ..., s(t+1) = ... there.");
         end
 
         function aModelWithoutAFormulaSaysNothingOfOne(testCase)

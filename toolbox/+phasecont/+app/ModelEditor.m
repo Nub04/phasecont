@@ -51,7 +51,12 @@ classdef ModelEditor < handle
     % on the last good model. Save as .ode writes that model's source text.
     % In the Studio, Check and Open in plane give the plane its opening
     % picture; after an edit that keeps the variables and the kind they
-    % compute the runs again. A file read by Open file is a new model.
+    % compute the runs again. A file read by Open file is a new model. When
+    % that file changes on disk, or goes, a Check or a change of tab says so
+    % once; Open file reads it again.
+    %
+    % After a good Check the status line names each line of the Equations tab
+    % that is a formula, such as y = -4*x, since it adds no variable.
     %
     % Diagnostics is a struct array with the fields Line, Column, Message
     % and Id. A check that works can hold warnings of the parser in it (Id
@@ -2228,20 +2233,9 @@ for line = reshape(string(plain), 1, [])
     end
     names(end+1) = string(tok{1}); %#ok<AGROW>
 end
-if isempty(names)
-    return
+if ~isempty(names)
+    note = " In " + formulaSentence(names, lines);
 end
-left = names + "'";
-index = mapIndex(lines);
-if index ~= ""
-    left = names + "(" + index + "+1)";
-end
-what = " is a formula, not a variable";
-if numel(names) > 1
-    what = " are formulas, not variables";
-end
-note = " " + strjoin(names, ", ") + what + "; for an equation write " ...
-    + strjoin(left + " = ...", ", ") + ".";
 end
 
 function note = caseNote(names, declared)
