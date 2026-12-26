@@ -148,6 +148,17 @@ impl OverlayLoader<'_> {
     }
 }
 
+/// The text of the file at `path` as an editor shows it: without the byte order
+/// mark, which the reader skips as well. Positions in the file count from there.
+pub(crate) fn read_shown(path: &std::path::Path) -> std::io::Result<String> {
+    let mut text = std::fs::read_to_string(path)?;
+    // A second mark is a stray character for the reader and stays one.
+    if text.starts_with('\u{feff}') && !text['\u{feff}'.len_utf8()..].starts_with('\u{feff}') {
+        text.remove(0);
+    }
+    Ok(text)
+}
+
 impl SourceLoader for OverlayLoader<'_> {
     fn load(
         &mut self,
@@ -157,9 +168,7 @@ impl SourceLoader for OverlayLoader<'_> {
     ) -> Result<(String, String), String> {
         let (name, on_disk) = self.resolve(from_name, path)?;
         let text = match on_disk {
-            Some(canonical) => {
-                std::fs::read_to_string(&canonical).map_err(|e| format!("{name}: {e}"))?
-            }
+            Some(canonical) => read_shown(&canonical).map_err(|e| format!("{name}: {e}"))?,
             None => self.overlay.buffers[&name].clone(),
         };
         Ok((name, text))

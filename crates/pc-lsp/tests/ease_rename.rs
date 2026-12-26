@@ -424,6 +424,44 @@ fn a_model_that_cannot_be_read_stops_the_rename() {
     assert!(why.contains(part), "{why}");
 }
 
+/// An editor shows a file without its byte order mark, and the edit and the
+/// location of a definition count from there.
+#[test]
+fn a_byte_order_mark_of_an_included_file_does_not_move_its_places() {
+    let (tmp, mut c, u) = model("ren-bom", &[("top.ode", TOP), ("p.inc", PART)]);
+    tmp.write("p.inc", &format!("\u{feff}{PART}"));
+    c.open(&u[0], TOP);
+    let at = TOP.find("rate").unwrap();
+    let got = c.result("textDocument/rename", params(&u[0], TOP, at, "k"));
+    assert_eq!(apply(PART, &got["changes"][&u[1]]), "par k=1\n");
+    let found = c.result(
+        "textDocument/definition",
+        json!({"textDocument": {"uri": u[0]}, "position": position(TOP, at)}),
+    );
+    assert_eq!(found["range"]["start"], json!({"line": 0, "character": 4}));
+}
+
+/// A closed file that gets no edit can hold a new use of the name by now.
+#[test]
+fn a_file_without_an_edit_that_changed_on_disk_stops_the_rename() {
+    let top = "#include p.inc\n#include q.inc\nx'=-rate*x\ndone\n";
+    let (tmp, mut c, u) = model(
+        "ren-other",
+        &[("top.ode", top), ("p.inc", PART), ("q.inc", "q=2\n")],
+    );
+    c.open(&u[0], top);
+    c.published(&u[0]);
+    let at = top.find("rate").unwrap();
+    for change in [Some("q=2*rate\n"), None] {
+        match change {
+            Some(text) => drop(tmp.write("q.inc", text)),
+            None => std::fs::remove_file(tmp.path().join("q.inc")).unwrap(),
+        }
+        let why = c.refusal("textDocument/rename", params(&u[0], top, at, "k"));
+        assert!(why.contains("`q.inc` changed on disk"), "{why}");
+    }
+}
+
 /// What `session.rs` checks with `textDocument/rename` as its unknown method,
 /// with a method that the server does not have.
 #[test]

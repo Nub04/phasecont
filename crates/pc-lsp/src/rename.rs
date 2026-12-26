@@ -18,7 +18,7 @@ use pc_ode::{FileId, SymbolKind};
 use crate::analysis::{Analysis, analyze};
 use crate::convert::LineIndex;
 use crate::features::target_at;
-use crate::overlay::{MAX_FILE_BYTES, Overlay, normalize_path};
+use crate::overlay::{MAX_FILE_BYTES, Overlay, normalize_path, read_shown};
 
 /// The most files of one folder that are searched for `#include` lines.
 const MAX_SEARCHED: usize = 1000;
@@ -268,11 +268,10 @@ impl Request<'_> {
                     new.to_string(),
                 ));
             }
+            // A closed file is checked also without an edit: it can hold a new
+            // place of the name by now.
             let closed = self.overlay.buffer(name).is_none() && file != self.model.top;
-            if closed
-                && edits.contains_key(&file.0)
-                && std::fs::read_to_string(Path::new(name)).is_ok_and(|disk| disk != old)
-            {
+            if closed && read_shown(Path::new(name)).map_or(true, |disk| disk != old) {
                 return Err(format!(
                     "`{}` changed on disk since it was read; try again",
                     short(name)
