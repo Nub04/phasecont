@@ -523,6 +523,9 @@ classdef PhasePlane < handle
         % run that gets one, both with each axis scaled by its range.
         HeadBarb = 0.025
         HeadLeast = 0.04
+        % A click this many pixels or less from the center of a marked
+        % equilibrium picks it.
+        PickPixels = 8
         % Bits that say what a run of Items was.
         OpeningBit = uint8(1)
         InitialBit = uint8(2)
@@ -550,6 +553,9 @@ classdef PhasePlane < handle
             % marks the point in the plane and SelectedPoint is the start of
             % the next run. K = 0 clears the pick. A K beyond the list is the
             % error phasecont:app:badPoint. A new search clears the pick.
+            % In the window the pick stays when a parameter or a slice value
+            % is changed by a slider or a table: it goes to the same point of
+            % the new list. A click on a marked equilibrium picks it too.
             arguments
                 app (1,1) phasecont.app.PhasePlane
                 k (1,1) {mustBeInteger, mustBeNonnegative}
@@ -6183,6 +6189,40 @@ classdef PhasePlane < handle
             app.Studio.keepFigure(fig);
         end
 
+        function tf = pickNear(app, xy)
+            % TF = pickNear(APP, [X Y]) picks the marked equilibrium whose
+            % center is at most PickPixels pixels from the point (X, Y) of
+            % the axes and starts no run; TF is false when there is none, in
+            % the 3D view and in Click mode "Equilibrium".
+            tf = false;
+            if app.ZIndex > 0 || app.ClickMode ~= "Integrate" || isempty(app.AutoEquilibria)
+                return
+            end
+            ax = app.Axes;
+            ip = ax.InnerPosition;
+            if any(ip(3:4) < 50)
+                ip(3:4) = [400 400];
+            end
+            per = ip(3:4) ./ [diff(ax.XLim) diff(ax.YLim)];
+            if app.AspectSet
+                % Equal scales on both axes.
+                per(:) = min(per);
+            end
+            at = zeros(numel(app.AutoEquilibria), 2);
+            for k = 1:numel(app.AutoEquilibria)
+                c = app.coords(app.AutoEquilibria(k).U);
+                at(k, :) = [c{1:2}];
+            end
+            [least, k] = min(vecnorm((at - xy) .* per, 2, 2));
+            if ~(least <= app.PickPixels)
+                return
+            end
+            tf = true;
+            app.selectPoint(k);
+            app.setStatus(app.Status + sprintf(" To start a run, click more than %d px from the point.", ...
+                app.PickPixels));
+        end
+
         function releaseSliders(app)
             % What the sliders do when the mouse button goes up.
             if ~isempty(app.Sliders) && isvalid(app.Sliders)
@@ -6957,6 +6997,7 @@ classdef PhasePlane < handle
             end
             app.Held = true;
             free = onCleanup(@() app.unhold());
+            pick = app.pickState();
             app.Params(app.parameterIndex(name)) = value;
             app.Moved = [];
             app.showValues();
@@ -6964,6 +7005,7 @@ classdef PhasePlane < handle
             app.drawMoved();
             app.setStatus(sprintf("%s = %.6g.", name, value) + app.tellPanels("drag"));
             app.updateEquilibria(false);
+            app.restorePick(pick);
             app.checkOrbits(true);
             res = app.rerunItems(false, app.DragBudget);
             if res.Stale
@@ -6996,7 +7038,9 @@ classdef PhasePlane < handle
             if any(app.offAxes() == idx)
                 app.redrawBackground();
                 app.setStatus(app.Status + app.tellPanels("slice"));
+                pick = app.pickState();
                 app.updateEquilibria(false);
+                app.restorePick(pick);
                 % The value can be the one a click was waiting for.
                 app.updateColorLine();
             else
@@ -7207,6 +7251,7 @@ classdef PhasePlane < handle
                 before = app.pointCount();
             end
             app.DragFrom = [];
+            pick = app.pickState();
             app.Params(idx) = double(values(:));
             app.Moved = [];
             app.refreshControls();
@@ -7214,6 +7259,7 @@ classdef PhasePlane < handle
             msg = strjoin(compose("%s = %.6g", names(:), double(values(:))), ", ") + ".";
             app.setStatus(msg + app.tellPanels("params"));
             app.updateEquilibria(false);
+            app.restorePick(pick);
             after = app.pointCount();
             app.checkOrbits(false);
             res = app.rerunItems(true);
@@ -7994,7 +8040,17 @@ classdef PhasePlane < handle
                 return
             end
             cp = app.Axes.CurrentPoint;
-            app.guard(@() app.clickAt(cp(1, 1), cp(1, 2)));
+            app.guard(@() app.takeClick(cp(1, 1:2)));
+        end
+
+        function takeClick(app, xy)
+            % A plain left press at XY: on a marked equilibrium it picks it,
+            % else it does what clickAt does. A press with no pointer over
+            % the plot picks nothing.
+            if app.overAxes(app.Axes, app.pointerPixel()) && app.pickNear(xy)
+                return
+            end
+            app.clickAt(xy(1), xy(2));
         end
 
         function startTurn(app, click)
@@ -8686,7 +8742,78 @@ classdef PhasePlane < handle
             if ~(isnumeric(value) && isreal(value) && isscalar(value) && isfinite(value))
                 error("phasecont:app:badValue", "Type a finite number for %s.", name);
             end
+            pick = app.pickState();
             app.setSlice(name, value);
+            app.restorePick(pick);
+        end
+
+        % ---- the picked equilibrium ----
+
+        function s = pickState(app)
+            % What restorePick needs after a new search: the Points list as
+            % it is, the picked row and its name; [] when nothing is picked.
+            s = [];
+            k = app.SelectedIndex;
+            if k >= 1 && k <= numel(app.AutoEquilibria)
+                names = app.pointNames(numel(app.AutoEquilibria));
+                s = struct("Points", app.AutoEquilibria, "Index", k, "Name", names(k));
+            end
+        end
+
+        function restorePick(app, s)
+            % Pick the point of the new list that is the one S held, after a
+            % parameter or a slice value moved. The status says which it was.
+            if isempty(s)
+                return
+            end
+            j = app.samePoint(s.Points, s.Index, app.AutoEquilibria);
+            if j > 0
+                names = app.pointNames(numel(app.AutoEquilibria));
+                if names(j) ~= s.Name
+                    j = 0;
+                end
+            end
+            if j == 0
+                app.setStatus(app.Status + " " + s.Name + " is no longer picked.");
+                return
+            end
+            app.SelectedIndex = j;
+            app.drawSelection();
+            app.setStatus(app.Status + " " + s.Name + " stays picked.");
+            % The Run tab takes the new point as its seed; during a slider
+            % drag that waits until the knob is let go.
+            if ~app.Held && ~isempty(app.Studio) && isvalid(app.Studio)
+                app.Studio.planePicked();
+            end
+        end
+
+        function j = samePoint(app, old, k, new)
+            % The place in the list NEW of the point K of the list OLD, or 0.
+            % The lists must be as long as each other, and each of the two
+            % points must be the nearest of the other one, with a plotted
+            % variable measured in its axis and another one in its size.
+            j = 0;
+            if numel(new) ~= numel(old) || isempty(new)
+                return
+            end
+            A = reshape([old.U], [], numel(old));
+            B = reshape([new.U], [], numel(new));
+            scale = max(1, max(abs([A B]), [], 2));
+            if app.Coordinates == "euclidean"
+                w = app.Window;
+                scale(app.XIndex) = w(2) - w(1);
+                if ~app.oneAxis()
+                    scale(app.YIndex) = w(4) - w(3);
+                end
+                if app.ZIndex > 0
+                    scale(app.ZIndex) = diff(app.ZWindow);
+                end
+            end
+            [~, near] = min(vecnorm((B - A(:, k)) ./ scale, 2, 1));
+            [~, back] = min(vecnorm((A - B(:, near)) ./ scale, 2, 1));
+            if back == k
+                j = near;
+            end
         end
 
         function onClear(app)
