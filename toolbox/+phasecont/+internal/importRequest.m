@@ -275,6 +275,7 @@ for nm = string(fieldnames(ws)).'
         reason = class(v);
     end
     if reason ~= ""
+        refuseMatlabName(nm, reason);
         skipped(end+1, 1) = nm + " (" + reason + ")"; %#ok<AGROW>
         continue
     end
@@ -335,7 +336,20 @@ switch string(info.type)
         fns = phasecont.internal.resolveCalls("@" + target, folder, ...
             strings(0, 1), fns);
     otherwise
+        refuseMatlabName(name, "a handle to a " + string(info.type) + " function");
         bad = name + " (a handle to a " + string(info.type) + " function)";
+end
+end
+
+function refuseMatlabName(name, what)
+% A value that is not passed on must not have the name of a MATLAB function:
+% the model would call that function in its place.
+file = which(name);
+if exist(name, "builtin") == 5 || startsWith(file, matlabroot)
+    phasecont.internal.displayError("phasecont:import:unsupported", ...
+        "The captured variable %s (%s) cannot be passed on, and %s is also " + ...
+        "the name of a MATLAB function, which the model would use instead. " + ...
+        "Rename the variable.", name, what, name);
 end
 end
 

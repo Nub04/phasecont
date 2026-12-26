@@ -306,6 +306,33 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             testCase.verifySubstring(text, "When H0 is not given and no cycle");
         end
 
+        % ---- a captured value under the name of a built-in function ----
+
+        function aCapturedValueNamedAsABuiltInIsRefused(testCase)
+            sin = [1 2; 3 4];
+            h = @(t, x) sin(2, 1) * x;
+            testCase.verifyError(@() phasecont.Model.fromFunction(h, Init = 1), ...
+                "phasecont:import:unsupported");
+            try
+                phasecont.Model.fromFunction(h, Init = 1);
+            catch err
+                testCase.verifySubstring(err.message, "sin");
+                testCase.verifySubstring(err.message, "Rename");
+            end
+            % A captured handle whose own capture has such a name.
+            cos = int32(2);
+            g = @(x) cos * x;
+            h = @(t, x) g(x);
+            testCase.verifyError(@() phasecont.Model.fromFunction(h, Init = 1), ...
+                "phasecont:import:unsupported");
+            % A number under such a name is passed on and used.
+            exp = 3;
+            h = @(t, x) exp * x;
+            m = phasecont.Model.fromFunction(h, Init = 1);
+            testCase.addTeardown(@() delete(m));
+            testCase.verifyEqual(m.rhs(2), 6);
+        end
+
     end
 
     methods
