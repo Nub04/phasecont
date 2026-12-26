@@ -397,7 +397,13 @@ pub fn continue_equilibrium(
     // The roots of every point are found after the branch and take three matrices of this
     // order, which the points of the branch must leave free.
     let order = ctx.roots.n.saturating_add(1).saturating_mul(x0.len() - 1);
-    let roots_room = keep_room(order.saturating_mul(order).saturating_mul(3))?;
+    let matrices = order.saturating_mul(order).saturating_mul(3);
+    // Small ones are covered by what each point question leaves beside the points, and a
+    // small block held through the branch would only split the heap.
+    let roots_room = match matrices < 1 << 17 {
+        true => None,
+        false => Some(keep_room(matrices)?),
+    };
     let mut branch = {
         let mut c = Collapsed { m: &mut *ctx.m };
         let mut problem = EpProblem::new(&mut c, &start)?;
