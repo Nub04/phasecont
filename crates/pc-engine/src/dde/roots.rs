@@ -645,6 +645,8 @@ fn newton(
     }
     let (dl, _, shift) = delta_rows(p, norms, lam);
     let rho = scaled_residual(p, norms, lam, &mat_vec(&dl, &v, d), &v, &shift);
+    // Where Delta overflows, |lambda| can be so large that every step passes the step test.
+    let settled = settled && (shift.is_empty() || rho <= RESIDUAL_BOUND);
     Some((lam, rho, settled))
 }
 
