@@ -591,7 +591,10 @@ classdef RunPanel < handle
             % can be "period" or "frequency" (1 over the period) as well, and
             % then only branches of cycles are drawn. A variable of that name
             % comes first; the choice is then "orbit period" or "orbit
-            % frequency". The diagram is drawn again.
+            % frequency". The diagram is drawn again. With a Studio ST whose
+            % diagram holds a branch of cycles:
+            %
+            %   st.Runner.setYAxis("period")
             arguments
                 obj (1,1) phasecont.app.RunPanel
                 name (1,1) string
