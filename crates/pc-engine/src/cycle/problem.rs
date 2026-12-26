@@ -1046,6 +1046,7 @@ impl<'a> CycleProblem<'a> {
         x: &[f64],
         mono: Vec<f64>,
     ) -> Result<Option<Vec<f64>>, EngineError> {
+        self.refined = None;
         let n = self.model.n();
         let Ok(product) = eigenvalues(&mono, n) else {
             return Ok(Some(mono));

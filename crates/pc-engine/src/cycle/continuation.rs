@@ -787,12 +787,16 @@ fn near_hopf(p: &mut Scaled<CycleProblem>, x: &[f64], eigs: &[(f64, f64)], perio
     let Ok(Some(mono)) = p.state_jacobian(x) else {
         return false;
     };
-    // As at a point of the branch: multipliers that the matrix cannot give are not used.
+    // As at a point of the branch: multipliers that the matrix cannot give are not used,
+    // and where it is too large to hold them `gate` leaves those of the intervals.
     let Ok(Some(mono)) = p.inner.gate(&p.xp, mono) else {
         return false;
     };
-    eigenvalues(&mono, eigs.len())
-        .is_ok_and(|m| m.iter().filter(|m| near(m.0, m.1)).count() >= there)
+    let Ok(mut there_now) = eigenvalues(&mono, eigs.len()) else {
+        return false;
+    };
+    p.refine_eigenvalues(x, &mut there_now).is_ok()
+        && there_now.iter().filter(|m| near(m.0, m.1)).count() >= there
 }
 
 /// The first amplitude that goes with the size of the states that oscillate: [`FIRST_PART`]
