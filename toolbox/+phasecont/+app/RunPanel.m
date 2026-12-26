@@ -1430,7 +1430,10 @@ classdef RunPanel < handle
                     text = "This needs a model that does not use t, and this model uses t.";
                 case "phasecont:engine:badArg"
                     if contains(said, "delay terms")
+                        % The sentence says what to do in Studio; the
+                        % engine's text names a function to call.
                         text = "The model has delay terms, so the plane runs nothing for it: start runs in the Run tab.";
+                        return
                     end
             end
             if text == ""

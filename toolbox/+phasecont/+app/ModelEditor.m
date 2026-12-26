@@ -16,7 +16,9 @@ classdef ModelEditor < handle
     %              keeps what you typed; the model holds the double that
     %              MATLAB gives for it.
     %   Table      States (Name, Rhs, Init), Parameters (Name, Value) and
-    %              Aux (Name, Expr), one row per entry.
+    %              Aux (Name, Expr), one row per entry. An Init or Value
+    %              cell takes the values that the Parameters box takes; a
+    %              decimal comma and text that is no number are refused.
     %   Source     a complete XPP/XPPAUT .ode text. Open file fills it.
     %
     % Nothing is defaulted. A parameter with no value and a symbol that is
@@ -126,6 +128,12 @@ classdef ModelEditor < handle
         Built (1,1) struct = struct("Equations", [], "Table", [])
         % The .m file of the last dialog of Open file and what was typed.
         Answered (1,1) struct = struct("File", "", "Answer", {{'', '', ''}})
+        % What the boxes held when the check of a gesture that runs now
+        % began, "" when none runs, and whether one more is asked for.
+        Checking (1,1) string = ""
+        CheckAgain (1,1) logical = false
+        % Whether the Check button was pressed in the gesture that runs.
+        Pressed (1,1) logical = false
     end
 
     properties (Constant, Access = private)
@@ -272,6 +280,13 @@ classdef ModelEditor < handle
                 options.Init = zeros(0, 1)
                 options.Params = struct()
                 options.StateNames string = strings(0, 1)
+            end
+            % Another file: the problems listed for the one before go. The
+            % warnings of the model in use stay until another one builds.
+            d0 = app.Diagnostics;
+            if ~isempty(d0) && any(string({d0.Id}) ~= "phasecont:model:parseWarning")
+                app.Diagnostics = emptyDiagnostics();
+                app.showDiagnostics();
             end
             options.Params = phasecont.internal.scalarStruct(options.Params, "Params");
             [~, stem, ext] = fileparts(file);
@@ -475,22 +490,28 @@ classdef ModelEditor < handle
                     keep = "The last good model is kept.";
                 end
                 app.setStatus(sprintf("%d problem(s). %s", n, keep));
+                if byUser
+                    app.notTaken(sprintf("%d problem(s), see the list under Check.", n));
+                end
                 ok = false;
                 return
             end
             shared = true;
-            if byUser && app.holdsUnsaved()
-                now = app.Studio.Model;
-                if ~isempty(now) && isvalid(now) && now.Source == m.Source
-                    % The same text is the same model: nothing to replace.
-                    m = now;
+            if byUser
+                % The text of the model that the plane shows is that
+                % model: nothing is to be built for it.
+                held = app.standing(m.Source);
+                unsaved = app.holdsUnsaved();
+                if ~isempty(held) && (unsaved || ~app.FilePending)
+                    m = held;
                     shared = false;
-                elseif ~app.mayReplace()
+                elseif unsaved && ~app.mayReplace()
                     app.Diagnostics = struct("Line", NaN, "Column", NaN, ...
                         "Message", "Not in use yet: the diagram holds unsaved " ...
                         + "branches. Save the session, then press Check.", "Id", "");
                     app.showDiagnostics();
                     app.setStatus("The last good model is kept.");
+                    app.notTaken("the diagram holds unsaved branches.");
                     ok = false;
                     return
                 end
@@ -547,8 +568,11 @@ classdef ModelEditor < handle
             end
             status = status + caseNote(app.formulaNames(), [m.Variables m.Parameters]);
             app.setStatus(status);
+            if byUser && ~shared
+                app.takenAgain();
+            end
             if shared
-                app.shareModel(m);
+                app.shareModel(m, byUser);
             end
             ok = true;
         end
@@ -556,6 +580,10 @@ classdef ModelEditor < handle
         function m = build(app)
             % The model of the tab that is showing. Each tab goes through
             % the public builders, so it gets their checks.
+            % A warning of the parser is in the list under Check. It is not
+            % printed to the Command Window as well.
+            was = warning("off", "phasecont:model:parseWarning");
+            back = onCleanup(@() warning(was));
             switch app.Tab
                 case "Equations"
                     eq = app.lines(app.Ui.Eq);
@@ -596,8 +624,12 @@ classdef ModelEditor < handle
                 otherwise
                     lines = app.lines(app.Ui.Src);
                     if all(strtrim(lines) == "")
-                        error("phasecont:app:empty", ...
-                            "Nothing to check. Enter .ode text or open a file.");
+                        said = "Nothing to check. Enter .ode text or open a file.";
+                        if app.FilePending
+                            % The file that was opened holds no text.
+                            said = "The file " + app.SourceName + " is empty.";
+                        end
+                        error("phasecont:app:empty", "%s", said);
                     end
                     % A text area keeps the empty line after a final newline,
                     % so the text already ends in one. Add a newline only when
@@ -930,8 +962,7 @@ classdef ModelEditor < handle
             app.Ui.List.Tooltip = strjoin(string(items), newline);
             % One problem with no hint is shown whole in place of its list
             % line: that line does not wrap, and what to type is at its end.
-            whole = hint == "" && isscalar(d) ...
-                && d(1).Id ~= "phasecont:model:parseWarning";
+            whole = hint == "" && isscalar(d);
             if whole
                 hint = string(items{1});
             end
@@ -1092,7 +1123,7 @@ classdef ModelEditor < handle
                     ColumnEditable = true(1, numel(defs{k, 3})), RowName = {}, ...
                     Data = cell(0, numel(defs{k, 3})), ...
                     CellSelectionCallback = @(~, ev) app.onSelect(key, ev), ...
-                    CellEditCallback = @(~, ~) app.onTableEdit());
+                    CellEditCallback = @(src, ev) app.onTableEdit(src, ev));
                 ui.(key).Tag = char("pc-editor-" + lower(key));
                 place(ui.(key), 2*k, 1);
             end
@@ -1139,7 +1170,44 @@ classdef ModelEditor < handle
             app.Ui = ui;
         end
 
-        function shareModel(app, m)
+        function notTaken(app, why)
+            % The status line of the window says that the model of the
+            % boxes is not the one in use.
+            st = app.Studio;
+            if isempty(st) || ~isvalid(st)
+                return
+            end
+            keep = "The last good model is kept.";
+            if isempty(app.Model)
+                keep = "No model yet.";
+            end
+            st.setStatus("The model was not taken: " + why + " " + keep);
+        end
+
+        function takenAgain(app)
+            % A check that keeps the plane takes back what notTaken said.
+            st = app.Studio;
+            if ~isempty(st) && isvalid(st) && startsWith(st.Status, "The model was not taken")
+                st.setStatus("This model is the one in use. The plane is kept.");
+            end
+        end
+
+        function m = standing(app, source)
+            % The model of the window when the plane shows it and its text
+            % is SOURCE, else empty.
+            m = phasecont.Model.empty;
+            st = app.Studio;
+            if isempty(st) || ~isvalid(st) || isempty(st.Model) ...
+                    || ~isvalid(st.Model) || st.Model.Source ~= source
+                return
+            end
+            p = st.Plane;
+            if ~isempty(p) && isvalid(p) && isvalid(p.Model) && p.Model == st.Model
+                m = st.Model;
+            end
+        end
+
+        function shareModel(app, m, byUser)
             % A model that builds is the model of the whole window. When the
             % Studio has the plane live, the plane opens on it.
             st = app.Studio;
@@ -1150,8 +1218,37 @@ classdef ModelEditor < handle
                 st.setModel(m);
                 return
             end
+            % A gesture that changes only values leaves the plane standing.
+            p = st.Plane;
+            values = byUser && ~app.Fresh && ~isempty(p) && isvalid(p) && isvalid(p.Model) ...
+                && ~m.IsDelay && ~p.Model.IsDelay ...
+                && textShape(p.Model.Source) == textShape(m.Source);
+            % Say at once that the window is at work: the plane takes
+            % seconds to build.
+            said = "Building the plane for the model...";
+            if values
+                said = "Computing with the new values...";
+            end
+            st.setStatus(said);
+            fig = st.Figure;
+            was = fig.Pointer;
+            fig.Pointer = "watch";
+            back = onCleanup(@() pointerBack(fig, was));
+            % Paint the sign before the work starts. A hidden window has
+            % nothing to paint, and drawnow can hang in one without a model.
+            if logical(fig.Visible)
+                drawnow;
+            end
+            % A callback that the drawnow ran can have closed the window or
+            % taken another model.
+            if ~isvalid(app) || ~isvalid(st) || ~isequal(app.Model, m)
+                return
+            end
+            % Leaving a box must not take the boxes out of sight: the user
+            % goes on to the next one.
+            stay = app.Checking ~= "" && app.inOwnTab();
             try
-                st.openEdited(m, app.Fresh);
+                st.openEdited(m, app.Fresh, values, stay);
                 app.Fresh = false;
             catch err
                 % A callback of a run can have closed the window.
@@ -1194,11 +1291,63 @@ classdef ModelEditor < handle
         end
 
         function onTextEdited(app)
-            app.guard(@() app.checkTab(true));
+            app.guard(@() app.checkGesture(false));
         end
 
         function onCheck(app)
-            app.guard(@() app.checkTab(true));
+            app.guard(@() app.checkGesture(true));
+        end
+
+        function checkGesture(app, pressed)
+            % The check of the button or of an edited box. One that comes
+            % while it runs (a press taken up during its drawnow or under
+            % its question) is done after it, and only when the boxes then
+            % held something that it had not read.
+            if app.Checking ~= ""
+                app.Pressed = app.Pressed || pressed;
+                app.CheckAgain = app.CheckAgain || app.Checking ~= app.boxText();
+                return
+            end
+            app.Pressed = pressed;
+            done = onCleanup(@() app.checkDone());
+            again = true;
+            ok = false;
+            while again
+                app.CheckAgain = false;
+                app.Checking = app.boxText();
+                ok = app.checkTab(true);
+                again = isvalid(app) && app.CheckAgain;
+            end
+            % The button shows the plane, also from the tab that holds the
+            % boxes in a narrow window.
+            if ok && isvalid(app) && app.Pressed && app.inOwnTab()
+                app.Studio.show("Plane");
+            end
+        end
+
+        function tf = inOwnTab(app)
+            % True when the boxes stand in a tab of their own, as they do in
+            % a narrow window, and that tab is shown.
+            tab = ancestor(app.Ui.Group, "uitab");
+            tf = ~isempty(tab) && string(tab.Tag) == "pc-view-model" ...
+                && isequal(tab.Parent.SelectedTab, tab);
+        end
+
+        function checkDone(app)
+            if isvalid(app)
+                app.Checking = "";
+                app.CheckAgain = false;
+            end
+        end
+
+        function text = boxText(app)
+            % What the tab that shows holds, as one string.
+            if app.Tab == "Source"
+                held = app.lines(app.Ui.Src);
+            else
+                held = app.tabContent(app.Tab);
+            end
+            text = app.Tab + newline + string(jsonencode(held));
         end
 
         function tf = holdsUnsaved(app)
@@ -1213,13 +1362,17 @@ classdef ModelEditor < handle
             tf = ~isempty(r) && isvalid(r) && r.unsaved() && ~isempty(st.Model);
         end
 
-        function tf = mayReplace(app)
+        function tf = mayReplace(app, ask)
+            % ASK says what a yes does.
             % False when the user keeps the unsaved branches.
+            if nargin < 2
+                ask = "Use the changed model and discard them?";
+            end
             tf = true;
             st = app.Studio;
             if ~isempty(st) && isvalid(st)
                 tf = st.mayDiscard("The diagram has branches that are not in a saved " ...
-                    + "session. Use the changed model and discard them?");
+                    + "session. " + ask);
             end
         end
 
@@ -1259,9 +1412,51 @@ classdef ModelEditor < handle
             app.onTableEdit();
         end
 
-        function onTableEdit(app)
-            % The tables apply on Check only; say so.
+        function onTableEdit(app, tbl, ev)
+            % The tables apply on Check only; say so. TBL and EV are those of
+            % an edited cell.
+            if nargin > 2 && ~isempty(ev) && ~app.takeCell(tbl, ev)
+                return
+            end
             app.setStatus("Not applied yet: click Check.");
+        end
+
+        function ok = takeCell(app, tbl, ev)
+            % A cell of a column of numbers takes what the Parameters box
+            % takes, such as 1/3 or 2*pi. A decimal comma, which the table
+            % reads as nothing (0,5 as 5), and text that is no number are
+            % refused: the old value comes back and the status line says why.
+            ok = true;
+            at = ev.Indices;
+            if ~strcmp(tbl.ColumnFormat{at(2)}, "numeric") ...
+                    || ~(isprop(ev, "EditData") || isfield(ev, "EditData"))
+                return
+            end
+            typed = strtrim(string(ev.EditData));
+            if typed == ""
+                return
+            end
+            name = strtrim(string(tbl.Data{at(1), 1}));
+            if name == ""
+                name = "the value";
+            end
+            why = "Type " + name + " with a point for decimals, not a comma.";
+            if ~contains(typed, ",")
+                try
+                    [~, v] = phasecont.internal.readAssignments( ...
+                        "v = " + regexprep(typed, "^\+\s*", ""), "Value", false);
+                catch
+                    v = [];
+                end
+                if isscalar(v) && isfinite(v)
+                    tbl.Data{at(1), at(2)} = v;
+                    return
+                end
+                why = "Type a finite number for " + name + ".";
+            end
+            tbl.Data{at(1), at(2)} = ev.PreviousData;
+            app.setStatus(why);
+            ok = false;
         end
 
         function onOpen(app)
@@ -1280,7 +1475,7 @@ classdef ModelEditor < handle
             % openAsked(app, FILE) is what the Open button does with the file
             % that was chosen: it asks first when unsaved branches would go,
             % then reads FILE.
-            if ~app.mayReplace() || ~isvalid(app)
+            if ~app.mayReplace("Open the file and discard them?") || ~isvalid(app)
                 return
             end
             [~, ~, ext] = fileparts(file);
@@ -1395,6 +1590,13 @@ classdef ModelEditor < handle
         end
 
         function onSave(app)
+            app.forgetDeleted();
+            if isempty(app.Model)
+                % Say it before a name is asked for.
+                app.guard(@() error("phasecont:app:noModel", ...
+                    "There is no model to save. Click Check first."));
+                return
+            end
             [f, d] = app.Studio.PutFile("*.ode", "Save model", "model.ode");
             app.toFront();
             if isequal(f, 0)
@@ -1403,6 +1605,23 @@ classdef ModelEditor < handle
             app.guard(@() app.saveOde(fullfile(d, f)));
         end
     end
+end
+
+function key = textShape(source)
+% The .ode text without the values of its par, init and x(0) lines. Two
+% texts with one key have the same equations and differ only in values. A
+% keyword has a name after it: p = a*x and i = a*x are quantities.
+lines = strtrim(splitlines(string(source)));
+at = ~cellfun(@isempty, regexpi(cellstr(lines), ...
+    '^((p|par|param|params|parameter|i|in|init)\s+[A-Za-z_]|[A-Za-z_]\w*\(0\)\s*=)', "once"));
+lines(at) = regexprep(lines(at), '=\s*[^\s,;]+', '=');
+key = strjoin(lines, newline);
+end
+
+function pointerBack(fig, was)
+if isvalid(fig)
+    fig.Pointer = was;
+end
 end
 
 function index = mapIndex(lines)
@@ -1669,6 +1888,18 @@ hint = "";
 line = "";
 if d.Line >= 1 && d.Line <= numel(lines)
     line = lines(d.Line);
+end
+selfdef = regexp(d.Message, '^`(\w+)` is defined in terms of itself', "tokens", "once");
+if ~isempty(selfdef) && ~isempty(regexpi(line, "^\s*" + selfdef{1} + "\s*=", "once"))
+    % x = ... names x itself: the equation of x needs its prime.
+    name = string(selfdef{1});
+    left = name + "' = ... (or d" + name + "/dt = ...)";
+    index = mapIndex(lines);
+    if index ~= ""
+        left = name + "(" + index + "+1) = ...";
+    end
+    hint = "For the equation of " + name + " write " + left + ".";
+    return
 end
 if twoEquations(lines, d)
     hint = "Put each equation on a line of its own.";

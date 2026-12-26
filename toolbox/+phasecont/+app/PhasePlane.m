@@ -352,10 +352,21 @@ classdef PhasePlane < handle
         View (1,1) string = "ode"
         % True while the axes are set up for the 3D view.
         Shown3D (1,1) logical = false
-        % The axes CurrentPoint and the figure point of the last button
-        % press in the 3D view; a click is a press and a release that
-        % stay put, and a drag rotates.
-        Press struct = struct("Ray", zeros(2, 3), "Pixel", [0 0])
+        % The z variable and the range of the first 3D view (firstThreeD),
+        % which Reset gives again; no variable before that view.
+        First3D struct = struct("Index", 0, "Range", [0 0])
+        % Every point that has had a name since the parameters and slice
+        % values NamedAt hold, one per row as listedStates gives it, with the
+        % number in its name (P1, P2 ...), and the rows and numbers of the
+        % list shown now.
+        NamedStates (:,:) double = zeros(0, 0)
+        NameNumbers (1,:) double = zeros(1, 0)
+        NamedAt (:,1) double = zeros(0, 1)
+        ListedPoints (:,:) double = zeros(0, 0)
+        ListedNumbers (1,:) double = zeros(1, 0)
+        % A button press in the 3D view under way (startTurn): a click is a
+        % press and a release that stay put, and a drag turns the view.
+        Turn = []
         % The listeners on the chosen tab of the views around the plane.
         ViewListeners = event.listener.empty
         % The listeners on the axes limits and the timer that waits for a
@@ -403,6 +414,9 @@ classdef PhasePlane < handle
         Opened (1,1) struct = struct()
         % The number of listed points before a drag of a parameter slider.
         DragFrom = []
+        % True while a step of a parameter slider draws: the tables follow
+        % when the knob is let go.
+        Held (1,1) logical = false
         % The slider rows of a session file, until the strip is there.
         SessionRows = []
         % The 3D view that was left last, as struct(Name, Range, View), for
@@ -464,8 +478,13 @@ classdef PhasePlane < handle
         % Seconds the 3D axes limits must stay still before the field and the
         % search run again after a mouse zoom.
         LimitDelay = 0.4
-        % The factor of one notch of the wheel over the 2D plot.
+        % The factor of one notch of the wheel over the plot.
         WheelStep = 1.2
+        % A press in the 3D view that moves more than this many pixels turns
+        % the view, by this many degrees a pixel.
+        ClickPixels = 4
+        DegreesPerPixel = 0.5
+        TurnTip = "Wheel: zoom. Drag: turn the view."
         MouseTip = "Wheel: zoom. Drag with the right or middle button, or with" ...
             + " Shift or Ctrl held: move the window."
         % How many times as large as the window the box is that the opening
@@ -1503,6 +1522,7 @@ classdef PhasePlane < handle
                 "Direction", app.Direction, "Window", app.Window, ...
                 "Pair", [app.XIndex app.YIndex], "Coordinates", app.Coordinates, ...
                 "MaxSteps", app.MaxSteps, "Portrait", false);
+            app.restartNames();
         end
 
         function init = modelStart(app)
@@ -1976,19 +1996,21 @@ classdef PhasePlane < handle
                 ["<[^>]*>" "&nbsp;" "&#\d+;"], ["" " " ""]);
             if app.wheelZooms()
                 tip = tip + " " + app.MouseTip;
+            elseif app.turnShows()
+                tip = tip + " " + app.TurnTip;
             end
             % The delay view draws nothing, so its 2D plot has no zoom of
             % MATLAB to lose, and the diagram of the model needs the callback.
-            if app.wheelZooms() || app.diagramAlone() ...
+            if app.wheelZooms() || app.turnShows() || app.diagramAlone() ...
                     || (app.View == "delay" && app.Ui.Tabs.SelectedTab ~= app.Ui.TimeTab)
                 app.Figure.WindowScrollWheelFcn = @(~, ev) app.onWheel(ev);
             else
                 % A figure callback stops the wheel zoom that MATLAB gives every
                 % axes of the window, so onWheel zooms the plane and the diagram
-                % itself. It is set while the 2D plot shows, and while the
-                % diagram shows without the plane, since MATLAB gives an axes
-                % with a ButtonDownFcn no zoom: the Time tab keeps the zoom of
-                % MATLAB.
+                % itself. It is set while the 2D plot or the 3D view shows, and
+                % while the diagram shows without the plane, since MATLAB gives
+                % an axes with a ButtonDownFcn no zoom: the Time tab keeps the
+                % zoom of MATLAB.
                 app.Figure.WindowScrollWheelFcn = '';
             end
             app.Ui.ColorLine.Tooltip = char(tip);
@@ -2002,8 +2024,19 @@ classdef PhasePlane < handle
             % tab is chosen, and so is every tab around the plane.
             tabs = app.Ui.Tabs;
             tf = tabs.SelectedTab ~= app.Ui.TimeTab && tabs.SelectedTab ~= app.Ui.Grid3.Parent ...
-                && app.ZIndex == 0 && app.View ~= "delay";
-            tab = ancestor(tabs, "uitab");
+                && app.ZIndex == 0 && app.View ~= "delay" && app.planeShows();
+        end
+
+        function tf = turnShows(app)
+            % True while the 3D view shows: the mouse turns and zooms it.
+            tf = app.Ui.Tabs.SelectedTab == app.Ui.Grid3.Parent && app.ZIndex > 0 ...
+                && app.planeShows();
+        end
+
+        function tf = planeShows(app)
+            % True while every tab around the plane is chosen.
+            tf = true;
+            tab = ancestor(app.Ui.Tabs, "uitab");
             while tf && ~isempty(tab)
                 tf = isequal(tab.Parent.SelectedTab, tab);
                 tab = ancestor(tab.Parent, "uitab");
@@ -3225,6 +3258,7 @@ classdef PhasePlane < handle
             if ~isequal(r, app.ZWindow)
                 app.setZWindow(r);
             end
+            app.First3D = struct("Index", app.ZIndex, "Range", app.ZWindow);
         end
 
         function Q = axisRows(app, states)
@@ -3422,10 +3456,44 @@ classdef PhasePlane < handle
             app.raiseAuto();
         end
 
-        function names = pointNames(~, n)
+        function names = pointNames(app, n)
             % The names of the first N rows of the Points list, the same on
-            % the plane, in the list and in the T-D view.
-            names = "P" + (1:n);
+            % the plane, in the list and in the T-D view. A point keeps its
+            % name when a new search finds it again (Fit, a zoom, a step of
+            % a parameter), also after a window that left it out.
+            U = app.listedStates();
+            if ~isempty(U) && ~isequaln(U, app.ListedPoints)
+                at = [app.Params; app.Slice];
+                if ~isequaln(at, app.NamedAt)
+                    % The points have moved: one that left the list is gone.
+                    app.NamedStates = app.ListedPoints;
+                    app.NameNumbers = app.ListedNumbers;
+                end
+                [num, mem, memNum] = sameNumbers(app.NamedStates, app.NameNumbers, ...
+                    U, isequaln(at, app.NamedAt));
+                app.NamedStates = mem;
+                app.NameNumbers = memNum;
+                app.NamedAt = at;
+                app.ListedPoints = U;
+                app.ListedNumbers = num;
+            end
+            names = "P" + app.ListedNumbers(1:n);
+        end
+
+        function U = listedStates(app)
+            % The points of the Points list, one per row: 0 and the state of
+            % a point the search found, then 1 and the place on the plot of
+            % one on the singular set.
+            m = numel(app.Model.Variables);
+            U = zeros(0, m + 1);
+            for pt = app.AutoEquilibria
+                U(end+1, :) = [0, pt.U(:).']; %#ok<AGROW>
+            end
+            for s = app.AutoSingular
+                row = [1, zeros(1, m)];
+                row(1 + (1:numel(s.Display))) = s.Display;
+                U(end+1, :) = row; %#ok<AGROW>
+            end
         end
 
         function text = searchText(app)
@@ -3708,12 +3776,18 @@ classdef PhasePlane < handle
                 end
                 widths{c} = max(34, 7 * long + 12);
             end
-            tbl.ColumnWidth = [widths, {'auto'}];
-            tbl.ColumnFormat = [repmat({'short g'}, 1, nc), {[]}];
             rowNames = strings(1, 0);
             if size(data, 1) > 0
                 rowNames = app.pointNames(size(data, 1));
             end
+            % A list is not written on a step of a held slider: it costs time
+            % in a window, and letting go fills it.
+            if app.Held
+                app.showTraceDet(found);
+                return
+            end
+            tbl.ColumnWidth = [widths, {'auto'}];
+            tbl.ColumnFormat = [repmat({'short g'}, 1, nc), {[]}];
             if ~isequaln(tbl.Data, data) || ~isequal(string(tbl.RowName(:)), rowNames(:))
                 tbl.RowName = {};
                 tbl.Data = data;
@@ -5771,7 +5845,9 @@ classdef PhasePlane < handle
 
         function refreshControls(app)
             % Put the state of the app into the controls. Setting a Value
-            % in code does not call the callbacks.
+            % in code does not call the callbacks. All of them are written,
+            % also when a step of a held slider was interrupted.
+            app.Held = false;
             if app.modelGone()
                 return
             end
@@ -5994,7 +6070,7 @@ classdef PhasePlane < handle
             % The controls that hold values, for a step of a slider drag;
             % refreshControls does the rest of them too.
             ui = app.Ui;
-            if ~isequal(ui.ParamTable.Data.Value, app.Params)
+            if ~app.Held && ~isequal(ui.ParamTable.Data.Value, app.Params)
                 ui.ParamTable.Data.Value = app.Params;
             end
             others = app.offAxes();
@@ -6005,8 +6081,11 @@ classdef PhasePlane < handle
                     ui.SliceTable.Data.Value = values;
                 end
             end
-            app.refreshStart();
-            app.showT();
+            % A parameter moves neither a start value nor T.
+            if ~app.Held
+                app.refreshStart();
+                app.showT();
+            end
             app.followValues();
         end
 
@@ -6047,6 +6126,39 @@ classdef PhasePlane < handle
             % Last: until here the figure is deleted with the window, so an
             % error leaves none behind.
             app.Studio.keepFigure(fig);
+        end
+
+        function releaseSliders(app)
+            % What the sliders do when the mouse button goes up.
+            if ~isempty(app.Sliders) && isvalid(app.Sliders)
+                app.Sliders.letGo();
+            end
+        end
+
+        function foldColumn(app, open)
+            % The control column shows while OPEN is true. A column of no
+            % width keeps its controls in the Tab order, so it is hidden.
+            if isfield(app.Ui, "ColumnGrid") && isvalid(app.Ui.ColumnGrid)
+                app.Ui.ColumnGrid.Visible = open;
+            end
+        end
+
+        function restartNames(app)
+            % The points listed now are P1, P2, ... in their order: the end
+            % of an opening, and Reset.
+            changed = ~isequal(app.ListedNumbers, 1:numel(app.ListedNumbers));
+            app.NamedStates = zeros(0, 0);
+            app.NameNumbers = zeros(1, 0);
+            app.NamedAt = zeros(0, 1);
+            app.ListedPoints = zeros(0, 0);
+            app.ListedNumbers = zeros(1, 0);
+            % The list shown now is named at once: a zoom can come before
+            % anything draws the list again.
+            app.pointNames(0);
+            if changed
+                app.drawAuto();
+                app.fillAutoTable();
+            end
         end
 
         function note = outsideNote(app)
@@ -6361,6 +6473,41 @@ classdef PhasePlane < handle
             if ~isempty(app.Orbits) && isvalid(app.Orbits)
                 s.Orbits = app.Orbits.state();
             end
+        end
+
+        function takeValues(app, m, s)
+            % The plane stays for M, which has the equations of its model and
+            % other values. What a new plane takes from the model is taken
+            % again, and S, the editState from before, goes on top as on a
+            % new plane.
+            app.requireStudioIdle();
+            old = app.Model;
+            owned = app.OwnsModel;
+            app.Model = m;
+            app.OwnsModel = false;
+            app.Generation = app.Generation + 1;
+            app.Items = cell(1, 0);
+            app.InitialRuns = cell(1, 0);
+            app.OpeningRuns = cell(1, 0);
+            app.ColorRuns = cell(1, 0);
+            app.ColorSlots = zeros(1, 0);
+            app.OpeningSlot = 0;
+            app.SelectedIndex = 0;
+            app.First3D = struct("Index", 0, "Range", [0 0]);
+            app.Marks = uint8(0);
+            app.SessionRows = [];
+            app.Studio.setModel(m);
+            app.resetToModel();
+            app.refreshControls();
+            app.redraw();
+            % The diagram and the results of the old values go, as with a
+            % new plane.
+            app.Studio.attachRunner();
+            if owned && isvalid(old) && old ~= m
+                delete(old);
+            end
+            app.keepOpened();
+            app.takeEditState(s);
         end
 
         function takeEditState(app, s)
@@ -6713,6 +6860,9 @@ classdef PhasePlane < handle
             app.noteLineRange();
             if app.ZIndex > 0
                 app.ZWindow = app.defaultZWindow(app.ZIndex);
+                if app.First3D.Index == app.ZIndex
+                    app.ZWindow = app.First3D.Range;
+                end
             end
             app.EquilibriaOn = app.autoApplicable();
             app.refreshControls();
@@ -6732,6 +6882,7 @@ classdef PhasePlane < handle
             if ~isvalid(app)
                 return
             end
+            app.restartNames();
             app.setStatus("Reset to the model as it opened. Removed " ...
                 + counted(removed, "run", "runs") + "." + note + " " + app.Status);
         end
@@ -6749,6 +6900,8 @@ classdef PhasePlane < handle
             if isempty(app.DragFrom)
                 app.DragFrom = app.pointCount();
             end
+            app.Held = true;
+            free = onCleanup(@() app.unhold());
             app.Params(app.parameterIndex(name)) = value;
             app.Moved = [];
             app.showValues();
@@ -6767,6 +6920,12 @@ classdef PhasePlane < handle
                 text = text + " The equilibria found by click follow when you let go.";
             end
             app.setStatus(app.Status + text);
+        end
+
+        function unhold(app)
+            if isvalid(app)
+                app.Held = false;
+            end
         end
 
         function dragStart(app, name, value)
@@ -7342,7 +7501,29 @@ classdef PhasePlane < handle
                 end
                 return
             end
+            if app.turnShows() && app.overAxes(app.Axes, pixel)
+                if ~app.jobBusy()
+                    app.zoomBox(count);
+                end
+                return
+            end
             app.zoomDiagram(count, pixel);
+        end
+
+        function turnTo(app, pixel)
+            % Turn the 3D view with the pointer, now at PIXEL of the figure:
+            % to the right for the view to go round to the left, up to see it
+            % from below, as MATLAB's own rotation does.
+            if isempty(app.Turn) || app.ZIndex == 0
+                return
+            end
+            d = pixel - app.Turn.Pixel;
+            if ~app.Turn.Turned && norm(d) <= app.ClickPixels
+                return
+            end
+            app.Turn.Turned = true;
+            v = app.Turn.View - app.DegreesPerPixel * d;
+            app.Axes.View = [v(1), min(90, max(-90, v(2)))];
         end
 
         function panTo(app, pixel)
@@ -7742,37 +7923,76 @@ classdef PhasePlane < handle
             end
             % A drag whose release has not come yet ends here.
             app.endPan();
+            app.endTurn();
             % Only a plain left press starts a run: a double click sends a
             % second press, and the other buttons move the window.
             how = string(app.Figure.SelectionType);
+            if app.ZIndex > 0
+                % In the 3D view every button turns; the release decides.
+                app.startTurn(how == "normal");
+                return
+            end
             if how ~= "normal"
-                if app.ZIndex == 0 && any(how == ["alt" "extend"])
+                if any(how == ["alt" "extend"])
                     app.startPan();
                 end
                 return
             end
             cp = app.Axes.CurrentPoint;
-            if app.ZIndex > 0
-                % A press in the 3D view may start a rotation. Remember the
-                % ray and the pointer; the release decides.
-                app.Press = struct("Ray", cp, "Pixel", app.pointerPixel());
-                app.Figure.WindowButtonUpFcn = @(~, ~) app.onRelease();
-                return
-            end
             app.guard(@() app.clickAt(cp(1, 1), cp(1, 2)));
+        end
+
+        function startTurn(app, click)
+            % Follow the pointer from a press in the 3D view to the release.
+            % With CLICK true a press that stays put starts a run. MATLAB's
+            % own rotation is off while the axes hear a press.
+            fig = app.Figure;
+            app.Turn = struct("Ray", app.Axes.CurrentPoint, "Pixel", app.pointerPixel(), ...
+                "View", app.Axes.View, "Click", click, "Turned", false, ...
+                "Motion", {fig.WindowButtonMotionFcn}, "Up", {fig.WindowButtonUpFcn});
+            fig.WindowButtonMotionFcn = @(~, ~) app.turnTo(app.pointerPixel());
+            fig.WindowButtonUpFcn = @(~, ~) app.onRelease();
         end
 
         function onRelease(app)
             % The release after a press in the 3D view: a click when the
-            % pointer stayed within 4 pixels, else a rotation.
-            if isempty(app.Figure) || ~isvalid(app.Figure)
+            % pointer stayed within ClickPixels, else the view has turned.
+            if ~isvalid(app) || isempty(app.Turn) || isempty(app.Figure) || ~isvalid(app.Figure)
                 return
             end
-            app.Figure.WindowButtonUpFcn = [];
-            moved = norm(app.pointerPixel() - app.Press.Pixel);
-            if app.ZIndex > 0 && moved <= 4
-                ray = app.Press.Ray;
-                app.guard(@() app.clickRay(ray));
+            press = app.Turn;
+            app.endTurn();
+            if app.ZIndex > 0 && press.Click && ~press.Turned ...
+                    && norm(app.pointerPixel() - press.Pixel) <= app.ClickPixels
+                app.guard(@() app.clickRay(press.Ray));
+            end
+        end
+
+        function endTurn(app)
+            if isempty(app.Turn)
+                return
+            end
+            app.Figure.WindowButtonMotionFcn = app.Turn.Motion;
+            app.Figure.WindowButtonUpFcn = app.Turn.Up;
+            turned = app.Turn.Turned;
+            app.Turn = [];
+            if turned && app.ZIndex > 0
+                % The labels stand a number of pixels off their places.
+                app.placeLabels();
+            end
+        end
+
+        function zoomBox(app, count)
+            % COUNT notches of the wheel over the 3D view: the x, y and z
+            % limits grow or shrink about their middles. The limit watch
+            % takes them as the window and the z range.
+            f = app.WheelStep ^ count;
+            for name = ["XLim" "YLim" "ZLim"]
+                now = app.Axes.(name);
+                next = mean(now) + (now - mean(now)) * f;
+                if all(isfinite(next)) && next(1) < next(2)
+                    app.Axes.(name) = next;
+                end
             end
         end
 
@@ -7908,10 +8128,11 @@ classdef PhasePlane < handle
                 return
             end
             app.Figure.WindowScrollWheelFcn = '';
-            if ~isempty(app.Pan)
+            if ~isempty(app.Pan) || ~isempty(app.Turn)
                 app.Figure.WindowButtonMotionFcn = '';
                 app.Figure.WindowButtonUpFcn = '';
                 app.Pan = [];
+                app.Turn = [];
             end
         end
 
@@ -8579,6 +8800,63 @@ function place(component, row, col)
 % Put a component in a grid cell.
 component.Layout.Row = row;
 component.Layout.Column = col;
+end
+
+function [num, mem, memNum] = sameNumbers(old, oldNum, new, reserve)
+% NUM is the number in the name of each row of NEW: a row that lies near a
+% row of OLD takes its number, each other the smallest number that no row of
+% NEW has. The first column is the kind of the point, which must be equal.
+% Near is within a quarter, in every variable, of the spread of the points or
+% of the largest value of the variable where that is more.
+% With RESERVE the rows of OLD that none took keep their numbers, so that a
+% point of a window that left them out does not take one: MEM and MEMNUM are
+% the rows of NEW and, after them, those rows, at most 64, the ones that were
+% listed last. Without it MEM and MEMNUM are NEW and NUM.
+n = size(new, 1);
+num = zeros(1, n);
+if size(old, 2) ~= size(new, 2)
+    old = zeros(0, size(new, 2));
+    oldNum = zeros(1, 0);
+end
+gone = true(1, size(old, 1));
+if ~isempty(old)
+    both = [old; new];
+    scale = max(max(both, [], 1) - min(both, [], 1), max(abs(both), [], 1));
+    % A variable that is rounding residue of 0 at every point.
+    scale = max(scale, 1e-12 * max(scale));
+    scale(scale == 0) = 1;
+    D = zeros(size(old, 1), n);
+    for i = 1:size(old, 1)
+        D(i, :) = max(abs(new - old(i, :)) ./ scale, [], 2).';
+        D(i, new(:, 1) ~= old(i, 1)) = Inf;
+    end
+    while ~isempty(D)
+        [d, at] = min(D(:));
+        if ~(d <= 0.25)
+            break
+        end
+        [i, j] = ind2sub(size(D), at);
+        num(j) = oldNum(i);
+        gone(i) = false;
+        D(i, :) = Inf;
+        D(:, j) = Inf;
+    end
+end
+for j = find(num == 0)
+    k = 1;
+    while any(num == k) || (reserve && any(oldNum == k))
+        k = k + 1;
+    end
+    num(j) = k;
+end
+if ~reserve
+    gone(:) = false;
+end
+mem = [new; old(gone, :)];
+memNum = [num, oldNum(gone)];
+kept = 1:min(numel(memNum), n + 64);
+mem = mem(kept, :);
+memNum = memNum(kept);
 end
 
 function text = withoutMissed(text)

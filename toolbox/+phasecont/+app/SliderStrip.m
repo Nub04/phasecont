@@ -45,8 +45,12 @@ classdef SliderStrip < handle
         WaitBits (1,:) uint8 = zeros(1, 0, "uint8")
         % The bit Moving while a step is being computed.
         State (1,1) uint8 = 0
-        % The row whose thumb the mouse holds, 0 when none.
+        % The row whose thumb the mouse holds, 0 when none, and the last
+        % place it gave.
         Grip (1,1) double = 0
+        Gripped (1,1) double = 0
+        % Hears the mouse button go up over the window.
+        ReleaseListener = []
         % True where the narrow row has room for longer limit boxes.
         LongBoxes (1,1) logical = false
     end
@@ -88,6 +92,43 @@ classdef SliderStrip < handle
             obj.Grid.Layout.Row = row;
             obj.Grid.RowSpacing = obj.RowSpacing;
             obj.reset();
+            try
+                % A thumb let go where its drag started sends no
+                % ValueChanged. The window has this event, which is not
+                % documented.
+                obj.ReleaseListener = addlistener(plane.Figure, "WindowMouseRelease", ...
+                    @(~, ~) obj.letGo());
+            catch
+                % Without it such a drag ends at the next change of the row.
+            end
+        end
+
+        function delete(obj)
+            if ~isempty(obj.ReleaseListener)
+                delete(obj.ReleaseListener);
+            end
+        end
+
+        function letGo(obj)
+            % The mouse button went up. A drag that still holds a thumb ends
+            % here; one that sent ValueChanged holds none.
+            if isempty(obj.Grid) || ~isvalid(obj.Grid)
+                % The strip of a window that was built again.
+                delete(obj.ReleaseListener);
+                return
+            end
+            k = obj.Grip;
+            if k == 0 || k > numel(obj.Codes) || ~isvalid(obj.Plane)
+                return
+            end
+            if bitand(obj.State, obj.Moving) == 0 ...
+                    && ~isequal(obj.valueOf(obj.Codes(k)), obj.snap(k, obj.Gripped))
+                % Something else set the value since: show that one.
+                obj.Grip = 0;
+                obj.sync();
+                return
+            end
+            obj.live(@() obj.move(k, obj.Gripped, true));
         end
 
         function fit(obj, width)
@@ -102,6 +143,9 @@ classdef SliderStrip < handle
             obj.LongBoxes = long;
             for row = reshape(obj.Grid.Children, 1, [])
                 obj.setColumns(row);
+            end
+            for k = 1:numel(obj.Ui)
+                obj.fitValue(k);
             end
         end
 
@@ -389,9 +433,17 @@ classdef SliderStrip < handle
             end
             if isnan(v)
                 ui.Value.Value = [];
+                ui.Value.Tooltip = 'The value now. Type one to set it.';
             else
                 ui.Value.Value = v;
+                % A tip is not rewritten while the knob is held: each new one
+                % is drawn. It follows when the move ends.
+                if obj.Grip == 0
+                    ui.Value.Tooltip = char("The value now. Type one to set it. Now " ...
+                        + sprintf("%.15g", v) + ".");
+                end
             end
+            obj.fitValue(k);
             isParam = startsWith(code, "p:");
             ui.Diagram.Visible = isParam;
             if obj.Plane.jobBusy()
@@ -411,6 +463,37 @@ classdef SliderStrip < handle
             end
             if k == 1
                 ui.Edit.Enable = numel(obj.Codes) < obj.MaxRows;
+            end
+        end
+
+        function fitValue(obj, k)
+            % The value box of row K shows its number whole: one with an
+            % exponent takes two digits, and the box is as wide as the text
+            % needs, at about 7 pixels a character. While the mouse holds
+            % the thumb no width changes, or the thumb would move under the
+            % pointer.
+            box = obj.Ui(k).Value;
+            v = obj.Last(k);
+            format = "%11.4g";
+            if contains(sprintf("%.4g", v), "e")
+                format = "%.2g";
+            end
+            box.ValueDisplayFormat = format;
+            if obj.Grip == k
+                return
+            end
+            width = 60;
+            if obj.Narrow
+                width = 48;
+            end
+            if ~isnan(v)
+                width = max(width, 7 * strlength(strtrim(sprintf(format, v))) + 8);
+            end
+            row = box.Parent;
+            columns = row.ColumnWidth;
+            if ~isequal(columns{box.Layout.Column}, width)
+                columns{box.Layout.Column} = width;
+                row.ColumnWidth = columns;
             end
         end
 
@@ -521,6 +604,12 @@ classdef SliderStrip < handle
         function move(obj, k, v, released)
             % The thumb of row K moved to V, or was let go there.
             obj.Grip = k * ~released;
+            obj.Gripped = v;
+            obj.compute(k, obj.snap(k, v), released);
+        end
+
+        function v = snap(obj, k, v)
+            % The value that the place V of the thumb of row K stands for.
             r = obj.Ranges(k, :);
             if obj.Codes(k) == "t" && obj.Model.IsMap
                 v = max(1, round(v));
@@ -528,7 +617,6 @@ classdef SliderStrip < handle
                 v = round(v, -floor(log10((r(2) - r(1)) / 500)));
                 v = min(r(2), max(r(1), v));
             end
-            obj.compute(k, v, released);
         end
 
         function compute(obj, k, v, released)
