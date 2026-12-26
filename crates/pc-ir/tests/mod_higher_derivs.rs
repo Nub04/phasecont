@@ -63,3 +63,22 @@ fn the_first_derivative_is_the_dividend_less_the_quotient_times_the_divisor() {
         assert_eq!(r.eps.to_bits(), want.to_bits(), "x={x}");
     }
 }
+
+#[test]
+fn a_subnormal_divisor_whose_quotient_overflows_has_finite_higher_derivatives() {
+    // mod(x*x, x*1e-308/3): the quotient of x by 1e-308/3 is above the largest double.
+    // It is constant between two jumps all the same, so the second derivative is that of
+    // x*x and the third is 0.
+    for x in [1.0, 0.8, 1.15, 7.0] {
+        let v = seed2(x);
+        let r = (v * v).modulo(v * num(1.0e-308) / num(3.0));
+        assert_eq!(r.eps.eps, 2.0, "second derivative at x={x}: {r:?}");
+        let v = seed3(x);
+        let r = (v * v).modulo(v * num(1.0e-308) / num(3.0));
+        assert_eq!(r.eps.eps.eps, 0.0, "third derivative at x={x}: {r:?}");
+        // The same with a quotient that overflows over a divisor that is a normal number.
+        let v = seed2(x);
+        let r = (v * v * num(1.0e300)).modulo(v * num(1.0e-10));
+        assert_eq!(r.eps.eps, 2.0e300, "second derivative at x={x}: {r:?}");
+    }
+}
