@@ -1008,7 +1008,7 @@ classdef PhasePlane < handle
             end
             app.refreshControls();
             app.redraw();
-            msg = msg + app.tellPanels("view");
+            msg = msg + app.roleNote() + app.tellPanels("view");
             app.setStatus(msg);
             app.updateEquilibria(false);
         end
@@ -1283,7 +1283,7 @@ classdef PhasePlane < handle
             app.redraw();
             % The ensemble marks and the fit overlay were drawn in the old
             % coordinates; they are removed, as for a change of parameter.
-            msg = msg + app.tellPanels("coordinates");
+            msg = msg + app.roleNote() + app.tellPanels("coordinates");
             app.setStatus(msg);
             app.updateEquilibria(false);
             % The new view can hold none of the equilibria: say so, since an
@@ -3798,8 +3798,7 @@ classdef PhasePlane < handle
                     % The coordinates that are not plotted, so that a point
                     % such as (0, 0, 3) is not read as (0, 0) at the slice.
                     u = app.hiddenZero(pt.U(others), others);
-                    type = strjoin(app.Model.Variables(others) ...
-                    + " = " + compose("%.4g", u.'), ", ") + "; " + type;
+                    type = app.withHidden(type, others, u);
                 end
                 data{j, nc + 1} = char(type);
             end
@@ -3840,7 +3839,7 @@ classdef PhasePlane < handle
                 app.showTraceDet(found);
                 return
             end
-            tbl.ColumnWidth = [widths, {'auto'}];
+            tbl.ColumnWidth = [widths, {app.typeWidth(data, widths)}];
             tbl.ColumnFormat = [repmat({'short g'}, 1, nc), {[]}];
             if ~isequaln(tbl.Data, data) || ~isequal(string(tbl.RowName(:)), rowNames(:))
                 tbl.RowName = {};
@@ -4626,6 +4625,37 @@ classdef PhasePlane < handle
             end
         end
 
+        function text = withHidden(app, type, others, u)
+            % The text of the Type column of a point whose variables OTHERS,
+            % with values U, are not plotted. One goes first, as it did; with
+            % two or more the type goes first, so that it is not cut off.
+            values = strjoin(app.Model.Variables(others) + " = " + compose("%.4g", u(:).'), ", ");
+            if isscalar(others)
+                text = values + "; " + type;
+            else
+                text = type + "; " + values;
+            end
+        end
+
+        function width = typeWidth(app, data, widths)
+            % The width of the Type column: it stretches while the table holds
+            % its longest text, and else takes the pixels of that text, so
+            % that the table scrolls.
+            width = 'auto';
+            if isempty(data)
+                return
+            end
+            need = 12 + ceil(app.CharPixels * max(cellfun(@numel, data(:, end))));
+            at = getpixelposition(app.Ui.AutoTable);
+            room = at(3);
+            if room < 100
+                room = 240;
+            end
+            if need > room - sum([widths{:}]) - 40
+                width = need;
+            end
+        end
+
         function rows = singularRows(app, idx, nc)
             % The rows of the list for the equilibria on the singular set:
             % the radius, 0, and a dash where the angle is not defined.
@@ -4667,8 +4697,7 @@ classdef PhasePlane < handle
                 end
                 if ~isempty(others)
                     u = app.startValues(others);
-                    type = strjoin(app.Model.Variables(others) ...
-                        + " = " + compose("%.4g", u(others).'), ", ") + "; " + type;
+                    type = app.withHidden(type, others, u(others));
                 end
                 rows{j, nc + 1} = char(type);
             end
@@ -8853,12 +8882,12 @@ classdef PhasePlane < handle
             if sys == "spherical"
                 conv = app.convFromUi();
             end
-            app.guard(@() app.setCoordinates(sys, conv));
+            app.guard(@() app.takeCoordinates(sys, conv));
         end
 
         function onConvention(app)
             conv = app.convFromUi();
-            app.guard(@() app.setCoordinates(app.Coordinates, conv));
+            app.guard(@() app.takeCoordinates(app.Coordinates, conv));
         end
 
         function onGrid(app)
@@ -9404,6 +9433,82 @@ classdef PhasePlane < handle
                     + "started 1e-4 of the window size away from it.";
             end
             app.Ui.ManifoldBtn.Tooltip = char(why);
+        end
+
+        function note = roleNote(app)
+            % A sentence when a variable named as a coordinate (r, rho,
+            % theta, phi, z) stands where another one is read. Nothing is
+            % swapped.
+            note = "";
+            if app.Coordinates == "euclidean"
+                return
+            end
+            names = lower(app.Model.Variables(app.plottedIndices()));
+            roles = phasecont.internal.coordMap.roles(app.Coordinates, app.Convention);
+            roles = extractBefore(roles(:).' + " ", " ");
+            angle = 2;
+            if app.Coordinates == "spherical"
+                angle = 3;
+            end
+            vars = app.Model.Variables(app.plottedIndices());
+            wrong = strings(1, 0);
+            for k = 1:numel(names)
+                switch names(k)
+                    case {"r", "rho"}
+                        home = 1;
+                    case "theta"
+                        home = 2;
+                    case "phi"
+                        home = angle;
+                    case "z"
+                        home = 3 * (app.Coordinates == "cylindrical");
+                    otherwise
+                        home = 0;
+                end
+                if home == 0 || home == k
+                    continue
+                end
+                if any(roles(k) == ["r" "rho"])
+                    read = "the radius";
+                elseif roles(k) == "z"
+                    read = "the height";
+                elseif any(names(k) == ["r" "rho" "z"])
+                    read = "the angle";
+                else
+                    read = "the angle " + roles(k);
+                end
+                if isempty(wrong)
+                    wrong = vars(k) + " is read as " + read;
+                else
+                    wrong(end+1) = vars(k) + " as " + read; %#ok<AGROW>
+                end
+            end
+            if ~isempty(wrong)
+                note = " " + strjoin(wrong, ", ") ...
+                    + ": the x, y and z axis lists set the roles, so swap them there if that is not meant.";
+            end
+        end
+
+        function takeCoordinates(app, system, convention)
+            % setCoordinates from the list of the window: the runs that there
+            % are then set the window, as the button Fit does.
+            was = [app.Coordinates app.Convention];
+            app.setCoordinates(system, convention);
+            if isequal(was, [app.Coordinates app.Convention]) ...
+                    || ~any(cellfun(@(c) isa(c, "phasecont.Trajectory"), app.Items))
+                return
+            end
+            [w, zw] = app.fittedWindow();
+            if isempty(w)
+                return
+            end
+            said = replace(app.Status, "The view is reset to the default window.", ...
+                "The window is fitted to the runs.");
+            app.ZWindow = zw;
+            app.setWindow(w);
+            if isvalid(app)
+                app.setStatus(said);
+            end
         end
 
         function takeSlice(app, name, value)
