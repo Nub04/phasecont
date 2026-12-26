@@ -47,12 +47,17 @@ classdef EaseSetsTest < matlab.unittest.TestCase
         end
 
         function theExampleOfTheHelpRuns(testCase)
-            text = string(help("phasecont.Model.Sets"));
-            first = "m = phasecont.Model.fromSource(";
-            last = "f = m.rhs(1, p)";
-            code = extractBetween(text, first, last, Boundaries = "inclusive");
-            testCase.assertNumElements(code, 1);
-            evalc(strjoin(strtrim(splitlines(code)), newline));
+            code = testCase.helpExample();
+            evalc(code);
+            testCase.verifyEqual(eval("f"), -5);
+        end
+
+        function theExampleOfTheHelpSkipsAnEntryWithoutAValue(testCase)
+            % The blank next to "=" gives the entry the Value NaN.
+            code = testCase.helpExample();
+            testCase.assertSubstring(code, "{a=5, x=2}");
+            code = replace(code, "{a=5, x=2}", "{a=5, x=2, a = 9}");
+            evalc(code);
             testCase.verifyEqual(eval("f"), -5);
         end
 
@@ -65,6 +70,17 @@ classdef EaseSetsTest < matlab.unittest.TestCase
             save(file, "m");
             back = load(file);
             testCase.verifyEqual(back.m.Sets, m.Sets);
+        end
+    end
+
+    methods
+        function code = helpExample(testCase)
+            text = string(help("phasecont.Model.Sets"));
+            first = "m = phasecont.Model.fromSource(";
+            last = "f = m.rhs(1, p)";
+            code = extractBetween(text, first, last, Boundaries = "inclusive");
+            testCase.assertNumElements(code, 1);
+            code = strjoin(strtrim(splitlines(code)), newline);
         end
     end
 end

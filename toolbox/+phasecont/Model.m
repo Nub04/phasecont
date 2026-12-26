@@ -95,7 +95,8 @@ classdef Model < handle
         %   v = m.Sets(1).Values
         %   p = m.ParameterValues;
         %   [isPar, k] = ismember(v.Name, m.Parameters);
-        %   p(k(isPar)) = v.Value(isPar);
+        %   use = isPar & ~isnan(v.Value);
+        %   p(k(use)) = v.Value(use);
         %   f = m.rhs(1, p)
         Sets (1,:) struct = struct("Name", cell(1, 0), "Values", cell(1, 0))
     end
