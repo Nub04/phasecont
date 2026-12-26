@@ -402,6 +402,8 @@ classdef PhasePlane < handle
         % The trajectories of the opening picture: they are not counted when
         % the app says how many runs it removed.
         OpeningRuns (1,:) cell = cell(1, 0)
+        % The runs of the last click, Run or Fill, which Continue goes on.
+        LastRuns (1,:) cell = cell(1, 0)
         % The runs drawn so far and the place of each in the color order of
         % the axes, which it keeps over every redraw.
         ColorRuns (1,:) cell = cell(1, 0)
@@ -526,6 +528,9 @@ classdef PhasePlane < handle
         % A click this many pixels or less from the center of a marked
         % equilibrium picks it.
         PickPixels = 8
+        % The width of Run and of Continue in the start row.
+        RunWidth = 44
+        ContinueWidth = 62
         % Bits that say what a run of Items was.
         OpeningBit = uint8(1)
         InitialBit = uint8(2)
@@ -1302,6 +1307,7 @@ classdef PhasePlane < handle
             app.Generation = app.Generation + 1;
             app.Items = cell(1, 0);
             app.OpeningRuns = cell(1, 0);
+            app.forgetRuns();
             app.Marks = bitand(app.Marks, bitcmp(bitor(app.PendingBit, app.DroppedBit)));
             app.redrawItems();
             note = app.tellPanels("clear");
@@ -1619,6 +1625,7 @@ classdef PhasePlane < handle
             % axes, view, T and the notes.
             m = app.Model;
             n = numel(m.Variables);
+            app.forgetRuns();
             notes = strings(0, 1);
             o = m.Options;
             app.Last3D = [];
@@ -2003,6 +2010,7 @@ classdef PhasePlane < handle
             if ~isfield(app.Ui, "ColorLine") || ~isvalid(app.Ui.ColorLine)
                 return
             end
+            app.updateRunButtons();
             app.Ui.ColorLine.Text = char(strjoin(app.colorParts(), " &nbsp; "));
             tip = regexprep(strjoin(app.colorParts(), "   "), ...
                 ["<[^>]*>" "&nbsp;" "&#\d+;"], ["" " " ""]);
@@ -2483,6 +2491,7 @@ classdef PhasePlane < handle
                 msg = sprintf("Integrated from %s over |t| up to %.4g.", app.coordText(x0, "%.4g"), T);
             end
             stops = strings(1, 0);
+            app.LastRuns = num2cell(tr);
             for k = 1:numel(tr)
                 app.Items{end+1} = tr(k);
                 app.drawItem(tr(k));
@@ -2609,6 +2618,7 @@ classdef PhasePlane < handle
                 tr = tr([]);
                 return
             end
+            app.LastRuns = {tr};
             app.Items{end+1} = tr;
             app.drawItem(tr);
             if app.View == "cobweb"
@@ -2800,6 +2810,7 @@ classdef PhasePlane < handle
             removed = nnz(isRun);
             app.Items = app.Items(~isRun);
             app.Generation = app.Generation + 1;
+            app.forgetRuns();
         end
 
         function text = describeLoaded(app)
@@ -5553,6 +5564,13 @@ classdef PhasePlane < handle
             ui.ConvLab = uilabel(left, Text = "Spherical");
             place(ui.ConvLab, 15, 1);
             place(ui.ConvDrop, 15, 2);
+            % Continue while the start row has no room for it.
+            keep = uigridlayout(left, [1 2], Padding = [0 0 0 0]);
+            keep.ColumnSpacing = 4;
+            keep.RowHeight = {"1x"};
+            place(keep, 12, [1 2]);
+            ui.KeepRow = keep;
+            left.RowHeight{12} = 22;
             ui.AutoBox = uicheckbox(left, Text = "Find equilibria", Tag = "pc-auto-box", ...
                 ValueChangedFcn = @(~, ~) app.onAutoBox());
             place(ui.AutoBox, 16, [1 2]);
@@ -5739,9 +5757,19 @@ classdef PhasePlane < handle
                     ValueChangedFcn = @(src, ~) app.onStartEdited(src));
                 place(ui.StartField(k), 1, 2 * k + 1);
             end
-            ui.Run = uibutton(row, Text = "Run", Tag = "pc-run-initial", ...
+            % Run and, where the row has room, Continue beside it (fitStart).
+            runs = uigridlayout(row, [1 2], Padding = [0 0 0 0]);
+            place(runs, 1, 8);
+            runs.RowHeight = {"1x"};
+            runs.ColumnWidth = {app.RunWidth, app.ContinueWidth};
+            runs.ColumnSpacing = 3;
+            ui.Run = uibutton(runs, Text = "Run", Tag = "pc-run-initial", ...
                 ButtonPushedFcn = @(~, ~) app.onRunInitial());
-            place(ui.Run, 1, 8);
+            place(ui.Run, 1, 1);
+            ui.Continue = uibutton(runs, Text = "Continue", Tag = "pc-btn-continue", ...
+                ButtonPushedFcn = @(~, ~) app.guard(@() app.continueRuns()));
+            place(ui.Continue, 1, 2);
+            ui.RunGroup = runs;
             group = uigridlayout(row, [1 5], Padding = [0 0 0 0]);
             place(group, 1, 9);
             group.RowHeight = {"1x"};
@@ -5779,7 +5807,7 @@ classdef PhasePlane < handle
                 open = setdiff(open, idx, "stable");
                 idx = [idx, open(1:min(numel(open), 3 - numel(idx)))];
             end
-            widths = {"fit", 0, 0, 0, 0, 0, 0, 44, ui.StartRow.ColumnWidth{9}};
+            widths = {"fit", 0, 0, 0, 0, 0, 0, ui.StartRow.ColumnWidth{8}, ui.StartRow.ColumnWidth{9}};
             for k = 1:3
                 on = k <= numel(idx);
                 ui.StartLabel(k).Visible = on;
@@ -5835,7 +5863,7 @@ classdef PhasePlane < handle
             group = 12 + 54 + mark + 30 + 30 + 4 * ui.TGroup.ColumnSpacing;
             % "Start" and Run, a label and a field per variable, T, and the
             % gaps between the nine columns.
-            need = 32 + 44 + group + 8 * ui.StartRow.ColumnSpacing;
+            need = 32 + app.RunWidth + group + 8 * ui.StartRow.ColumnSpacing;
             fields = ui.StartRow.ColumnWidth;
             for k = 1:3
                 name = ui.StartField(k).UserData;
@@ -5845,6 +5873,12 @@ classdef PhasePlane < handle
             end
             strip = ui.Strip;
             own = need > app.Studio.plotWidth();
+            % Continue stands beside Run when that moves T nowhere; else it
+            % is in the settings column (More).
+            more = app.ContinueWidth + ui.RunGroup.ColumnSpacing;
+            beside = need - group * own + more <= app.Studio.plotWidth();
+            app.placeContinue(beside);
+            run = app.RunWidth + more * beside;
             if own && ui.TGroup.Parent ~= strip
                 strip.RowHeight = {26, 26};
                 ui.TGroup.Parent = strip;
@@ -5860,7 +5894,7 @@ classdef PhasePlane < handle
             shown = find(arrayfun(@(f) ~isempty(f.UserData) && f.UserData ~= "", ui.StartField));
             if ~isempty(shown)
                 names = arrayfun(@(l) ceil(strlength(l.Text) * app.CharPixels), ui.StartLabel(shown));
-                room = app.Studio.plotWidth() - 76 - group * ~own ...
+                room = app.Studio.plotWidth() - 32 - run - group * ~own ...
                     - 8 * ui.StartRow.ColumnSpacing - sum([widths{2 * shown + 1}]) - 4 * numel(shown);
                 if sum(names) > room
                     widths(2 * shown) = {max(24, floor(room / numel(shown)))};
@@ -5868,6 +5902,7 @@ classdef PhasePlane < handle
                     widths(2 * shown) = {"fit"};
                 end
             end
+            widths{8} = run;
             widths{9} = group * ~own;
             ui.StartRow.ColumnWidth = widths;
             app.Studio.setStripHeight(gridHeight(strip));
@@ -6221,6 +6256,111 @@ classdef PhasePlane < handle
             app.selectPoint(k);
             app.setStatus(app.Status + sprintf(" To start a run, click more than %d px from the point.", ...
                 app.PickPixels));
+        end
+
+        % ---- Continue ----
+
+        function why = noContinue(app)
+            % Why the button Continue cannot work now, or "".
+            why = "";
+            if app.Model.IsDelay
+                why = "A delay model starts runs in the Run tab.";
+                return
+            end
+            list = app.continuable();
+            if isempty(list)
+                why = "Nothing to continue: start a run first.";
+                return
+            end
+            ended = cellfun(@(c) c.Stop == "End", list);
+            if ~any(ended)
+                run = list{end};
+                why = sprintf("The last run stopped early at %s = %.4g", app.timeName(), run.T(end));
+                if run.Stop == "MaxSteps"
+                    why = why + ": it reached Max steps = " + app.stepLimit() ...
+                        + ". Raise Max steps under More first.";
+                else
+                    why = why + " (" + run.Stop + "), so it has no end to go on from.";
+                end
+            end
+        end
+
+        function continueRuns(app)
+            % The runs of the last click, Run or Fill go on for another T (N
+            % iterates on a map), each in its own direction. The run is
+            % computed again from its own start over the longer time, so it
+            % stays one run: its earlier part is the same but for the last
+            % step. A run that stopped early is left as it is.
+            app.requireStudioIdle();
+            why = app.noContinue();
+            if why ~= ""
+                error("phasecont:app:noContinue", "%s", why);
+            end
+            T = app.runTime();
+            if isempty(T)
+                error("phasecont:app:missingTime", "Enter the integration length T first.");
+            end
+            list = app.continuable();
+            ended = cellfun(@(c) c.Stop == "End", list);
+            left = nnz(~ended);
+            list = list(ended);
+            mine = app.Generation;
+            m = app.Model;
+            p = app.Params;
+            new = cell(size(list));
+            ws = [warning("off", "phasecont:simulate:stoppedEarly"), ...
+                warning("off", "phasecont:simulate:ignoredOption")];
+            restore = onCleanup(@() warning(ws));
+            limit = app.stepArgs();
+            for k = 1:numel(list)
+                old = list{k};
+                if m.IsMap
+                    span = [old.TSpan(1), old.TSpan(2) + T];
+                    if diff(span) > app.MaxIterates
+                        error("phasecont:app:noContinue", ...
+                            "A run has at most %d iterates. Press Clear and start from the end.", app.MaxIterates);
+                    end
+                    new{k} = phasecont.simulate(m, old.X0, span, Params = old.P);
+                else
+                    len = abs(diff(old.TSpan)) + T;
+                    span = old.TSpan(1) + [0, sign(diff(old.TSpan)) * len];
+                    new{k} = phasecont.simulate(m, old.X0, span, limit{:}, ...
+                        Params = old.P, Hmax = app.largestStep(T));
+                end
+                if isvalid(app) && ~isempty(app.ClickHook)
+                    app.ClickHook();
+                end
+                if ~isvalid(app) || app.overtaken(mine, m, p)
+                    return
+                end
+                if abs(new{k}.T(end) - old.T(1)) < abs(old.T(end) - old.T(1))
+                    error("phasecont:app:noContinue", ...
+                        "The longer run does not get as far as the one there is: raise Max steps under More.");
+                end
+            end
+            ends = zeros(1, numel(list));
+            stops = "";
+            for k = 1:numel(list)
+                at = find(cellfun(@(c) holds(list(k), c), app.Items), 1);
+                app.Items{at} = new{k};
+                app.replaceInitial(list{k}, new{k});
+                ends(k) = new{k}.T(end);
+                if new{k}.Stop ~= "End"
+                    stops = sprintf(" Stopped early at %s = %.4g (%s)", app.timeName(), ...
+                        new{k}.T(end), new{k}.Stop) + app.stopReason(new{k});
+                end
+            end
+            app.redrawItems();
+            ends = unique(round(ends, 10), "stable");
+            if numel(ends) > 4
+                ends = ends(1:4);
+            end
+            text = "Continued " + counted(numel(list), "run", "runs") + " to " ...
+                + strjoin(app.timeName() + " = " + compose("%.6g", ends), " and ") + ".";
+            if left > 0
+                text = text + " " + counted(left, "run that had", "runs that had") + " stopped early stayed.";
+            end
+            app.setStatus(text + stops);
         end
 
         function releaseSliders(app)
@@ -6895,6 +7035,7 @@ classdef PhasePlane < handle
                 end
             end
             app.Items = [app.Items, runs];
+            app.LastRuns = runs;
             for k = 1:numel(runs)
                 app.drawItemBody(runs{k});
             end
@@ -6945,6 +7086,7 @@ classdef PhasePlane < handle
             app.OpeningRuns = cell(1, 0);
             app.ColorRuns = cell(1, 0);
             app.ColorSlots = zeros(1, 0);
+            app.forgetRuns();
             app.Axes.ColorOrderIndex = slot;
             app.Generation = app.Generation + 1;
             if isequal([app.XIndex app.YIndex], o.Pair) && app.Coordinates == o.Coordinates
@@ -8506,8 +8648,13 @@ classdef PhasePlane < handle
         end
 
         function replaceInitial(app, old, new)
-            % The records of the runs from the start values, and of the colors,
-            % follow a rerun.
+            % The records of the runs from the start values, of the colors and
+            % of the last runs follow a rerun.
+            for j = 1:numel(app.LastRuns)
+                if app.LastRuns{j} == old
+                    app.LastRuns{j} = new;
+                end
+            end
             for j = 1:numel(app.ColorRuns)
                 if app.ColorRuns{j} == old
                     app.ColorRuns{j} = new;
@@ -8737,6 +8884,68 @@ classdef PhasePlane < handle
             end
         end
 
+        function forgetRuns(app)
+            % What is noted of runs that are gone.
+            app.LastRuns = cell(1, 0);
+        end
+
+        function list = continuable(app)
+            % The runs that Continue goes on: those of the last click, Run or
+            % Fill that are still there, else the last run.
+            here = @(c) holds(app.Items, c);
+            list = app.LastRuns(cellfun(here, app.LastRuns));
+            if isempty(list)
+                for k = numel(app.Items):-1:1
+                    c = app.Items{k};
+                    if isa(c, "phasecont.Trajectory")
+                        list = {c};
+                        return
+                    end
+                end
+            end
+        end
+
+        function name = timeName(app)
+            name = "t";
+            if app.Model.IsMap
+                name = "n";
+            end
+        end
+
+        function placeContinue(app, beside)
+            % Continue stands beside Run, or in the settings column.
+            ui = app.Ui;
+            if beside && ui.Continue.Parent ~= ui.RunGroup
+                ui.Continue.Parent = ui.RunGroup;
+                place(ui.Continue, 1, 2);
+            elseif ~beside && ui.Continue.Parent ~= ui.KeepRow
+                ui.Continue.Parent = ui.KeepRow;
+                place(ui.Continue, 1, 2);
+            end
+            width = 0;
+            if beside
+                width = app.ContinueWidth;
+            end
+            ui.RunGroup.ColumnWidth = {app.RunWidth, width};
+        end
+
+        function updateRunButtons(app)
+            % Continue is greyed where it cannot work, and says why.
+            if ~isfield(app.Ui, "Continue") || ~isvalid(app.Ui.Continue) || app.jobBusy()
+                return
+            end
+            why = app.noContinue();
+            app.Ui.Continue.Enable = why == "";
+            if why == ""
+                what = "T";
+                if app.Model.IsMap
+                    what = "N";
+                end
+                why = "Go on from the end of the last run for another " + what + ".";
+            end
+            app.Ui.Continue.Tooltip = char(why);
+        end
+
         function takeSlice(app, name, value)
             % A cell of the slice table.
             if ~(isnumeric(value) && isreal(value) && isscalar(value) && isfinite(value))
@@ -8853,7 +9062,8 @@ end
 
 function tf = holds(list, item)
 % True when ITEM, a run of the plane, is one of the trajectories of LIST.
-tf = isa(item, "phasecont.Trajectory") && any(cellfun(@(c) c == item, list));
+tf = isa(item, "phasecont.Trajectory") ...
+    && any(cellfun(@(c) isa(c, "phasecont.Trajectory") && c == item, list));
 end
 
 function at = runAt(list, run)
