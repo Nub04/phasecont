@@ -5897,7 +5897,6 @@ classdef PhasePlane < handle
             % The pop-out of the plane as a figure that stays when the
             % window closes (phasecont.phasePortrait).
             fig = app.popOut();
-            app.Studio.keepFigure(fig);
             % A run draws all its rows again, thinned for this figure:
             % the copy holds only the rows the window drew.
             from = findobj(app.Axes, "Tag", "pc-trajectory");
@@ -5909,6 +5908,9 @@ classdef PhasePlane < handle
                     phasecont.internal.drawThin(to(k), full{:});
                 end
             end
+            % Last: until here the figure is deleted with the window, so an
+            % error leaves none behind.
+            app.Studio.keepFigure(fig);
         end
 
         function note = outsideNote(app)

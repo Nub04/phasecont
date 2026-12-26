@@ -32,6 +32,9 @@ function fig = phasePortrait(m, options)
 %                            no direction field)
 %     map with 1 variable    the cobweb plot
 %     model that uses t      the runs only, so Start and T are needed
+%   The equilibria that are marked are those of the whole model. With 3 or
+%   more variables they need not lie where the drawn nullclines cross.
+%
 %   A delay model has no phase portrait here.
 %
 %   Other parameter values go through the model, for example
