@@ -519,7 +519,7 @@ pub fn definition(
 }
 
 /// The name of the model at `pos` with every place it stands.
-fn target_at(a: &Analysis, file: FileId, pos: Position) -> Result<Target, NoTarget> {
+pub(crate) fn target_at(a: &Analysis, file: FileId, pos: Position) -> Result<Target, NoTarget> {
     let (text, start, end) = name_at(a, file, pos).ok_or(NoTarget::Nothing)?;
     refs::target(&a.loaded, file, start, &text[start..end])
 }

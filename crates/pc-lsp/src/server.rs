@@ -24,8 +24,9 @@ use lsp_types::{
     DidCloseTextDocumentParams, DidOpenTextDocumentParams, DocumentLinkOptions, DocumentLinkParams,
     DocumentSymbolParams, DocumentSymbolResponse, FileChangeType, GotoDefinitionParams,
     GotoDefinitionResponse, HoverParams, HoverProviderCapability, NumberOrString, OneOf,
-    PublishDiagnosticsParams, ReferenceParams, ServerCapabilities, TextDocumentContentChangeEvent,
-    TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, Uri,
+    PrepareRenameResponse, PublishDiagnosticsParams, ReferenceParams, RenameOptions, RenameParams,
+    ServerCapabilities, TextDocumentContentChangeEvent, TextDocumentPositionParams,
+    TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, Uri, WorkspaceEdit,
     WorkspaceFoldersServerCapabilities, WorkspaceServerCapabilities,
 };
 use pc_ode::{Code, FileId};
@@ -37,6 +38,7 @@ use crate::diagnostics::to_lsp;
 use crate::features;
 use crate::guard::guarded;
 use crate::overlay::{Overlay, normalize_path};
+use crate::rename;
 use crate::uri::{path_from_uri, uri_from_path};
 
 /// How a session ended.
@@ -82,6 +84,10 @@ pub fn capabilities() -> ServerCapabilities {
         }),
         definition_provider: Some(OneOf::Left(true)),
         references_provider: Some(OneOf::Left(true)),
+        rename_provider: Some(OneOf::Right(RenameOptions {
+            prepare_provider: Some(true),
+            work_done_progress_options: Default::default(),
+        })),
         document_link_provider: Some(DocumentLinkOptions {
             resolve_provider: Some(false),
             work_done_progress_options: Default::default(),
@@ -147,8 +153,17 @@ fn handshake(conn: &Connection, state: &mut State) -> Result<bool, String> {
         match message {
             Message::Request(request) if request.method == "initialize" => {
                 state.initialize(&request.params);
+                let mut capabilities = capabilities();
+                // LSP 3.17: the options of rename are only for a client that says it
+                // can prepare one.
+                let prepares = request
+                    .params
+                    .pointer("/capabilities/textDocument/rename/prepareSupport");
+                if prepares != Some(&Value::Bool(true)) {
+                    capabilities.rename_provider = Some(OneOf::Left(true));
+                }
                 let result = json!({
-                    "capabilities": capabilities(),
+                    "capabilities": capabilities,
                     "serverInfo": { "name": "pc-lsp", "version": env!("CARGO_PKG_VERSION") },
                 });
                 return send(
@@ -686,6 +701,50 @@ impl State {
         Some((analysis, file))
     }
 
+    /// What a rename in `uri` works on, or why there can be none.
+    fn renaming(&self, uri: &Uri) -> Result<rename::Request<'_>, String> {
+        let (model, file) = self
+            .model_of(uri)
+            .ok_or_else(|| "this file is not open".to_string())?;
+        let top = model.map.name(model.top);
+        let dir = self
+            .names
+            .get(top)
+            .and_then(|uri| self.docs.get(uri))
+            .and_then(|doc| doc.dir.as_deref());
+        Ok(rename::Request {
+            model,
+            file,
+            dir,
+            overlay: &self.overlay,
+            others: self
+                .analyses
+                .values()
+                .filter(|a| !std::ptr::eq(*a, model))
+                .collect(),
+            same: same_file,
+        })
+    }
+
+    fn workspace_edit(&self, edits: rename::Edits) -> Result<WorkspaceEdit, String> {
+        let changes = edits
+            .into_iter()
+            .map(|(name, edits)| {
+                let uri = self
+                    .names
+                    .get(&name)
+                    .cloned()
+                    .or_else(|| uri_from_path(&name))
+                    .ok_or_else(|| format!("{name} has no file to write to"))?;
+                Ok((uri, edits))
+            })
+            .collect::<Result<HashMap<_, _>, String>>()?;
+        Ok(WorkspaceEdit {
+            changes: Some(changes),
+            ..WorkspaceEdit::default()
+        })
+    }
+
     fn answer(&self, method: &str, params: Value) -> Result<Value, Failure> {
         macro_rules! params {
             ($ty:ty) => {
@@ -739,6 +798,24 @@ impl State {
                     })
                     .unwrap_or_default();
                 value!(locations)
+            }
+            "textDocument/prepareRename" => {
+                let p = params!(TextDocumentPositionParams);
+                let (range, placeholder) = self
+                    .renaming(&p.text_document.uri)
+                    .and_then(|r| r.prepare(p.position))
+                    .map_err(|why| (ErrorCode::RequestFailed, why))?;
+                value!(PrepareRenameResponse::RangeWithPlaceholder { range, placeholder })
+            }
+            "textDocument/rename" => {
+                let p = params!(RenameParams);
+                let at = p.text_document_position;
+                let edits = self
+                    .renaming(&at.text_document.uri)
+                    .and_then(|r| r.edits(at.position, &p.new_name))
+                    .and_then(|edits| self.workspace_edit(edits))
+                    .map_err(|why| (ErrorCode::RequestFailed, why))?;
+                value!(edits)
             }
             "textDocument/documentLink" => {
                 let p = params!(DocumentLinkParams);

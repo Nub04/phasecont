@@ -13,6 +13,7 @@ pub mod diagnostics;
 pub mod features;
 pub mod guard;
 pub mod overlay;
+mod rename;
 pub mod server;
 pub mod transport;
 pub mod uri;

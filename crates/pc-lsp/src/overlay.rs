@@ -29,6 +29,11 @@ impl Overlay {
         Overlay::default()
     }
 
+    /// The text of the open buffer of the file `name`, which is normalized.
+    pub(crate) fn buffer(&self, name: &str) -> Option<&str> {
+        self.buffers.get(name).map(String::as_str)
+    }
+
     /// Replaces the workspace folders.
     pub fn set_roots(&mut self, roots: impl IntoIterator<Item = String>) {
         self.roots = roots.into_iter().map(|r| normalize_path(&r)).collect();

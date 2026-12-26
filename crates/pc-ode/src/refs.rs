@@ -6,12 +6,16 @@
 //! of those files is not searched: a name is found where the syntax tree has
 //! it, and in the `set` and `@` values that name a variable.
 
+use std::collections::HashSet;
+
 use crate::Expanded;
-use crate::ast::{Expr, Ident, MarkovLine, Model, RawAssign, StmtKind, Value};
+use crate::ast::{Expr, Ident, MarkovLine, Model, RawAssign, StmtKind, Unsupported, Value};
 use crate::builtins::{builtin, yields_to_model};
-use crate::check::{ModelInfo, SymbolKind, arg_number};
+use crate::check::{ModelInfo, SymbolKind, arg_number, reserved_reason};
+use crate::diag::{Diagnostic, Severity};
+use crate::lexer::{TokenKind, lex, lex_file};
 use crate::options::is_known_option;
-use crate::span::{FileId, Span};
+use crate::span::{FileId, SourceMap, Span};
 
 /// What a name is in the place where it stands. A set of roles is the bits
 /// `1 << role`.
@@ -408,4 +412,275 @@ pub fn target(
         function,
         others,
     })
+}
+
+/// `line 3`, or `line 3 of params.inc` for a file other than the model's own.
+fn line_of(map: &SourceMap, span: Span) -> String {
+    let (line, _) = map.line_col(span);
+    if span.file.0 == 0 {
+        format!("line {line}")
+    } else {
+        let name = map.name(span.file);
+        let short = name.rsplit(['/', '\\']).next().unwrap_or(name);
+        format!("line {line} of {short}")
+    }
+}
+
+fn first_error(model: &Expanded) -> Option<&Diagnostic> {
+    model
+        .diagnostics
+        .iter()
+        .find(|d| d.severity == Severity::Error)
+}
+
+/// Why `new` cannot be the name of anything, or `None` when it can.
+fn refused_name(new: &str) -> Option<String> {
+    let (tokens, _) = lex(FileId(0), new);
+    let whole = tokens.len() == 2
+        && tokens[0].kind == TokenKind::Name
+        && tokens[0].span.start() == 0
+        && tokens[0].span.end() == new.len();
+    if !whole {
+        return Some(format!(
+            "`{new}` is not a name: a name starts with a letter and holds letters, digits, \
+             `_` and `.`"
+        ));
+    }
+    let key = new.to_ascii_lowercase();
+    if builtin(&key).is_some() {
+        return Some(format!(
+            "`{new}` is a builtin function; choose another name"
+        ));
+    }
+    reserved_reason(&key).map(|why| format!("`{new}` {why}; choose another name"))
+}
+
+/// The statement of `span`'s file that holds it.
+fn within(outer: Span, inner: Span) -> bool {
+    outer.file == inner.file && outer.start() <= inner.start() && inner.end() <= outer.end()
+}
+
+/// Every name token of the files of `map` whose lower-case spelling is `key`,
+/// with the token before and after it. Comments are tokens of their own, so
+/// their words are not among them.
+fn tokens_of<'a>(map: &'a SourceMap, key: &'a str) -> impl Iterator<Item = Spelled> + 'a {
+    (0..map.file_count() as u32)
+        .map(FileId)
+        .flat_map(move |file| {
+            let text = map.text(file);
+            let (tokens, _) = lex_file(file, text, file.0 == 0);
+            let found: Vec<Spelled> = tokens
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| {
+                    t.kind == TokenKind::Name
+                        && text[t.span.start()..t.span.end()].eq_ignore_ascii_case(key)
+                })
+                .map(|(i, t)| Spelled {
+                    span: t.span,
+                    after_bracket: i > 0 && tokens[i - 1].kind == TokenKind::LBracket,
+                    // A word, then a blank and a value, as after `par` or `aux`.
+                    word_and_blank: tokens.get(i + 1).is_some_and(|next| {
+                        next.preceded_by_blank
+                            && !matches!(
+                                next.kind,
+                                TokenKind::Eq
+                                    | TokenKind::Quote
+                                    | TokenKind::LParen
+                                    | TokenKind::LBracket
+                                    | TokenKind::Slash
+                            )
+                    }),
+                })
+                .collect();
+            found
+        })
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Spelled {
+    span: Span,
+    /// The index of an array, as `j` in `x[j]`.
+    after_bracket: bool,
+    word_and_blank: bool,
+}
+
+/// The places to write `new` at, to rename `target`. The model must load
+/// without errors. Every place must read as the old name, and every other
+/// spelling of the old name in the files must surely mean something else;
+/// otherwise the message says which line stands in the way. [`check_renamed`]
+/// checks the edited model.
+pub fn rename(
+    model: &Expanded,
+    map: &SourceMap,
+    target: &Target,
+    new: &str,
+) -> Result<Vec<Span>, String> {
+    can_rename(model, map, target)?;
+    if let Some(why) = refused_name(new) {
+        return Err(why);
+    }
+    // The statement of the function, for one of its parameters.
+    let scope = target.function.map(|i| model.expanded.statements[i].span);
+    let in_scope = |span: Span| scope.is_none_or(|s| within(s, span));
+    let new_key = new.to_ascii_lowercase();
+    if new_key != target.key {
+        if let Some(symbol) = model.info.symbol(&new_key) {
+            return Err(format!(
+                "`{new}` is already a name of this model, declared on {}",
+                line_of(map, symbol.name.span)
+            ));
+        }
+        let used = tokens_of(map, &new_key).find(|t| !t.after_bracket && in_scope(t.span));
+        if let Some(t) = used {
+            return Err(format!(
+                "`{new}` is used already on {}; choose another name",
+                line_of(map, t.span)
+            ));
+        }
+    }
+    let mut spans: Vec<Span> = target.places.iter().map(|p| p.span).collect();
+    spans.dedup();
+    Ok(spans)
+}
+
+/// Fails when `target` cannot be renamed to any name.
+pub fn can_rename(model: &Expanded, map: &SourceMap, target: &Target) -> Result<(), String> {
+    let key = &target.key;
+    if let Some(error) = first_error(model) {
+        return Err(format!(
+            "a rename needs a model that loads; fix the error on {} first",
+            line_of(map, error.span)
+        ));
+    }
+    if target.array {
+        return Err(format!(
+            "`{key}` is made by an array line, so it cannot be renamed; change that line by hand"
+        ));
+    }
+    if let Some(p) = target
+        .places
+        .iter()
+        .find(|p| !map.text(p.span.file)[p.span.start()..p.span.end()].eq_ignore_ascii_case(key))
+    {
+        let written = &map.text(p.span.file)[p.span.start()..p.span.end()];
+        return Err(format!(
+            "{} writes `{key}` as `{written}`, so it cannot be renamed; change the array line \
+             by hand",
+            line_of(map, p.span)
+        ));
+    }
+    let statements: HashSet<(u32, usize)> = model
+        .expanded
+        .statements
+        .iter()
+        .map(|s| (s.span.file.0, s.span.start()))
+        .collect();
+    let mut comments = Vec::new();
+    let mut done = Vec::new();
+    for s in &model.expanded.statements {
+        match s.kind {
+            StmtKind::Unsupported {
+                family: Unsupported::ActiveComment,
+                ..
+            } => comments.push(s.span),
+            StmtKind::Done => done.push(s.span),
+            _ => {}
+        }
+    }
+    let known: HashSet<(u32, usize)> = target
+        .places
+        .iter()
+        .map(|p| p.span)
+        .chain(target.others.iter().copied())
+        .map(|s| (s.file.0, s.start()))
+        .collect();
+    let scope = target.function.map(|i| model.expanded.statements[i].span);
+    for t in tokens_of(map, key) {
+        let (file, start) = (t.span.file, t.span.start());
+        if scope.is_some_and(|s| !within(s, t.span)) || known.contains(&(file.0, start)) {
+            continue;
+        }
+        if t.after_bracket || done.iter().any(|d| d.file == file && d.end() <= start) {
+            continue;
+        }
+        if let Some(c) = comments.iter().find(|c| within(**c, t.span)) {
+            // XPPAUT runs the text between braces of an active comment.
+            let before = &map.text(file)[c.start()..start];
+            if before.rfind('{') <= before.rfind('}') {
+                continue;
+            }
+        } else if t.word_and_blank && statements.contains(&(file.0, start)) {
+            // A keyword such as `par`, not the name.
+            continue;
+        }
+        return Err(format!(
+            "{} also holds `{key}`, in text where PhaseCont cannot say what it means; change \
+             the name by hand",
+            line_of(map, t.span)
+        ));
+    }
+    Ok(())
+}
+
+/// `model` with every name `from` written as `to`, in lower case.
+fn respelled(model: &Model, from: &[&str], to: &str) -> Model {
+    let hit = |key: &str| from.contains(&key);
+    let name = |id: &mut Ident| {
+        if hit(id.key()) {
+            id.set_name(to, to);
+        }
+    };
+    let value = |option: &mut RawAssign| {
+        if hit(&option.value.to_ascii_lowercase()) {
+            option.value = to.to_string();
+        }
+    };
+    let mut out = model.strip_spans();
+    for stmt in &mut out.statements {
+        crate::expand::visit(&mut stmt.kind, &mut |slot| {
+            if let crate::expand::Slot::Name(id) = slot {
+                name(id);
+            }
+        });
+        // What the walk of the array pass leaves alone.
+        match &mut stmt.kind {
+            StmtKind::Function { name: id, .. } => name(id),
+            StmtKind::Only { names } => names.iter_mut().for_each(name),
+            StmtKind::Options { entries } | StmtKind::Set { entries, .. } => {
+                entries.iter_mut().for_each(value)
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Checks the model `new`, loaded from the edited files, against `old`: it
+/// must load without errors from the same files, and be `old` with the name
+/// `key` written as `name` and nothing else changed.
+pub fn check_renamed(
+    old: &Expanded,
+    new: &Expanded,
+    new_map: &SourceMap,
+    key: &str,
+    name: &str,
+) -> Result<(), String> {
+    if let Some(error) = first_error(new) {
+        return Err(format!(
+            "the model would not load after this rename ({} on {}), so nothing is changed",
+            error.message,
+            line_of(new_map, error.span)
+        ));
+    }
+    let new_key = name.to_ascii_lowercase();
+    let before = respelled(&old.expanded, &[key], key);
+    let after = respelled(&new.expanded, &[key, &new_key], key);
+    if before != after {
+        return Err(
+            "the model would mean something else after this rename, so nothing is changed"
+                .to_string(),
+        );
+    }
+    Ok(())
 }

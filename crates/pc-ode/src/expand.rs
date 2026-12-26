@@ -124,7 +124,7 @@ pub(crate) fn expand_fed(
 }
 
 /// One place in a statement where an index form can appear.
-enum Slot<'a> {
+pub(crate) enum Slot<'a> {
     /// A name, declared or used.
     Name(&'a mut Ident),
     /// An expression that may be a bare index form.
@@ -139,7 +139,7 @@ enum Slot<'a> {
 /// Calls `f` on every name, value and expression node of `kind`, in source
 /// order. The name of a function is skipped; the
 /// caller handles it.
-fn visit(kind: &mut StmtKind, f: &mut dyn FnMut(Slot)) {
+pub(crate) fn visit(kind: &mut StmtKind, f: &mut dyn FnMut(Slot)) {
     match kind {
         StmtKind::Ode { name, rhs, .. }
         | StmtKind::Map { name, rhs }
