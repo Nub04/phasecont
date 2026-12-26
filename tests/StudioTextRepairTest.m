@@ -522,6 +522,26 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(p.Window, first);
         end
 
+        % ---- the help of the equilibrium search ----
+
+        function theHelpSaysWhatHoldsForRootsFarBelowOne(testCase)
+            m = testCase.model("x'=(x-1e-9)*(x-3e-9)");
+            X0 = linspace(0, 4e-9, 9);
+            pts = phasecont.equilibria(m, X0, MergeTol = 1e-12);
+            testCase.assertNumElements(pts, 2);
+            testCase.verifyEqual(sort([pts.U]), [1e-9 3e-9], RelTol = 1e-6);
+            testCase.verifyNumElements(phasecont.equilibria(m, X0), 1);
+            pt = phasecont.equilibrium(m, 5e-9);
+            testCase.verifyEqual(pt.U, 3e-9, RelTol = 1e-6);
+            text = regexprep(string(help("phasecont.equilibria")), "[%\s]+", " ");
+            testCase.verifySubstring(text, "Roots whose states are all far below 1 keep their digits");
+            testCase.verifySubstring(text, "MergeTol = 1e-12 for states near 1e-9");
+            testCase.verifyFalse(contains(text, "smaller Tol"), text);
+            text = regexprep(string(help("phasecont.equilibrium")), "[%\s]+", " ");
+            testCase.verifyFalse(contains(text, "smaller Tol"), text);
+            testCase.verifySubstring(text, "keeps its digits");
+        end
+
     end
 
     methods

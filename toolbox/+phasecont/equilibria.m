@@ -71,9 +71,10 @@ function [pts, raw] = equilibria(m, X0, options)
 %     MergeTol  relative distance under which two points are the same
 %               equilibrium, a positive finite number (default 1e-6).
 %               The distance in each state is compared with MergeTol*max(1,
-%               |state|), so below 1 it is absolute, as Tol is. For states
-%               far below 1, such as concentrations in mol/L, give a
-%               smaller Tol and MergeTol.
+%               |state|), so below 1 it is absolute, as Tol is. Roots whose
+%               states are all far below 1 keep their digits. Two roots
+%               nearer than MergeTol count as one; give MergeTol = 1e-12
+%               for states near 1e-9.
 %     Params, MaxIter, Tol, Iterate  as in phasecont.equilibrium
 %
 %   equilibria is for ODE models and maps: a delay model raises
