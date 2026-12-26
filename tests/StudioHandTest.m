@@ -465,6 +465,34 @@ classdef StudioHandTest < matlab.unittest.TestCase
             testCase.verifyEqual(seen('built'), 1);
         end
 
+
+        % ---- a step of a slider ----
+
+        function theTablesFollowWhenTheKnobIsLetGo(testCase)
+            st = testCase.typedStudio();
+            other = testCase.typedStudio();
+            p = st.Plane;
+            s = testCase.one(st, "pc-slider-1");
+            testCase.assertEqual(string(testCase.one(st, "pc-slider-target-1").Value), "p:a");
+            box = testCase.one(st, "pc-slider-value-1");
+            tip = string(box.Tooltip);
+            before = testCase.tables(st);
+            list = testCase.one(st, "pc-auto-table");
+            rows = list.Data;
+            s.ValueChangingFcn(s, struct("Value", 3));
+            testCase.verifyEqual(p.Params(1), 3);
+            testCase.verifyEqual(box.Value, 3);
+            testCase.verifyEqual(testCase.tables(st), before, ...
+                "a table was written while the knob was held");
+            testCase.verifyEqual(list.Data, rows);
+            testCase.verifyEqual(string(box.Tooltip), tip);
+            s.ValueChangedFcn(s, struct("Value", 3));
+            other.Plane.editParameter("a", 3);
+            testCase.verifyEqual(testCase.tables(st), testCase.tables(other));
+            testCase.verifyNotEqual(list.Data, rows);
+            testCase.verifySubstring(string(box.Tooltip), "Now 3.");
+            testCase.verifyEqual(testCase.drawn(p), testCase.drawn(other.Plane), AbsTol = 1e-9);
+        end
     end
 end
 

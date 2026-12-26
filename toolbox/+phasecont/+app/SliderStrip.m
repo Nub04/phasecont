@@ -436,8 +436,12 @@ classdef SliderStrip < handle
                 ui.Value.Tooltip = 'The value now. Type one to set it.';
             else
                 ui.Value.Value = v;
-                ui.Value.Tooltip = char("The value now. Type one to set it. Now " ...
-                    + sprintf("%.15g", v) + ".");
+                % A tip is not rewritten while the knob is held: each new one
+                % is drawn. It follows when the move ends.
+                if obj.Grip == 0
+                    ui.Value.Tooltip = char("The value now. Type one to set it. Now " ...
+                        + sprintf("%.15g", v) + ".");
+                end
             end
             obj.fitValue(k);
             isParam = startsWith(code, "p:");

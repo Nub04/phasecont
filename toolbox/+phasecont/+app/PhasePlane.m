@@ -414,6 +414,9 @@ classdef PhasePlane < handle
         Opened (1,1) struct = struct()
         % The number of listed points before a drag of a parameter slider.
         DragFrom = []
+        % True while a step of a parameter slider draws: the tables follow
+        % when the knob is let go.
+        Held (1,1) logical = false
         % The slider rows of a session file, until the strip is there.
         SessionRows = []
         % The 3D view that was left last, as struct(Name, Range, View), for
@@ -3710,12 +3713,18 @@ classdef PhasePlane < handle
                 end
                 widths{c} = max(34, 7 * long + 12);
             end
-            tbl.ColumnWidth = [widths, {'auto'}];
-            tbl.ColumnFormat = [repmat({'short g'}, 1, nc), {[]}];
             rowNames = strings(1, 0);
             if size(data, 1) > 0
                 rowNames = app.pointNames(size(data, 1));
             end
+            % A list is not written on a step of a held slider: it costs time
+            % in a window, and letting go fills it.
+            if app.Held
+                app.showTraceDet(found);
+                return
+            end
+            tbl.ColumnWidth = [widths, {'auto'}];
+            tbl.ColumnFormat = [repmat({'short g'}, 1, nc), {[]}];
             if ~isequaln(tbl.Data, data) || ~isequal(string(tbl.RowName(:)), rowNames(:))
                 tbl.RowName = {};
                 tbl.Data = data;
@@ -5760,7 +5769,9 @@ classdef PhasePlane < handle
 
         function refreshControls(app)
             % Put the state of the app into the controls. Setting a Value
-            % in code does not call the callbacks.
+            % in code does not call the callbacks. All of them are written,
+            % also when a step of a held slider was interrupted.
+            app.Held = false;
             if app.modelGone()
                 return
             end
@@ -5983,7 +5994,7 @@ classdef PhasePlane < handle
             % The controls that hold values, for a step of a slider drag;
             % refreshControls does the rest of them too.
             ui = app.Ui;
-            if ~isequal(ui.ParamTable.Data.Value, app.Params)
+            if ~app.Held && ~isequal(ui.ParamTable.Data.Value, app.Params)
                 ui.ParamTable.Data.Value = app.Params;
             end
             others = app.offAxes();
@@ -5994,8 +6005,11 @@ classdef PhasePlane < handle
                     ui.SliceTable.Data.Value = values;
                 end
             end
-            app.refreshStart();
-            app.showT();
+            % A parameter moves neither a start value nor T.
+            if ~app.Held
+                app.refreshStart();
+                app.showT();
+            end
             app.followValues();
         end
 
@@ -6738,6 +6752,8 @@ classdef PhasePlane < handle
             if isempty(app.DragFrom)
                 app.DragFrom = app.pointCount();
             end
+            app.Held = true;
+            free = onCleanup(@() app.unhold());
             app.Params(app.parameterIndex(name)) = value;
             app.Moved = [];
             app.showValues();
@@ -6756,6 +6772,12 @@ classdef PhasePlane < handle
                 text = text + " The equilibria found by click follow when you let go.";
             end
             app.setStatus(app.Status + text);
+        end
+
+        function unhold(app)
+            if isvalid(app)
+                app.Held = false;
+            end
         end
 
         function dragStart(app, name, value)

@@ -238,7 +238,6 @@ classdef StudioSliderTest < matlab.unittest.TestCase
             p.findEquilibrium(0.1, 0.1);
             testCase.drag(st, 1, -0.5);
             testCase.verifyEqual(p.Params, -0.5);
-            testCase.verifyEqual(testCase.paramValue(st, 1), -0.5);
             testCase.verifyEqual(testCase.boxValue(st, 1), -0.5);
             tr = testCase.runs(p);
             testCase.verifyEqual(tr{1}.X(end, 1), exp(-1), AbsTol = 1e-7);
@@ -246,6 +245,8 @@ classdef StudioSliderTest < matlab.unittest.TestCase
             testCase.assertNumElements(h, 1);
             testCase.verifyEqual(h.XData(end), exp(-1), AbsTol = 1e-7);
             testCase.letGo(st, 1, -0.5);
+            % The table follows when the knob is let go.
+            testCase.verifyEqual(testCase.paramValue(st, 1), -0.5);
             e = testCase.points(p);
             testCase.assertNumElements(e, 1);
             testCase.verifyEqual(sort(real(e{1}.Eigenvalues)), [-1; -0.5], AbsTol = 1e-10);
