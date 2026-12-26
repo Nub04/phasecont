@@ -292,6 +292,7 @@
     {"name": "Evaluator", "kind": "namevalue", "type": "choices={'jit','fallback','aot'}"}
   ]},
   "phasecont.app.Studio": {"inputs": [
+    {"name": "m", "kind": "ordered", "type": "phasecont.Model"},
     {"name": "Visible", "kind": "namevalue", "type": "choices={'on','off'}"},
     {"name": "Theme", "kind": "namevalue", "type": "choices={'auto','light','dark'}"},
     {"name": "Live", "kind": "namevalue", "type": "choices={'Model','Plane','LaTeX'}"},

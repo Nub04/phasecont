@@ -5,7 +5,8 @@ classdef Studio < handle
     %   app = phasecont.app.Studio
     %   app = phasecont.app.Studio(Visible = "off")
     %   app = phasecont.app.Studio(Theme = "dark")
-    %   app = phasecont.app.Studio(Model = m)
+    %   app = phasecont.app.Studio(m)            % opens the model m
+    %   app = phasecont.app.Studio(Model = m)    % the same
     %   app = phasecont.app.Studio(Live = "Model")
     %
     % The window holds the model editor, the phase plane (2D, 3D and Time) and the
@@ -182,9 +183,8 @@ classdef Studio < handle
 
     methods
         function app = Studio(given, options)
-            % Studio takes no argument by its place. GIVEN is here so that
-            % Studio(m) gets an answer that names Model =, as PhasePlane(m)
-            % takes its model so.
+            % The one argument by its place is a model: Studio(m) is
+            % Studio(Model = m). Anything else is refused with what to write.
             arguments (Repeating)
                 given
             end
@@ -195,8 +195,16 @@ classdef Studio < handle
                 options.Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
             end
             if ~isempty(given)
-                error("phasecont:app:badSource", ...
-                    "Give the model by its name: phasecont.app.Studio(Model = m).");
+                if numel(given) > 1 || ~isa(given{1}, "phasecont.Model") || ~isscalar(given{1})
+                    error("phasecont:app:badSource", "Studio takes one model, " ...
+                        + "as in phasecont.app.Studio(m). For a file write " ...
+                        + "phasecont.app.Studio(phasecont.Model(""file.ode"")).");
+                end
+                if ~isempty(options.Model)
+                    error("phasecont:app:badSource", "Give the model once: " ...
+                        + "phasecont.app.Studio(m) or phasecont.app.Studio(Model = m).");
+                end
+                options.Model = given{1};
             end
             app.Mark = phasecont.internal.sessionMark();
             app.Live = reshape(options.Live, 1, []);
