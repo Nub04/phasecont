@@ -205,6 +205,22 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(said, ".ode"), said);
         end
 
+        % ---- the toolbar of a narrow window ----
+
+        function theToolbarStaysInsideANarrowWindow(testCase)
+            st = testCase.open(testCase.Decay);
+            tags = ["pc-tool-open" "pc-tool-save-session" "pc-tool-replay" ...
+                "pc-tool-export-latex" "pc-tool-copy-as-script" "pc-theme"];
+            for wide = [640 720 1100 1440]
+                testCase.resize(st, wide, 700);
+                for tag = tags
+                    q = getpixelposition(testCase.one(st, tag), true);
+                    testCase.verifyLessThanOrEqual(q(1) + q(3), wide, tag + " at " + wide);
+                    testCase.verifyGreaterThanOrEqual(q(3), 40, tag + " at " + wide);
+                end
+            end
+        end
+
     end
 
     methods

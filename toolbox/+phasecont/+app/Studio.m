@@ -531,6 +531,7 @@ classdef Studio < handle
             end
             app.LayoutMode = mode;
             app.Side = side;
+            app.fitToolbar(w);
             if mode == "narrow"
                 if ui.RightCol.Parent ~= ui.DiagTab
                     ui.DiagTab.Parent = ui.ViewTabs;
@@ -995,6 +996,7 @@ classdef Studio < handle
             app.Model = m;
             [~, nm, ext] = fileparts(m.File);
             app.Ui.ModelLabel.Text = char("Model: " + nm + ext);
+            app.Ui.ModelLabel.Tooltip = char(nm + ext);
             if ~isempty(app.Editor) && isvalid(app.Editor)
                 app.Editor.showModel(m);
             end
@@ -1537,6 +1539,21 @@ classdef Studio < handle
                 " of the old model." + note;
         end
 
+        function fitToolbar(app, w)
+            % The row of the buttons needs 750 pixels and some room for the
+            % name of the model. In a narrower window the buttons are
+            % narrower and the word beside the Theme menu goes into its
+            % tooltip, so that the menu stays in the window.
+            bar = app.Ui.Bar;
+            if w < 880
+                bar.ColumnSpacing = 6;
+                bar.ColumnWidth = {50, 92, 56, 92, 104, "1x", 0, 72};
+            else
+                bar.ColumnSpacing = 10;
+                bar.ColumnWidth = {80, 120, 80, 110, 120, "1x", 60, 110};
+            end
+        end
+
         function updateToolbar(app)
             if ~isfield(app.Ui, "OpenSession")
                 return
@@ -1803,6 +1820,7 @@ classdef Studio < handle
             bar.Layout.Row = 1;
             bar.ColumnWidth = {80, 120, 80, 110, 120, "1x", 60, 110};
             bar.Padding = [0 0 0 0];
+            app.Ui.Bar = bar;
             tips = ["Open a session file (runs and branches)" ...
                 "Save the runs of the plane and the branches of the diagram as a session" ...
                 "Run the runs of a session file again and compare" "Export the diagram as LaTeX" ...
@@ -1838,6 +1856,7 @@ classdef Studio < handle
             lbl.Layout.Column = 7;
             app.Ui.ThemeBox = uidropdown(bar, Items = {'Auto', 'Light', 'Dark'}, ...
                 Value = 'Auto', Tag = "pc-theme", ...
+                Tooltip = "Theme of the window", ...
                 ValueChangedFcn = @(src, ~) app.onTheme(src));
             app.Ui.ThemeBox.Layout.Column = 8;
         end
