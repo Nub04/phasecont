@@ -160,6 +160,23 @@ classdef Studio < handle
         % as uigetfile and uiputfile are. Tests set them.
         GetFile = @uigetfile
         PutFile = @uiputfile
+        % Where the menu Examples and recent keeps the files that were
+        % opened: a function, list = f() reads them and f(list) writes them,
+        % for tests. Empty keeps them in the MATLAB preferences (group
+        % PhaseCont, name recent) in a window on screen, and nowhere in a
+        % hidden window or a batch run.
+        RecentStore = []
+    end
+
+    properties (Constant, Access = private)
+        % The models that ship under toolbox/examples: file and menu text.
+        ExampleFiles = ["van_der_pol.ode" "pitchfork.ode" ...
+            "rabbits_and_sheep.ode" "pendulum.ode" "lorenz.ode" ...
+            "logistic_map.ode" "morris_lecar.ode" "fitzhugh_nagumo.ode"]
+        ExampleNames = ["van der Pol" "Pitchfork" "Rabbits and sheep" ...
+            "Pendulum" "Lorenz" "Logistic map" "Morris-Lecar" "FitzHugh-Nagumo"]
+        % The menu shows this many of the files opened last.
+        MaxRecent = 8
     end
 
     properties (Access = private, Transient)
@@ -259,6 +276,11 @@ classdef Studio < handle
 
         function tf = get.Busy(app)
             tf = app.BusyOwner ~= "" || (~isempty(app.Runner) && isvalid(app.Runner) && app.Runner.Busy);
+        end
+
+        function set.RecentStore(app, f)
+            app.RecentStore = f;
+            app.fillExamples();
         end
 
         function t = get.ActiveTheme(app)
@@ -897,14 +919,24 @@ classdef Studio < handle
             figure(app.Figure);
         end
 
-        function openAsked(app, file)
-            % openAsked(app, FILE) is openSession for the Open buttons: it
-            % asks first when unsaved branches would go. A file that is not
-            % a session is answered with the button that opens models.
+        function ok = openAsked(app, file)
+            % OK = openAsked(app, FILE) is what the Open buttons do with a
+            % file: a session file is opened by openSession and a model file
+            % (.ode, .xml, .sbml, .m) by the model editor, which asks first
+            % when unsaved branches would go. Any other file, and a model
+            % file in a window without an editor, is answered with a
+            % sentence. OK is true when the file was taken.
             % The buttons pass chars, which + would add up as numbers.
+            ok = false;
             file = string(file);
             [~, name, ext] = fileparts(file);
             if startsOtherThanObject(file)
+                if isModelFile(file) && ~isempty(app.Editor) && isvalid(app.Editor)
+                    app.requireWindow();
+                    app.requireIdle();
+                    ok = app.Editor.openAsked(file);
+                    return
+                end
                 app.setStatus(name + ext + " is not a session file. Open takes " ...
                     + "sessions; to open a model, use Open file.");
                 return
@@ -913,6 +945,8 @@ classdef Studio < handle
                     + "Open the file and discard them?") && isvalid(app)
                 try
                     app.openSession(file);
+                    ok = true;
+                    app.rememberFile(file);
                 catch err
                     % The text of sessionCodec for JSON that is no session.
                     if ~startsWith(err.message, """format""")
@@ -922,6 +956,111 @@ classdef Studio < handle
                         + "sessions; to open a model, use Open file.");
                 end
             end
+        end
+
+        function openPicked(app, file)
+            % openPicked(app, FILE) opens a file of the menu Examples and
+            % recent: as openAsked, and in a window without a model editor a
+            % model file is opened as a new model of the plane.
+            file = string(file);
+            if (isempty(app.Editor) || ~isvalid(app.Editor)) && isModelFile(file) ...
+                    && app.planeAutoOpens()
+                if app.mayDiscard("The diagram has branches that are not in a saved " ...
+                        + "session. Open the model and discard them?") && isvalid(app)
+                    app.openEdited(phasecont.Model(file), true);
+                    app.rememberFile(file);
+                end
+                return
+            end
+            app.openAsked(file);
+        end
+
+        function openExample(app, k)
+            % openExample(app, K) opens the K-th model that ships under
+            % toolbox/examples, the way the menu does.
+            app.requireWindow();
+            app.requireIdle();
+            file = fullfile(examplesFolder(), app.ExampleFiles(k));
+            was = app.Model;
+            app.openPicked(file);
+            if isvalid(app) && ~isempty(app.Model) && (isempty(was) || app.Model ~= was)
+                app.setStatus("Opened the example " + app.ExampleNames(k) + ". " ...
+                    + app.Status);
+            end
+        end
+
+        function list = recentFiles(app)
+            % The files opened last, the newest first, at most MaxRecent.
+            list = strings(0, 1);
+            store = app.recentStore();
+            if isempty(store)
+                return
+            end
+            try
+                list = reshape(string(store()), [], 1);
+                list = list(~ismissing(list) & strlength(list) > 0);
+                list = list(1:min(app.MaxRecent, end));
+            catch
+                % A preference that something else wrote is no list.
+                list = strings(0, 1);
+            end
+        end
+
+        function f = recentStore(app)
+            % The function that reads and writes the recent files, or [] for
+            % a window that keeps none.
+            f = app.RecentStore;
+            if isempty(f) && ~isempty(app.Figure) && isvalid(app.Figure) ...
+                    && logical(app.Figure.Visible) && ~batchStartupOptionUsed
+                f = @recentPreference;
+            end
+        end
+
+        function rememberFile(app, file)
+            % Put FILE, which the user opened, first in the recent files. An
+            % example is in the menu already and is left out.
+            store = app.recentStore();
+            d = dir(file);
+            if isempty(store) || numel(d) ~= 1
+                return
+            end
+            full = string(fullfile(d.folder, d.name));
+            if samePath(string(d.folder), examplesFolder())
+                return
+            end
+            list = app.recentFiles();
+            list = [full; list(~samePath(list, full))];
+            app.keepRecent(list(1:min(app.MaxRecent, end)));
+        end
+
+        function fillExamples(app)
+            % The items of the menu Examples and recent: its name, the
+            % examples, the files opened last and Clear the list.
+            if ~isfield(app.Ui, "Examples") || ~isvalid(app.Ui.Examples)
+                return
+            end
+            items = ["Examples and recent", app.ExampleNames];
+            data = ["", "example:" + (1:numel(app.ExampleFiles))];
+            list = app.recentFiles().';
+            if ~isempty(list)
+                [folders, names, exts] = fileparts(list);
+                short = names + exts;
+                for k = 1:numel(list)
+                    % Two files of one name are told apart by their folders.
+                    if nnz(samePath(short, short(k))) > 1
+                        [~, last] = fileparts(folders(k));
+                        items(end+1) = "Recent: " + short(k) + " (" + last + ")"; %#ok<AGROW>
+                    else
+                        items(end+1) = "Recent: " + short(k); %#ok<AGROW>
+                    end
+                    data(end+1) = "recent:" + list(k); %#ok<AGROW>
+                end
+                items(end+1) = "Clear the list";
+                data(end+1) = "clear";
+            end
+            app.Ui.Examples.Items = cellstr(items);
+            app.Ui.Examples.ItemsData = cellstr(data);
+            app.Ui.Examples.Value = '';
         end
 
         function tf = readyToExport(app)
@@ -958,6 +1097,7 @@ classdef Studio < handle
                     host = struct(Panel = app.Panels.Model, Grid = ui.ModelGrid, ...
                         Tabs = ui.ModelTabs, TabHosts = ui.ModelTabHosts);
                     app.Editor = obj;
+                    app.updateToolbar();
                 case "Plane"
                     delete(ui.Plane2Grid.Children);
                     delete(ui.Plane3Grid.Children);
@@ -1639,7 +1779,7 @@ classdef Studio < handle
                     && ~isa(h(k), "matlab.ui.control.Label");
             end
             h = [h(keep); app.Ui.OpenSession; app.Ui.SaveSession; ...
-                app.Ui.Replay; app.Ui.ExportLatex; app.Ui.CopyScript];
+                app.Ui.Replay; app.Ui.ExportLatex; app.Ui.CopyScript; app.Ui.Examples];
             if owner ~= "run"
                 % A run greys the diagram's Clear button itself.
                 h = [h(:); app.Ui.DiagramClear];
@@ -1681,23 +1821,82 @@ classdef Studio < handle
         end
 
         function fitToolbar(app, w)
-            % The row of the buttons needs 750 pixels and some room for the
-            % name of the model. In a narrower window the buttons are
-            % narrower and the word beside the Theme menu goes into its
-            % tooltip, so that the menu stays in the window.
+            % The row of the buttons needs 760 pixels, the menu Examples and
+            % recent up to 170 more, and some room for the name of the model.
+            % In a narrower window the buttons are narrower and the word
+            % beside the Theme menu goes into its tooltip, so that the menu
+            % stays in the window. Where even the narrow row has no room for
+            % the examples menu, that menu is left out.
             bar = app.Ui.Bar;
-            if w < 880
+            if w < 940
+                menu = min(130, max(0, w - 560));
+                if menu < 70
+                    menu = 0;
+                end
                 bar.ColumnSpacing = 6;
-                bar.ColumnWidth = {50, 92, 56, 92, 104, "1x", 0, 72};
+                bar.ColumnWidth = {50, 92, 56, 92, 104, menu, "1x", 0, 72};
             else
                 bar.ColumnSpacing = 10;
-                bar.ColumnWidth = {80, 120, 80, 110, 120, "1x", 60, 110};
+                bar.ColumnWidth = {80, 120, 80, 110, 120, min(170, w - 820), "1x", 60, 110};
+            end
+        end
+
+        function tf = canOpenModels(app)
+            % True when a model can be opened in this window.
+            tf = app.planeAutoOpens() || ismember("Model", app.Live);
+        end
+
+        function keepRecent(app, list)
+            store = app.recentStore();
+            if isempty(store)
+                return
+            end
+            try
+                store(cellstr(list));
+            catch err
+                app.setStatus("The list of recent files was not kept: " + string(err.message));
+            end
+            app.fillExamples();
+        end
+
+        function onExamples(app, box)
+            choice = string(box.Value);
+            box.Value = '';
+            if choice == ""
+                return
+            end
+            try
+                if choice == "clear"
+                    app.keepRecent(strings(0, 1));
+                    app.setStatus("Cleared the list of recent files.");
+                elseif startsWith(choice, "example:")
+                    app.openExample(double(extractAfter(choice, "example:")));
+                else
+                    file = extractAfter(choice, "recent:");
+                    if ~isfile(file)
+                        list = app.recentFiles();
+                        app.keepRecent(list(~samePath(list, file)));
+                        [~, name, ext] = fileparts(file);
+                        app.setStatus(name + ext + " is no longer there, so it was " ...
+                            + "taken off the list of recent files.");
+                        return
+                    end
+                    app.openPicked(file);
+                end
+            catch err
+                app.sayError(err);
             end
         end
 
         function updateToolbar(app)
             if ~isfield(app.Ui, "OpenSession")
                 return
+            end
+            if ~isempty(app.Editor) && app.planeAutoOpens()
+                app.Ui.OpenSession.Tooltip = ['Open a session file, or a model file ' ...
+                    '(.ode, .xml, .sbml, .m)'];
+            elseif app.planeAutoOpens()
+                app.Ui.OpenSession.Tooltip = 'Open a session file (runs and branches)';
             end
             live = ~isempty(app.Plane) && isvalid(app.Plane);
             app.Ui.OpenSession.Enable = matlab.lang.OnOffSwitchState(app.planeAutoOpens());
@@ -1708,7 +1907,13 @@ classdef Studio < handle
         end
 
         function onOpenSession(app)
-            [f, d] = uigetfile("*.json", "Open session");
+            if isempty(app.Editor)
+                [f, d] = uigetfile("*.json", "Open session");
+            else
+                [f, d] = uigetfile({'*.json;*.ode;*.xml;*.sbml;*.m', ...
+                    'Sessions and models (*.json, *.ode, *.xml, *.sbml, *.m)'}, ...
+                    'Open session or model');
+            end
             figure(app.Figure);
             if isequal(f, 0)
                 return
@@ -2003,9 +2208,9 @@ classdef Studio < handle
         end
 
         function buildToolbar(app, root)
-            bar = uigridlayout(root, [1 8]);
+            bar = uigridlayout(root, [1 9]);
             bar.Layout.Row = 1;
-            bar.ColumnWidth = {80, 120, 80, 110, 120, "1x", 60, 110};
+            bar.ColumnWidth = {80, 120, 80, 110, 120, 170, "1x", 60, 110};
             bar.Padding = [0 0 0 0];
             app.Ui.Bar = bar;
             tips = ["Open a session file (runs and branches)" ...
@@ -2037,15 +2242,27 @@ classdef Studio < handle
                     app.Ui.CopyScript = b;
                 end
             end
+            tip = "Open an example model, or a file you opened before. The window " ...
+                + "keeps the last eight files in your MATLAB preferences.";
+            if ~app.canOpenModels()
+                tip = "This window cannot open a model. Type phasecont.app.Studio " ...
+                    + "for one that can.";
+            end
+            app.Ui.Examples = uidropdown(bar, Items = {'Examples and recent'}, ...
+                ItemsData = {''}, Tag = "pc-tool-examples", ...
+                Enable = matlab.lang.OnOffSwitchState(app.canOpenModels()), ...
+                Tooltip = char(tip), ValueChangedFcn = @(src, ~) app.onExamples(src));
+            app.Ui.Examples.Layout.Column = 6;
+            app.fillExamples();
             app.Ui.ModelLabel = uilabel(bar, Text = "Model: none", Tag = "pc-model-name");
-            app.Ui.ModelLabel.Layout.Column = 6;
+            app.Ui.ModelLabel.Layout.Column = 7;
             lbl = uilabel(bar, Text = "Theme", HorizontalAlignment = "right");
-            lbl.Layout.Column = 7;
+            lbl.Layout.Column = 8;
             app.Ui.ThemeBox = uidropdown(bar, Items = {'Auto', 'Light', 'Dark'}, ...
                 Value = 'Auto', Tag = "pc-theme", ...
                 Tooltip = "Theme of the window", ...
                 ValueChangedFcn = @(src, ~) app.onTheme(src));
-            app.Ui.ThemeBox.Layout.Column = 8;
+            app.Ui.ThemeBox.Layout.Column = 9;
         end
 
         function buildLeft(app, main)
@@ -2444,6 +2661,37 @@ for k = 1:numel(names)
     if isvarname(names(k))
         v.(names(k)) = values(k);
     end
+end
+end
+
+function folder = examplesFolder()
+% toolbox/examples, in the repository and in an installed toolbox.
+folder = string(fullfile(fileparts(fileparts(fileparts(mfilename("fullpath")))), "examples"));
+end
+
+function tf = isModelFile(file)
+% True for the file types that the model editor opens.
+[~, ~, ext] = fileparts(file);
+tf = any(lower(ext) == [".ode" ".xml" ".sbml" ".m"]);
+end
+
+function tf = samePath(a, b)
+% Which of A name the same file as B; Windows ignores case.
+if ispc
+    tf = strcmpi(a, b);
+else
+    tf = strcmp(a, b);
+end
+end
+
+function list = recentPreference(list)
+% The recent files in the MATLAB preferences of the user: LIST =
+% recentPreference() reads them, recentPreference(LIST) writes them.
+if nargin == 0
+    list = getpref("PhaseCont", "recent", {});
+else
+    setpref("PhaseCont", "recent", list);
+    list = {};
 end
 end
 

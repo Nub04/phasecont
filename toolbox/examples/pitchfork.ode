@@ -1,0 +1,8 @@
+# Normal form of the pitchfork bifurcation, x' = r x - x^3. Written for
+# PhaseCont. For r < 0 the origin attracts; for r > 0 it repels and two
+# equilibria at x = sqrt(r) and x = -sqrt(r) attract.
+par r=1
+x'=r*x-x^3
+init x=0.1
+@ total=10,xlo=0,xhi=10,ylo=-2,yhi=2
+done

@@ -1,0 +1,7 @@
+# Logistic map, x(n+1) = r x(n) (1 - x(n)). Written for PhaseCont. The window
+# shows the cobweb. Raise r from 3.2 towards 4 to see the period double.
+par r=3.2
+x(t+1)=r*x*(1-x)
+init x=0.2
+@ xlo=0,xhi=1,ylo=0,yhi=1
+done

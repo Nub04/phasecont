@@ -1471,16 +1471,18 @@ classdef ModelEditor < handle
     end
 
     methods (Hidden)
-        function openAsked(app, file)
-            % openAsked(app, FILE) is what the Open button does with the file
-            % that was chosen: it asks first when unsaved branches would go,
-            % then reads FILE.
+        function ok = openAsked(app, file)
+            % OK = openAsked(app, FILE) is what the Open button does with the
+            % file that was chosen: it asks first when unsaved branches would
+            % go, then reads FILE. OK is true when the file was read, also
+            % when its text has problems to mend.
+            ok = false;
             if ~app.mayReplace("Open the file and discard them?") || ~isvalid(app)
                 return
             end
             [~, ~, ext] = fileparts(file);
             if lower(string(ext)) ~= ".m"
-                app.guard(@() app.openFile(file));
+                ok = app.readAsked(@() app.openFile(file), file);
                 return
             end
             answer = inputdlg({ ...
@@ -1492,7 +1494,22 @@ classdef ModelEditor < handle
             if isempty(answer)
                 return
             end
-            app.guard(@() app.openMatlabFile(file, answer));
+            ok = app.readAsked(@() app.openMatlabFile(file, answer), file);
+        end
+
+        function ok = readAsked(app, action, file)
+            % Run ACTION, which reads FILE, and put FILE among the recent
+            % files of the window when it was read.
+            ok = false;
+            try
+                action();
+                ok = true;
+            catch err
+                app.report(err);
+            end
+            if ok && isvalid(app) && ~isempty(app.Studio) && isvalid(app.Studio)
+                app.Studio.rememberFile(file);
+            end
         end
 
         function openMatlabFile(app, file, answer)

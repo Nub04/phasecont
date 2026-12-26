@@ -1,0 +1,9 @@
+# Pendulum with friction: theta is the angle from the hanging position and
+# omega the angular velocity. Written for PhaseCont. With k = 0 there is no
+# friction and the closed curves are the swings.
+par k=0.2
+theta'=omega
+omega'=-sin(theta)-k*omega
+init theta=2.5,omega=0
+@ total=40,xlo=-8,xhi=8,ylo=-3,yhi=3
+done

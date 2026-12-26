@@ -1,0 +1,11 @@
+# Lorenz system with its usual parameter values s = 10, r = 28, b = 8/3.
+# Written for PhaseCont. The run from the start values wanders between the
+# two sides of the butterfly shape.
+par s=10,r=28,b=2.6666666666666667
+x'=s*(y-x)
+y'=r*x-y-x*z
+z'=x*y-b*z
+init x=1,y=1,z=20
+@ total=40,axes=3d,xp=x,yp=y,zp=z,xmin=-25,xmax=25,ymin=-30,ymax=30,zmin=0,zmax=55
+@ xlo=-1.5,xhi=1.5,ylo=-2,yhi=2
+done
