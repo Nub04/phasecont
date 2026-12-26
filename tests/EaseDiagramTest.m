@@ -203,6 +203,8 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             testCase.verifyEqual(r.Branches{1}.U, keep);
             testCase.verifySubstring(st.Status, "Deleted branch 2 (EP in r");
             testCase.verifySubstring(st.Status, "1 branch is left");
+            % The start that the click had picked on the deleted branch is gone.
+            testCase.verifyEqual(string(testCase.one(st, "pc-run-seed").Text), "none");
             testCase.verifyFalse(logical(b.Enable));
             testCase.verifyError(@() r.deleteBranch(2), "phasecont:app:badPoint");
             testCase.verifyError(@() r.deleteBranch(0.5), "phasecont:app:badPoint");
