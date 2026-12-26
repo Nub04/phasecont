@@ -184,6 +184,27 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "1 members"), st.Status);
         end
 
+        % ---- a form that the Equations box does not read ----
+
+        function theEquationsBoxNamesTheFormsItReads(testCase)
+            st = phasecont.app.Studio(Visible = "off");
+            testCase.addTeardown(@() delete(st));
+            box = testCase.one(st, "pc-editor-eq");
+            for text = ["\dot{x} = -x" "f(x) = -x"]
+                box.Value = char(text);
+                testCase.verifyFalse(st.Editor.check(), st.Status);
+                said = testCase.problems(st);
+                testCase.verifyFalse(contains(said, ".ode"), said);
+                testCase.verifySubstring(said, "x' = -x");
+                testCase.verifySubstring(said, "dx/dt = -x");
+            end
+            testCase.verifySubstring(said, "f(x) = -x defines a function");
+            box.Value = 'x'' = -x +';
+            testCase.verifyFalse(st.Editor.check(), st.Status);
+            said = testCase.problems(st);
+            testCase.verifyFalse(contains(said, ".ode"), said);
+        end
+
     end
 
     methods

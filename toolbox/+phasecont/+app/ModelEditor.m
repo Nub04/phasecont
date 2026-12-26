@@ -663,8 +663,29 @@ classdef ModelEditor < handle
                         "Column", str2double(tok{2}), ...
                         "Message", string(tok{3}), "Id", id);
                 end
+                if app.Tab == "Equations"
+                    one.Message = app.sayEquations(one.Message);
+                end
                 d(end+1, 1) = one; %#ok<AGROW>
             end
+        end
+
+        function said = sayEquations(app, said)
+            % An engine message about the Equations box without the name of
+            % the file that the box is read as, which the user never wrote.
+            said = regexprep(said, "^equations\.ode(:\d+:\d+)?:\s*", "");
+            if said ~= "the model has no ODE and no map"
+                return
+            end
+            said = "No equation was read. ";
+            text = cellstr(strtrim(app.lines(app.Ui.Eq)));
+            made = regexp(text, "^[A-Za-z]\w*\(\s*[A-Za-z]\w*(\s*,\s*[A-Za-z]\w*)*\s*\)\s*=", "once", "match");
+            k = find(~cellfun(@isempty, made), 1);
+            if ~isempty(k)
+                said = string(text{k}) + " defines a function, not an equation. ";
+            end
+            said = said + "Write each equation on a line of its own, as x' = -x " ...
+                + "or dx/dt = -x (a map as x(t+1) = ...).";
         end
 
         function [d, notes] = takeNotes(app, d)
