@@ -121,12 +121,13 @@ function r = fit(m, x0, P, t, Y, options)
 %   one more ensemble call. When that solution moves a parameter by more than
 %   a hundredth and the fit's own solution does not, the fit warns
 %   phasecont:fit:inaccurate and gives the Rtol and Atol to fit again with.
-%   When that solution does not depend on a parameter at all, one more call
-%   takes steps of at most (T(end) - T0)/20000; where this moves the parameter
-%   or does not see it either, the fit gives the same warning and says to use
-%   Dt. A smooth pulse, such as a narrow Gauss curve, is not checked. A run
-%   with Dt is not checked either: a jump inside a step leaves an error in
-%   proportion to Dt, so compare with a fit at a smaller Dt.
+%   That solution can step over a short event too. So before it warns, and
+%   where it does not depend on a parameter at all, one more call takes steps
+%   of at most (T(end) - T0)/20000. Where this moves such a parameter or does
+%   not see it either, the fit gives the same warning and says to use Dt. A
+%   smooth pulse, such as a narrow Gauss curve, is not checked. A run with Dt
+%   is not checked either: a jump inside a step leaves an error in proportion
+%   to Dt, so compare with a fit at a smaller Dt.
 %
 %   See also phasecont.ensemble, phasecont.FitResult, phasecont.simulate.
 arguments
@@ -583,14 +584,17 @@ function [coarse, finer, unseen] = coarseEstimates(ctx, results, dead, weak)
 % that the check moves and the solution of the fit does not: a move that the
 % fit's own solution shows as well is an early stop, not the solver. FINER
 % holds the Jacobian of that solution for each start that was checked.
-% Where a column of it is exactly zero, the check did not see the parameter:
-% it can step over a short pulse as the fit can. Then that start is checked
-% again with steps of at most (T(end) - T0)/20000, and UNSEEN are the
-% parameters that this run moves, or on which it does not depend either.
+% The check can step over a short pulse as the fit can, and then a column of
+% it is zero or noise. So a start where it moves a parameter, or where a
+% column is exactly zero, is checked again with steps of at most
+% (T(end) - T0)/20000. A moved parameter stays in COARSE when this run moves
+% it too, or does not depend on a parameter itself. UNSEEN are the parameters
+% of a start with a zero column that this run moves, or on which it does not
+% depend either.
 difference = 1e-3;    % step of the check's difference, as a part of the parameter
 part = 0.01;          % of abs(q): a larger move is reported
 least = 1e-4;         % of FdScale: an estimate near 0 is no size
-shortSteps = 20000;   % of the second check, from T0 to the last time
+shortSteps = 20000;   % of the second run, from T0 to the last time
 nf = numel(ctx.fitNames);
 K = numel(results);
 coarse = repmat({false(nf, 1)}, 1, K);
@@ -647,15 +651,11 @@ for k = find(use)
         continue
     end
     finer{k} = ev.J;
-    again(k) = ~all(any(ev.J, 1));
     move = gaussNewton(ev.J, ev.resid);
     if ~isempty(move)
-        mine = gaussNewton(results{k}.Jacobian, results{k}.Residual(:));
-        if isempty(mine)
-            mine = 0;
-        end
-        coarse{k} = abs(move) > big(k) & abs(move - mine) > big(k);
+        coarse{k} = movedMore(move, results{k}, big(k));
     end
+    again(k) = ~all(any(ev.J, 1)) || any(coarse{k});
 end
 if ~any(again)
     return
@@ -668,14 +668,28 @@ at = 0;
 for k = find(again)
     ev = unpack(own, res, at, etas{k});
     at = at + nf + 1;
-    unseen{k} = ~any(finer{k}, 1).';
+    blind = ~any(finer{k}, 1).';
+    unseen{k} = blind;
     if ev.ok0 && all(ev.okJ) && all(isfinite(ev.J), "all")
         move = gaussNewton(ev.J, ev.resid);
-        if ~isempty(move)
+        if ~isempty(move) && any(blind)
             unseen{k} = abs(move) > big(k);
+        elseif ~isempty(move)
+            coarse{k} = coarse{k} & movedMore(move, results{k}, big(k));
+            finer{k} = ev.J;
         end
     end
 end
+end
+
+function yes = movedMore(move, v, big)
+% The parameters that the move MOVE of a check takes further than BIG, and
+% that the Jacobian of the fit's own result V does not move there too.
+mine = gaussNewton(v.Jacobian, v.Residual(:));
+if isempty(mine)
+    mine = 0;
+end
+yes = abs(move) > big & abs(move - mine) > big;
 end
 
 function yes = hasSwitch(m)

@@ -334,6 +334,24 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
             end
         end
 
+        function aRightSwitchTimeWhoseCheckStepsOverThePulseStaysSilent(testCase)
+            % The check steps over this pulse at the estimate, so its column
+            % was noise and it named a right switch time. What it said to do
+            % ended in an error.
+            s = 1.0537;
+            t = (0.1:0.1:3).';
+            m = testCase.model("par s=1.05" + newline + "x'=-x+2*heav(t-s)*heav(s+0.0005-t)" ...
+                + newline + "init x=1" + newline + "done" + newline);
+            Y = exp(-t) + 2 * (exp(-max(t - s - 5e-4, 0)) - exp(-max(t - s, 0)));
+            for rtol = [1e-7 1e-8]
+                r = testCase.verifyWarningFree(@() phasecont.fit(m, 1, struct(s = 1.0536), t, Y, ...
+                    Fit = "s", Observe = "x", T0 = 0, Rtol = rtol, Atol = rtol * 1e-3, FdStep = 1e-5, ...
+                    FdScale = 1, Tau = 1e-3, GradTol = 1e-10, StepTol = 1e-10, MaxIter = 100), ...
+                    "Rtol " + rtol);
+                testCase.verifyEqual(r.Estimate, s, "RelTol", 1e-3, "Rtol " + rtol);
+            end
+        end
+
         function goodFitsOfModelsWithASwitchStaySilent(testCase)
             t = (0.25:0.25:6).';
             switches = ["heav(t-1)", "heav(sin(2*t))", "heav(t-1)*heav(1.5-t)", ...
