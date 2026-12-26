@@ -404,6 +404,10 @@ classdef PhasePlane < handle
         OpeningRuns (1,:) cell = cell(1, 0)
         % The runs of the last click, Run or Fill, which Continue goes on.
         LastRuns (1,:) cell = cell(1, 0)
+        % The saddles whose manifolds are drawn, one state per column, and
+        % the runs of those manifolds.
+        Saddles (:,:) double = zeros(0, 0)
+        ManifoldRuns (1,:) cell = cell(1, 0)
         % The parameter values the held curves were made with.
         HeldAt (1,1) string = ""
         % The runs drawn so far and the place of each in the color order of
@@ -442,6 +446,10 @@ classdef PhasePlane < handle
             + "In the Run tab, type State, Roots N and ReMin, then press Start."
         ThreeDNote = "3D view: the nullclines are off. Drag to rotate; a click starts a run on the plane z = its slice value."
         NullclineGrid = 101
+        % The colors of the unstable and of the stable manifold of a saddle,
+        % on a light and on a dark background alike.
+        UnstableColor = [0.78 0.15 0.62]
+        StableColor = [0.13 0.60 0.28]
         % The nullclines of the x and of the y axis variable: their colors
         % and line styles, on the plane and in the line under it.
         NullclineColors = [0.85 0.33 0.10; 0.00 0.45 0.74]
@@ -533,9 +541,13 @@ classdef PhasePlane < handle
         % The width of Run and of Continue in the start row.
         RunWidth = 44
         ContinueWidth = 62
+        % How far from a saddle the runs of its manifolds start, as a part of
+        % the window size: each axis is scaled by its range.
+        ManifoldStart = 1e-4
         % Bits that say what a run of Items was.
         OpeningBit = uint8(1)
         InitialBit = uint8(2)
+        ManifoldBit = uint8(4)
     end
 
     methods
@@ -2166,6 +2178,11 @@ classdef PhasePlane < handle
                     parts(end+1) = "lighter: held at " + app.HeldAt;
                 end
             end
+            if ~isempty(app.ManifoldRuns)
+                hex = @(c) sprintf("%02x%02x%02x", round(255 * c));
+                parts(end+1) = "<font color=""#" + hex(app.UnstableColor) + """>&#9644; unstable</font> " ...
+                    + "<font color=""#" + hex(app.StableColor) + """>&#9644; stable</font> manifold";
+            end
             % A delay model has no search, and none runs while a variable off
             % the axes has no value; a point in Items is still marked.
             off = app.offAxes();
@@ -3633,6 +3650,7 @@ classdef PhasePlane < handle
             ax = app.Axes;
             delete(findobj(ax, "Tag", "pc-selected-point"));
             pt = app.SelectedPoint;
+            app.updateManifoldButton();
             if isempty(pt)
                 return
             end
@@ -3941,7 +3959,7 @@ classdef PhasePlane < handle
             plain = any(textField(f, "coordinates") == ["" "euclidean"]);
             bad = strings(1, 0);
             for key = ["x" "window" "T" "direction" "field" "nullclines" "parameters" "slice" ...
-                    "sliders" "maxSteps" "clickMode" "equilibria"]
+                    "sliders" "maxSteps" "clickMode" "equilibria" "manifolds"]
                 if ~isfield(f, key)
                     continue
                 end
@@ -3969,6 +3987,20 @@ classdef PhasePlane < handle
             vars = reshape(m.Variables, 1, []);
             v = f.(key);
             switch key
+                case "manifolds"
+                    n = numel(vars);
+                    ok = isstruct(v) && isscalar(v) && all(isfield(v, ["items" "saddles"])) ...
+                        && isnumeric(v.items) && isnumeric(v.saddles) && ~isempty(v.items) ...
+                        && all(v.items == fix(v.items) & v.items >= 1 & v.items <= numel(app.Items)) ...
+                        && mod(numel(v.saddles), n) == 0 && all(isfinite(v.saddles));
+                    if ok
+                        list = app.Items(v.items(:).');
+                        ok = all(cellfun(@(c) isa(c, "phasecont.Trajectory"), list));
+                    end
+                    if ok
+                        app.ManifoldRuns = list;
+                        app.Saddles = reshape(double(v.saddles), n, []);
+                    end
                 case "maxSteps"
                     ok = isnumeric(v) && isscalar(v) && isreal(v) && v >= 1 && v <= flintmax && v == fix(v);
                     if ok && v ~= app.DefaultMaxSteps
@@ -4125,6 +4157,11 @@ classdef PhasePlane < handle
                     f.sliders = struct("target", cellstr(rows.Codes).', ...
                         "from", num2cell(rows.Ranges(:, 1)), "to", num2cell(rows.Ranges(:, 2)));
                 end
+            end
+            % The runs that are manifolds, by their place among the items.
+            at = find(cellfun(@(c) holds(app.ManifoldRuns, c), app.Items));
+            if ~isempty(at)
+                f.manifolds = struct("items", at, "saddles", reshape(app.Saddles, 1, []));
             end
             % The values of the file, not those of the model: a copy made by
             % withParams holds others, and a session stores only the text.
@@ -4841,7 +4878,7 @@ classdef PhasePlane < handle
 
         function redrawItems(app)
             ax = app.Axes;
-            delete(findobj(ax, "-regexp", "Tag", "^pc-(trajectory|run-head|start|cobweb|line-end|eigenvector|equilibrium-.*)$"));
+            delete(findobj(ax, "-regexp", "Tag", "^pc-(trajectory|manifold|run-head|start|cobweb|line-end|eigenvector|equilibrium-.*)$"));
             % Runs that left the plane give up their places.
             kept = cellfun(@(c) ~isempty(runAt(app.Items, c)), app.ColorRuns);
             app.ColorRuns = app.ColorRuns(kept);
@@ -4903,6 +4940,11 @@ classdef PhasePlane < handle
             % A run is drawn in its own place of the color order; a new one
             % takes the next place.
             next = app.Axes.ColorOrderIndex;
+            if holds(app.ManifoldRuns, it)
+                app.drawManifoldRun(it);
+                app.Axes.ColorOrderIndex = next;
+                return
+            end
             at = runAt(app.ColorRuns, it);
             if isempty(at)
                 app.ColorRuns{end+1} = it;
@@ -4923,6 +4965,29 @@ classdef PhasePlane < handle
                     if strcmp(h.Tag, 'pc-trajectory')
                         app.drawRunHead(it, h.Color);
                     end
+                end
+            end
+        end
+
+        function drawManifoldRun(app, tr)
+            % A run of a manifold: in its own color, Tag pc-manifold, with no
+            % start dot. It takes no place in the color order of the runs.
+            old = numel(app.Axes.Children);
+            app.drawShapes(tr);
+            made = app.Axes.Children;
+            color = app.StableColor;
+            if tr.TSpan(2) > tr.TSpan(1)
+                color = app.UnstableColor;
+            end
+            for h = reshape(made(1:numel(made) - old), 1, [])
+                if strcmp(h.Tag, 'pc-start')
+                    delete(h);
+                elseif strcmp(h.Tag, 'pc-trajectory')
+                    h.Tag = "pc-manifold";
+                    h.Color = color;
+                    h.LineWidth = 1.8;
+                    setappdata(h, "pcRun", tr);
+                    app.drawRunHead(tr, color);
                 end
             end
         end
@@ -4965,7 +5030,7 @@ classdef PhasePlane < handle
         function drawRunHeads(app)
             % The heads again, for the window that the axes have now.
             delete(findobj(app.Axes, "Tag", "pc-run-head"));
-            for h = reshape(findobj(app.Axes, "Tag", "pc-trajectory"), 1, [])
+            for h = reshape(findobj(app.Axes, "-regexp", "Tag", "^pc-(trajectory|manifold)$"), 1, [])
                 run = getappdata(h, "pcRun");
                 if ~isempty(run)
                     app.drawRunHead(run, h.Color);
@@ -5594,11 +5659,15 @@ classdef PhasePlane < handle
             ui.AutoBox = uicheckbox(left, Text = "Find equilibria", Tag = "pc-auto-box", ...
                 ValueChangedFcn = @(~, ~) app.onAutoBox());
             place(ui.AutoBox, 16, [1 2]);
-            pointsGrid = uigridlayout(host.Points, [1 1], Padding = [4 4 4 4]);
+            pointsGrid = uigridlayout(host.Points, [2 1], Padding = [4 4 4 4]);
+            pointsGrid.RowHeight = {"1x", 22};
+            pointsGrid.RowSpacing = 2;
             ui.AutoTable = uitable(pointsGrid, ColumnEditable = false, Tag = "pc-auto-table", ...
                 ColumnName = {'x', 'y', 'Type'}, RowName = {}, ...
                 ColumnWidth = {70, 70, 'auto'}, ...
                 CellSelectionCallback = @(~, ev) app.guard(@() app.onPointRow(ev)));
+            ui.ManifoldBtn = uibutton(pointsGrid, Text = "Manifolds", Tag = "pc-btn-manifolds", ...
+                ButtonPushedFcn = @(~, ~) app.guard(@() app.drawManifolds()));
             paramGrid = uigridlayout(host.Parameters, [1 1], Padding = [4 4 4 4]);
             ui.ParamTable = uitable(paramGrid, ColumnEditable = [false true], ...
                 ColumnName = {'Parameter', 'Value'}, RowName = {}, ...
@@ -6395,7 +6464,7 @@ classdef PhasePlane < handle
                 app.setStatus("The held curves are released.");
                 return
             end
-            tags = "^pc-(trajectory|run-head|cobweb|line-end|nullcline|auto-equilibrium|equilibrium-.*)$";
+            tags = "^pc-(trajectory|manifold|run-head|cobweb|line-end|nullcline|auto-equilibrium|equilibrium-.*)$";
             list = findobj(app.Axes, "-regexp", "Tag", tags);
             if isempty(list)
                 app.showHold();
@@ -6471,6 +6540,235 @@ classdef PhasePlane < handle
             % The button Hold shows whether curves are held.
             if isfield(app.Ui, "Hold") && isvalid(app.Ui.Hold)
                 app.Ui.Hold.Value = ~isempty(findobj(app.Axes, "-regexp", "Tag", "^pc-held-"));
+            end
+        end
+
+        % ---- Manifolds ----
+
+        function why = noManifolds(app, pt)
+            % Why no manifolds of the point PT can be drawn here, or "".
+            why = "";
+            n = numel(app.Model.Variables);
+            if app.Model.IsMap
+                why = "Manifolds are drawn for ODE models, not for maps.";
+            elseif app.Model.IsDelay || ~app.Model.Autonomous
+                why = "Manifolds need an autonomous ODE model.";
+            elseif n ~= 2 && n ~= 3
+                why = "Manifolds are drawn for models with two or three variables.";
+            elseif n == 3 && app.ZIndex == 0
+                why = "Choose a variable in the z axis list first: the start is measured in the window of all three.";
+            elseif isempty(pt)
+                why = "Pick a saddle in the Points list (or click its mark), then press.";
+            else
+                c = classifyOrEmpty(pt);
+                if isempty(c) || ~c.Hyperbolic || c.NStable == 0 || c.NUnstable == 0
+                    why = "Only a saddle has manifolds to draw (the picked point: " ...
+                        + app.autoTypeOf(pt) + ").";
+                end
+            end
+        end
+
+        function drawManifolds(app)
+            % The stable and unstable manifolds of the picked saddle, where
+            % the direction is one line (the button Manifolds): a run from
+            % each side of the saddle along the eigenvector, forward for the
+            % unstable direction and backward for the stable one, over T.
+            % The start is ManifoldStart of the window size away from the
+            % saddle, with each axis scaled by its range.
+            app.requireStudioIdle();
+            pt = app.SelectedPoint;
+            why = app.noManifolds(pt);
+            if why ~= ""
+                error("phasecont:app:noManifolds", "%s", why);
+            end
+            if isempty(app.runTime())
+                error("phasecont:app:missingTime", "Enter the integration length T first.");
+            end
+            name = app.pointNames(numel(app.AutoEquilibria));
+            name = name(app.SelectedIndex);
+            [made, said] = app.addManifolds(pt);
+            if ~made
+                return
+            end
+            app.setStatus("Manifolds of " + name + ": " + said);
+        end
+
+        function [made, said] = addManifolds(app, pt)
+            % Compute, keep and draw the manifolds of the saddle PT; SAID is
+            % the sentence about them.
+            made = false;
+            said = "";
+            T = app.runTime();
+            m = app.Model;
+            p = app.Params;
+            mine = app.Generation;
+            c = classifyOrEmpty(pt);
+            [V, L] = eig(c.Jacobian);
+            rate = real(diag(L));
+            dirs = zeros(numel(pt.U), 0);
+            forward = false(1, 0);
+            words = strings(1, 0);
+            if c.NUnstable == 1
+                dirs(:, end+1) = real(V(:, find(rate > 0, 1)));
+                forward(end+1) = true;
+                words(end+1) = "unstable (forward)";
+            end
+            if c.NStable == 1
+                dirs(:, end+1) = real(V(:, find(rate < 0, 1)));
+                forward(end+1) = false;
+                words(end+1) = "stable (backward)";
+            end
+            idx = app.plottedIndices();
+            w = app.Window;
+            range = [w(2) - w(1), w(4) - w(3), diff(app.ZWindow)];
+            range = range(1:numel(idx));
+            ws = [warning("off", "phasecont:simulate:stoppedEarly"), ...
+                warning("off", "phasecont:simulate:ignoredOption")];
+            restore = onCleanup(@() warning(ws));
+            limit = app.stepArgs();
+            runs = cell(1, 0);
+            early = strings(1, 0);
+            for k = 1:size(dirs, 2)
+                v = dirs(:, k);
+                % The length of a small step along v on the screen.
+                h = 1e-7 * max(1, norm(pt.U)) / norm(v);
+                moved = app.toDisplay((pt.U(idx) + h * v(idx)).') - app.toDisplay(pt.U(idx).');
+                offset = app.ManifoldStart * h * v / norm(moved(1:numel(idx)) ./ range);
+                for side = [1 -1]
+                    span = [0, T];
+                    if ~forward(k)
+                        span = [0, -T];
+                    end
+                    r = phasecont.simulate(m, pt.U + side * offset, span, limit{:}, ...
+                        Params = p, Hmax = app.largestStep(T));
+                    if isvalid(app) && ~isempty(app.ClickHook)
+                        app.ClickHook();
+                    end
+                    if ~isvalid(app) || app.overtaken(mine, m, p)
+                        return
+                    end
+                    runs{end+1} = r; %#ok<AGROW>
+                    if r.Stop ~= "End"
+                        early(end+1) = sprintf("%.4g (%s)", r.T(end), r.Stop); %#ok<AGROW>
+                    end
+                end
+            end
+            % A second press for the same saddle takes the place of the first.
+            app.dropManifoldsOf(pt.U);
+            app.Saddles(:, end+1) = pt.U(:);
+            app.ManifoldRuns = [app.ManifoldRuns, runs];
+            app.Items = [app.Items, runs];
+            for k = 1:numel(runs)
+                app.drawItemBody(runs{k});
+            end
+            app.raiseAuto();
+            app.timeChanged();
+            app.updateColorLine();
+            made = true;
+            said = strjoin(words, " and ") + " over T = " + sprintf("%.6g", T) ...
+                + ", started 1e-4 of the window size off the saddle.";
+            if size(dirs, 2) < 2 && numel(pt.U) == 3
+                other = "stable";
+                if ~forward(1)
+                    other = "unstable";
+                end
+                said = said + " The " + other + " manifold is a surface and is not drawn.";
+            end
+            if ~isempty(early)
+                said = said + " Stopped early at t = " + strjoin(early, ", ") + ".";
+            end
+        end
+
+        function dropManifoldsOf(app, u)
+            % Take away the manifold runs that start beside the saddle U.
+            at = [];
+            if ~isempty(app.Saddles)
+                at = find(all(app.Saddles == u(:), 1));
+            end
+            if isempty(at)
+                return
+            end
+            gone = cell(1, 0);
+            for k = 1:numel(app.ManifoldRuns)
+                X0 = app.ManifoldRuns{k}.X0;
+                d = vecnorm(app.Saddles - X0, 2, 1);
+                [~, near] = min(d);
+                if any(at == near)
+                    gone{end+1} = app.ManifoldRuns{k}; %#ok<AGROW>
+                end
+            end
+            app.Items = app.Items(~cellfun(@(c) holds(gone, c), app.Items));
+            app.ManifoldRuns = app.ManifoldRuns(~cellfun(@(c) holds(gone, c), app.ManifoldRuns));
+            app.Saddles(:, at) = [];
+            for h = reshape(findobj(app.Axes, "Tag", "pc-manifold"), 1, [])
+                run = getappdata(h, "pcRun");
+                if holds(gone, run)
+                    delete(h);
+                end
+            end
+            app.drawRunHeads();
+        end
+
+        function dropManifoldRuns(app)
+            % The manifold runs, which belong to the values they were made
+            % with; the saddles stay noted, for followSaddles.
+            app.Items = app.Items(~cellfun(@(c) holds(app.ManifoldRuns, c), app.Items));
+            app.ManifoldRuns = cell(1, 0);
+        end
+
+        function lost = followSaddles(app, old)
+            % After a parameter moved: each noted saddle goes to the same
+            % point of the new list (samePoint, from the list OLD). LOST
+            % counts those with none; they are forgotten.
+            lost = 0;
+            keep = false(1, size(app.Saddles, 2));
+            for k = 1:size(app.Saddles, 2)
+                at = 0;
+                for i = 1:numel(old)
+                    if isequal(old(i).U(:), app.Saddles(:, k))
+                        at = i;
+                    end
+                end
+                if at > 0
+                    j = app.samePoint(old, at, app.AutoEquilibria);
+                    if j > 0 && app.noManifolds(app.AutoEquilibria(j)) == ""
+                        app.Saddles(:, k) = app.AutoEquilibria(j).U(:);
+                        keep(k) = true;
+                    end
+                end
+                lost = lost + ~keep(k);
+            end
+            app.Saddles = app.Saddles(:, keep);
+        end
+
+        function redrawManifolds(app, lost)
+            % Draw the manifolds of the noted saddles again, at the end of a
+            % parameter change; LOST saddles are said to be gone.
+            saddles = app.Saddles;
+            app.Saddles = zeros(size(saddles, 1), 0);
+            made = 0;
+            for k = 1:size(saddles, 2)
+                for i = 1:numel(app.AutoEquilibria)
+                    if isequal(app.AutoEquilibria(i).U(:), saddles(:, k)) && ~isempty(app.runTime())
+                        made = made + app.addManifolds(app.AutoEquilibria(i));
+                        if ~isvalid(app)
+                            return
+                        end
+                    end
+                end
+            end
+            text = "";
+            if made > 0
+                text = " The manifolds were drawn again at the new saddle.";
+            end
+            if lost > 0
+                text = text + " Some manifolds were removed: their saddle is not in the new list.";
+                if made == 0
+                    text = " The manifolds were removed: their saddle is not in the new list.";
+                end
+            end
+            if text ~= ""
+                app.setStatus(app.Status + text);
             end
         end
 
@@ -6807,6 +7105,10 @@ classdef PhasePlane < handle
                 if holds(app.InitialRuns, app.Items{k})
                     s.ItemBits(k) = bitor(s.ItemBits(k), app.InitialBit);
                 end
+                if holds(app.ManifoldRuns, app.Items{k})
+                    % An edit of the model drops them.
+                    s.ItemBits(k) = bitor(s.ItemBits(k), app.ManifoldBit);
+                end
             end
             s.View = [];
             if app.ZIndex > 0
@@ -6961,6 +7263,12 @@ classdef PhasePlane < handle
             if ~isempty(s.Orbits) && ~isempty(app.Orbits) && isvalid(app.Orbits)
                 app.Orbits.setState(s.Orbits);
             end
+            % The manifolds were those of the saddle of the old equations or
+            % values: they go.
+            stay = bitand(s.ItemBits, app.ManifoldBit) == 0;
+            s.Items = s.Items(stay);
+            s.ItemBits = s.ItemBits(stay);
+            s.ColorSlots = s.ColorSlots(stay);
             app.Items = s.Items;
             app.OpeningRuns = s.Items(bitand(s.ItemBits, app.OpeningBit) ~= 0);
             app.InitialRuns = s.Items(bitand(s.ItemBits, app.InitialBit) ~= 0);
@@ -7252,6 +7560,12 @@ classdef PhasePlane < handle
             app.Held = true;
             free = onCleanup(@() app.unhold());
             pick = app.pickState();
+            listed = app.AutoEquilibria;
+            % The manifolds come back when the knob is let go.
+            if ~isempty(app.ManifoldRuns)
+                app.dropManifoldRuns();
+                app.redrawItems();
+            end
             app.Params(app.parameterIndex(name)) = value;
             app.Moved = [];
             app.showValues();
@@ -7260,6 +7574,7 @@ classdef PhasePlane < handle
             app.setStatus(sprintf("%s = %.6g.", name, value) + app.tellPanels("drag"));
             app.updateEquilibria(false);
             app.restorePick(pick);
+            app.followSaddles(listed);
             app.checkOrbits(true);
             res = app.rerunItems(false, app.DragBudget);
             if res.Stale
@@ -7506,6 +7821,8 @@ classdef PhasePlane < handle
             end
             app.DragFrom = [];
             pick = app.pickState();
+            listed = app.AutoEquilibria;
+            app.dropManifoldRuns();
             app.Params(idx) = double(values(:));
             app.Moved = [];
             app.refreshControls();
@@ -7514,6 +7831,7 @@ classdef PhasePlane < handle
             app.setStatus(msg + app.tellPanels("params"));
             app.updateEquilibria(false);
             app.restorePick(pick);
+            lost = app.followSaddles(listed);
             after = app.pointCount();
             app.checkOrbits(false);
             res = app.rerunItems(true);
@@ -7522,6 +7840,7 @@ classdef PhasePlane < handle
             end
             app.redrawItems();
             app.setStatus(app.Status + app.rerunText(res) + app.countText(before, after));
+            app.redrawManifolds(lost);
         end
 
         function n = pointCount(app)
@@ -7912,6 +8231,8 @@ classdef PhasePlane < handle
             was = app.Params;
             generation = app.Generation;
             % moveTo finds no run to remove, and so says nothing of one.
+            % The manifolds belong to the values they were made with.
+            items = items(~cellfun(@(c) holds(app.ManifoldRuns, c), items));
             app.Items = items(~cellfun(@(c) isa(c, "phasecont.Trajectory") ...
                 || isa(c, "phasecont.Point"), items));
             try
@@ -7957,7 +8278,7 @@ classdef PhasePlane < handle
             % The color of the run TR in the plane, or [] when it is not
             % drawn there.
             color = [];
-            for h = reshape(findobj(app.Axes, "-regexp", "Tag", "^pc-(trajectory|cobweb)$"), 1, [])
+            for h = reshape(findobj(app.Axes, "-regexp", "Tag", "^pc-(trajectory|manifold|cobweb)$"), 1, [])
                 run = getappdata(h, "pcRun");
                 if ~isempty(run) && run == tr
                     color = h.Color;
@@ -8760,11 +9081,16 @@ classdef PhasePlane < handle
         end
 
         function replaceInitial(app, old, new)
-            % The records of the runs from the start values, of the colors and
-            % of the last runs follow a rerun.
+            % The records of the runs from the start values, of the colors, of
+            % the last runs and of the manifolds follow a rerun.
             for j = 1:numel(app.LastRuns)
                 if app.LastRuns{j} == old
                     app.LastRuns{j} = new;
+                end
+            end
+            for j = 1:numel(app.ManifoldRuns)
+                if app.ManifoldRuns{j} == old
+                    app.ManifoldRuns{j} = new;
                 end
             end
             for j = 1:numel(app.ColorRuns)
@@ -8999,17 +9325,20 @@ classdef PhasePlane < handle
         function forgetRuns(app)
             % What is noted of runs that are gone.
             app.LastRuns = cell(1, 0);
+            app.ManifoldRuns = cell(1, 0);
+            app.Saddles = zeros(numel(app.Model.Variables), 0);
         end
 
         function list = continuable(app)
             % The runs that Continue goes on: those of the last click, Run or
-            % Fill that are still there, else the last run.
+            % Fill that are still there, else the last run that is no
+            % manifold.
             here = @(c) holds(app.Items, c);
             list = app.LastRuns(cellfun(here, app.LastRuns));
             if isempty(list)
                 for k = numel(app.Items):-1:1
                     c = app.Items{k};
-                    if isa(c, "phasecont.Trajectory")
+                    if isa(c, "phasecont.Trajectory") && ~holds(app.ManifoldRuns, c)
                         list = {c};
                         return
                     end
@@ -9062,6 +9391,19 @@ classdef PhasePlane < handle
             else
                 app.Ui.Hold.Tooltip = 'Keep the curves shown now in a lighter color, to compare parameter values. Press again to release them.';
             end
+        end
+
+        function updateManifoldButton(app)
+            if ~isfield(app.Ui, "ManifoldBtn") || ~isvalid(app.Ui.ManifoldBtn) || app.jobBusy()
+                return
+            end
+            why = app.noManifolds(app.SelectedPoint);
+            app.Ui.ManifoldBtn.Enable = why == "";
+            if why == ""
+                why = "Draw the stable and unstable manifolds of the picked saddle over T, " ...
+                    + "started 1e-4 of the window size away from it.";
+            end
+            app.Ui.ManifoldBtn.Tooltip = char(why);
         end
 
         function takeSlice(app, name, value)
