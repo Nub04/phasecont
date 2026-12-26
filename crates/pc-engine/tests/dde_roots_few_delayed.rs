@@ -271,3 +271,64 @@ fn an_earlier_iterate_that_is_no_root_is_not_listed() {
         );
     }
 }
+
+// Two equal units that do not act on each other have every root of one unit twice. Newton's
+// method can carry one of the two eigenvalues at such a root to another root, so that one run
+// ends there.
+#[test]
+fn a_root_of_two_equal_units_is_listed_twice_also_where_one_run_ends_there() {
+    for (a0, gain, tau, n, re_min) in [
+        (
+            [-0.0214462, 0.578565, 0.781256, -0.162909],
+            0.0920661,
+            1.4544,
+            6,
+            -1.0,
+        ),
+        (
+            [0.677419, 0.38503, -0.853659, -1.05528],
+            -0.894394,
+            6.91434,
+            8,
+            -0.3,
+        ),
+    ] {
+        let one = LinearDde {
+            dim: 2,
+            a0: a0.to_vec(),
+            delays: vec![(tau, vec![gain, 0.0, 0.0, 0.0])],
+        };
+        let mut twin0 = vec![0.0; 16];
+        let mut twin1 = vec![0.0; 16];
+        for i in [0, 2] {
+            for r in 0..2 {
+                for c in 0..2 {
+                    twin0[(i + r) * 4 + i + c] = a0[r * 2 + c];
+                }
+            }
+            twin1[i * 4 + i] = gain;
+        }
+        let two = LinearDde {
+            dim: 4,
+            a0: twin0,
+            delays: vec![(tau, twin1)],
+        };
+        let one = run(&one, n, re_min);
+        let two = run(&two, n, re_min);
+        assert!(!one.roots.is_empty());
+        for z in &one.roots {
+            let near = two
+                .roots
+                .iter()
+                .filter(|r| (r.re - z.re).hypot(r.im - z.im) <= 1e-7)
+                .count();
+            assert_eq!(near, 2, "n {n}: {z:?} in {:?}", two.roots);
+        }
+        assert_eq!(
+            two.roots.len(),
+            2 * one.roots.len(),
+            "n {n}: {:?}",
+            two.roots
+        );
+    }
+}
