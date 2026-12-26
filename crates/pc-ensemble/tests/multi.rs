@@ -1081,7 +1081,7 @@ fn the_coverage_check_finds_a_member_that_nothing_wrote_or_that_was_written_twic
         other => panic!("expected BadJob, got {other:?}"),
     };
     assert!(
-        t.contains("multi-device merge") && t.contains("member 70"),
+        t.contains("multi-device merge") && t.contains("member 71"),
         "{t}"
     );
     c.mark(70..130).unwrap();
