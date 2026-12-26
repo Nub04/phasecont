@@ -781,6 +781,9 @@ classdef Studio < handle
                 end
                 pp = app.replacePlane(m);
                 pp.takeEditState(state);
+                if isvalid(app) && isvalid(pp)
+                    pp.restartNames();
+                end
                 if isvalid(app)
                     panels = {app.Ensembler, app.Fitter};
                     for k = 1:2
@@ -802,6 +805,7 @@ classdef Studio < handle
             if isvalid(app) && isvalid(pp)
                 pp.fitOpening();
                 if isvalid(app) && isvalid(pp)
+                    pp.restartNames();
                     app.setStatus(strip(said + " " + pp.Status));
                 end
             end

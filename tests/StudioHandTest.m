@@ -196,6 +196,40 @@ classdef StudioHandTest < matlab.unittest.TestCase
             testCase.verifyFalse(shown(z), "More is closed again");
         end
 
+        % ---- the names of the points ----
+
+        function aPointKeepsItsName(testCase)
+            [st, p] = testCase.open(testCase.Predator);
+            % No search has run since the opening named the points.
+            testCase.assertNumElements(p.AutoEquilibria, 3);
+            first = testCase.pointNames(st);
+            for w = {[-1 5 -1 3], [0.5 6 -0.5 3], [-6 6 -4 4]}
+                p.setWindow(w{1});
+                for name = testCase.pointNames(st)
+                    testCase.verifyTrue(any(name == first), name + " in " + mat2str(w{1}) ...
+                        + ", first " + join(first, ", "));
+                end
+            end
+            % Zooms that leave points out and bring them back.
+            for w = {[2 6 -0.5 1], [0.5 1.6 1 2], [-1 5 -1 3]}
+                p.setWindow(w{1});
+                for name = testCase.pointNames(st)
+                    testCase.verifyTrue(any(name == first), name + " in " + mat2str(w{1}) ...
+                        + ", first " + join(first, ", "));
+                end
+            end
+            p.setParameter("d", 0.52);
+            testCase.verifyEqual(extractBefore(testCase.pointNames(st), " "), ...
+                extractBefore(first, " "), join(testCase.pointNames(st), ", "));
+            testCase.push(st, "pc-fit-window");
+            testCase.verifyEqual(extractBefore(testCase.pointNames(st), " "), ...
+                extractBefore(first, " "), join(testCase.pointNames(st), ", "));
+            h = findobj(p.Axes, "Tag", "pc-point-name");
+            testCase.verifyEqual(sort(string({h.String})), ["P1" "P2" "P3"]);
+            testCase.push(st, "pc-btn-reset");
+            testCase.verifyEqual(extractBefore(testCase.pointNames(st), " "), ["P1" "P2" "P3"]);
+        end
+
     end
 end
 

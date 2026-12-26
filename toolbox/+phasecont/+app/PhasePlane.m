@@ -355,6 +355,13 @@ classdef PhasePlane < handle
         % The z variable and the range of the first 3D view (firstThreeD),
         % which Reset gives again; no variable before that view.
         First3D struct = struct("Index", 0, "Range", [0 0])
+        % Every point that has had a name since the opening, one per row as
+        % listedStates gives it, with the number in its name (P1, P2 ...),
+        % and the rows and numbers of the list shown now.
+        NamedStates (:,:) double = zeros(0, 0)
+        NameNumbers (1,:) double = zeros(1, 0)
+        ListedPoints (:,:) double = zeros(0, 0)
+        ListedNumbers (1,:) double = zeros(1, 0)
         % A button press in the 3D view under way (startTurn): a click is a
         % press and a release that stay put, and a drag turns the view.
         Turn = []
@@ -1481,6 +1488,7 @@ classdef PhasePlane < handle
                 "Direction", app.Direction, "Window", app.Window, ...
                 "Pair", [app.XIndex app.YIndex], "Coordinates", app.Coordinates, ...
                 "MaxSteps", app.MaxSteps);
+            app.restartNames();
         end
 
         function init = modelStart(app)
@@ -3389,10 +3397,34 @@ classdef PhasePlane < handle
             app.raiseAuto();
         end
 
-        function names = pointNames(~, n)
+        function names = pointNames(app, n)
             % The names of the first N rows of the Points list, the same on
-            % the plane, in the list and in the T-D view.
-            names = "P" + (1:n);
+            % the plane, in the list and in the T-D view. A point keeps its
+            % name when a new search finds it again (Fit, a zoom, a step of
+            % a parameter), also after a window that left it out.
+            U = app.listedStates();
+            if ~isempty(U) && ~isequaln(U, app.ListedPoints)
+                [app.ListedNumbers, app.NamedStates, app.NameNumbers] = ...
+                    sameNumbers(app.NamedStates, app.NameNumbers, U);
+                app.ListedPoints = U;
+            end
+            names = "P" + app.ListedNumbers(1:n);
+        end
+
+        function U = listedStates(app)
+            % The points of the Points list, one per row: 0 and the state of
+            % a point the search found, then 1 and the place on the plot of
+            % one on the singular set.
+            m = numel(app.Model.Variables);
+            U = zeros(0, m + 1);
+            for pt = app.AutoEquilibria
+                U(end+1, :) = [0, pt.U(:).']; %#ok<AGROW>
+            end
+            for s = app.AutoSingular
+                row = [1, zeros(1, m)];
+                row(1 + (1:numel(s.Display))) = s.Display;
+                U(end+1, :) = row; %#ok<AGROW>
+            end
         end
 
         function text = searchText(app)
@@ -5989,6 +6021,23 @@ classdef PhasePlane < handle
             end
         end
 
+        function restartNames(app)
+            % The points listed now are P1, P2, ... in their order: the end
+            % of an opening, and Reset.
+            changed = ~isequal(app.ListedNumbers, 1:numel(app.ListedNumbers));
+            app.NamedStates = zeros(0, 0);
+            app.NameNumbers = zeros(1, 0);
+            app.ListedPoints = zeros(0, 0);
+            app.ListedNumbers = zeros(1, 0);
+            % The list shown now is named at once: a zoom can come before
+            % anything draws the list again.
+            app.pointNames(0);
+            if changed
+                app.drawAuto();
+                app.fillAutoTable();
+            end
+        end
+
         function note = outsideNote(app)
             % A sentence for the status when the window does not hold the
             % state that moveTo marked, else "". RunPanel writes its own
@@ -6623,6 +6672,7 @@ classdef PhasePlane < handle
             if ~isvalid(app)
                 return
             end
+            app.restartNames();
             app.setStatus("Reset to the model as it opened. Removed " ...
                 + counted(removed, "run", "runs") + "." + note + " " + app.Status);
         end
@@ -8462,6 +8512,58 @@ function place(component, row, col)
 % Put a component in a grid cell.
 component.Layout.Row = row;
 component.Layout.Column = col;
+end
+
+function [num, mem, memNum] = sameNumbers(old, oldNum, new)
+% NUM is the number in the name of each row of NEW: a row that lies near a
+% row of OLD takes its number, each other the smallest number that no row
+% has. The first column is the kind of the point, which must be equal. Near
+% is within a quarter of the spread of the points in every variable. MEM and
+% MEMNUM are the rows of NEW and, after them, those of OLD that none took,
+% so a point that returns finds its number: at most 64 of them, the ones
+% that were listed last.
+n = size(new, 1);
+num = zeros(1, n);
+if size(old, 2) ~= size(new, 2)
+    old = zeros(0, size(new, 2));
+    oldNum = zeros(1, 0);
+end
+gone = true(1, size(old, 1));
+if ~isempty(old)
+    both = [old; new];
+    scale = max(max(both, [], 1) - min(both, [], 1), max(abs(both), [], 1));
+    % A variable that is rounding residue of 0 at every point.
+    scale = max(scale, 1e-6 * max(scale));
+    scale(scale == 0) = 1;
+    D = zeros(size(old, 1), n);
+    for i = 1:size(old, 1)
+        D(i, :) = max(abs(new - old(i, :)) ./ scale, [], 2).';
+        D(i, new(:, 1) ~= old(i, 1)) = Inf;
+    end
+    while ~isempty(D)
+        [d, at] = min(D(:));
+        if ~(d <= 0.25)
+            break
+        end
+        [i, j] = ind2sub(size(D), at);
+        num(j) = oldNum(i);
+        gone(i) = false;
+        D(i, :) = Inf;
+        D(:, j) = Inf;
+    end
+end
+for j = find(num == 0)
+    k = 1;
+    while any(num == k) || any(oldNum == k)
+        k = k + 1;
+    end
+    num(j) = k;
+end
+mem = [new; old(gone, :)];
+memNum = [num, oldNum(gone)];
+kept = 1:min(numel(memNum), n + 64);
+mem = mem(kept, :);
+memNum = memNum(kept);
 end
 
 function text = withoutMissed(text)
