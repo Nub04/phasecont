@@ -768,7 +768,7 @@ classdef Studio < handle
             app.requireWindow();
             app.requireIdle();
             old = app.Plane;
-            if ~fresh && ~isempty(old) && isvalid(old) && old.sameKind(m)
+            if ~fresh && ~isempty(old) && isvalid(old) && isvalid(old.Model) && old.sameKind(m)
                 state = old.editState();
                 % The boxes of the Ensemble and Fit tabs go to the new ones.
                 panels = {app.Ensembler, app.Fitter};
@@ -1193,8 +1193,7 @@ classdef Studio < handle
 
         function onFigureTheme(app)
             % Fired by the figure when its theme changes.
-            if ~isempty(app.Model) && ~isvalid(app.Model)
-                app.setStatus("The model of this window was deleted. Open a model to go on.");
+            if app.modelGone()
                 return
             end
             if ~isempty(app.Plane) && isvalid(app.Plane)
@@ -1595,7 +1594,19 @@ classdef Studio < handle
             end
         end
 
+        function gone = modelGone(app)
+            % True when the model of the window was deleted, which the
+            % status line then says.
+            gone = ~isempty(app.Model) && ~isvalid(app.Model);
+            if gone
+                app.setStatus("The model of this window was deleted. Open a model to go on.");
+            end
+        end
+
         function onCopyScript(app)
+            if app.modelGone()
+                return
+            end
             try
                 app.copyScript();
             catch err
@@ -1625,6 +1636,9 @@ classdef Studio < handle
         end
 
         function onExportLatex(app)
+            if app.modelGone()
+                return
+            end
             try
                 if ~app.readyToExport()
                     return
@@ -1646,6 +1660,9 @@ classdef Studio < handle
         end
 
         function onSaveSession(app)
+            if app.modelGone()
+                return
+            end
             [f, d] = uiputfile("*.json", "Save session", "session.pcsession.json");
             figure(app.Figure);
             if isequal(f, 0)
@@ -2020,7 +2037,7 @@ classdef Studio < handle
             % A case of the bar was picked: its parameters are set in one go
             % and what is on screen is computed once.
             p = app.Plane;
-            if isempty(p) || ~isvalid(p)
+            if isempty(p) || ~isvalid(p) || app.modelGone()
                 return
             end
             try
@@ -2035,7 +2052,7 @@ classdef Studio < handle
 
         function caseStatus(app, text)
             % The status line of the plane, or of the window without one.
-            if isempty(app.Figure) || ~isvalid(app.Figure)
+            if isempty(app.Figure) || ~isvalid(app.Figure) || app.modelGone()
                 return
             end
             if ~isempty(app.Plane) && isvalid(app.Plane)

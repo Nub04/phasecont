@@ -602,6 +602,54 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             testCase.verifyRefused(h, "pi");
         end
 
+        % ---- the other buttons of a window whose model was deleted ----
+
+        function noButtonBreaksAfterTheModelWasDeleted(testCase)
+            m = phasecont.Model.fromSource("par a=1" + newline + "x'=y" + newline ...
+                + "y'=-x+a" + newline + "done" + newline);
+            st = phasecont.app.Studio(Visible = "off", Model = m);
+            testCase.addTeardown(@() delete(st));
+            testCase.resize(st, 1400, 850);
+            delete(m);
+            gone = "The model of this window was deleted.";
+            tags = ["pc-btn-clear" "pc-slider-add" "pc-slider-diagram-1" "pc-t-half" ...
+                "pc-t-double" "pc-case-add" "pc-tool-copy-as-script"];
+            % A callback of the plane says it once, so the line is not
+            % cleared between these.
+            for tag = tags
+                b = testCase.one(st, tag);
+                b.ButtonPushedFcn(b, struct());
+                testCase.verifySubstring(st.Status, gone, tag);
+            end
+            for tag = ["pc-slider-from-1" "pc-slider-to-1" "pc-slider-target-1"]
+                st.setStatus("");
+                b = testCase.one(st, tag);
+                b.ValueChangedFcn(b, struct("Value", b.Value));
+                testCase.verifySubstring(st.Status, gone, tag);
+            end
+        end
+
+        function aModelFileOpensAfterTheModelWasDeleted(testCase)
+            file = testCase.folder() + "/decay.ode";
+            writelines(testCase.Decay + "done", file);
+            for way = ["file" "button"]
+                m = phasecont.Model.fromSource("par b=1" + newline + "u'=-b*u" ...
+                    + newline + "done" + newline);
+                st = phasecont.app.Studio(Visible = "off", Model = m);
+                testCase.addTeardown(@() delete(st));
+                delete(m);
+                if way == "file"
+                    st.Editor.openFile(file);
+                else
+                    b = findobj(st.Figure, "Type", "uibutton", "Text", "Open in plane");
+                    b.ButtonPushedFcn(b, struct());
+                end
+                testCase.assertNotEmpty(st.Plane, way);
+                testCase.assertTrue(isvalid(st.Plane.Model), way + ": " + st.Status);
+                testCase.verifyNotEmpty(st.Plane.clickAt(0.5, 0), way);
+            end
+        end
+
         % ---- the help of the equilibrium search ----
 
         function theHelpSaysWhatHoldsForRootsFarBelowOne(testCase)

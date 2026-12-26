@@ -326,6 +326,7 @@ classdef ModelEditor < handle
                 app (1,1) phasecont.app.ModelEditor
                 file (1,1) string
             end
+            app.forgetDeleted();
             if isempty(app.Model)
                 error("phasecont:app:noModel", ...
                     "There is no model to save. Click Check first.");
@@ -356,6 +357,7 @@ classdef ModelEditor < handle
                 app (1,1) phasecont.app.ModelEditor
                 options.Visible (1,1) string {mustBeMember(options.Visible, ["on" "off"])} = "on"
             end
+            app.forgetDeleted();
             if isempty(app.Model)
                 error("phasecont:app:noModel", ...
                     "There is no model yet. Click Check first.");
@@ -449,6 +451,7 @@ classdef ModelEditor < handle
         function ok = checkTab(app, byUser)
             % check, and, when BYUSER, a question before the branches of a
             % diagram that are in no saved session go with the old model.
+            app.forgetDeleted();
             try
                 app.Typed.names = strings(0, 1);
                 app.Typed.values = zeros(0, 1);
@@ -476,7 +479,7 @@ classdef ModelEditor < handle
             shared = true;
             if byUser && app.holdsUnsaved()
                 now = app.Studio.Model;
-                if now.Source == m.Source
+                if ~isempty(now) && isvalid(now) && now.Source == m.Source
                     % The same text is the same model: nothing to replace.
                     m = now;
                     shared = false;
@@ -1309,7 +1312,20 @@ classdef ModelEditor < handle
     end
 
     methods (Access = private)
+        function forgetDeleted(app)
+            % A model that was deleted is none: the next check builds one.
+            if ~isempty(app.Model) && ~isvalid(app.Model)
+                app.Model = phasecont.Model.empty;
+            end
+        end
+
         function onPhasePlane(app)
+            if ~isempty(app.Model) && ~isvalid(app.Model)
+                % The model was deleted: build it again from the tab.
+                if ~app.checkTab(true) || ~isvalid(app)
+                    return
+                end
+            end
             if isempty(app.Model) && ~isempty(app.Diagnostics)
                 % Check has run and failed: keep saying so.
                 app.setStatus(sprintf("%d problem(s). No model yet. Correct " ...
@@ -1321,7 +1337,7 @@ classdef ModelEditor < handle
                     && ~isempty(st.Plane) && isvalid(st.Plane)
                 % The button replaces no plane that already shows this
                 % model, and asks before unsaved branches go.
-                if st.Plane.Model.Source == app.Model.Source
+                if isvalid(st.Plane.Model) && st.Plane.Model.Source == app.Model.Source
                     app.guard(@() st.show("Plane"));
                     return
                 end

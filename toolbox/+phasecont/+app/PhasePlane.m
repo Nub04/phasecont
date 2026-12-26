@@ -7897,6 +7897,9 @@ classdef PhasePlane < handle
         end
 
         function onScaleT(app, factor)
+            if app.modelGone()
+                return
+            end
             T = app.runTime();
             if isempty(T)
                 return
@@ -8186,6 +8189,9 @@ classdef PhasePlane < handle
         end
 
         function onClear(app)
+            if app.modelGone()
+                return
+            end
             app.clear();
         end
 
