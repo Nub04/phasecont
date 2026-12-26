@@ -106,6 +106,10 @@ limits = struct("Tables", 10000, "TablePoints", 4000000, ...
 note = "ok covers parse and lowering within the limits and the engine's " + ...
     "refusals of the model at compile (SCAN013), not the evaluator or running the model.";
 
+% A missing name is no name, as a missing Text is no text.
+if ismissing(source)
+    source = "";
+end
 problem = "";
 if ~ismissing(options.Text)
     if strlength(source) > 0

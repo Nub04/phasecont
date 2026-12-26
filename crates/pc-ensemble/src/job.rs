@@ -747,14 +747,15 @@ fn before(i: usize, t0: f64) -> String {
     }
 }
 
-/// Every input must be finite and must stay finite after rounding to `T`.
+/// Every input must be finite and must stay finite after rounding to `T`. A message counts
+/// the members from 1, as MATLAB does; a state or a parameter index counts from 0.
 fn check_inputs<T: Real>(job: &Job, n: usize, n_p: usize) -> Result<(), EnsembleError> {
     for (i, &v) in job.x0.iter().enumerate() {
         if !T::from_f64(v).is_finite() {
             return bad(format!(
                 "x0[{}] of member {} ({}) is not finite in {} precision",
                 i % n,
-                i / n,
+                i / n + 1,
                 Short(v),
                 T::NAME
             ));
@@ -769,7 +770,7 @@ fn check_inputs<T: Real>(job: &Job, n: usize, n_p: usize) -> Result<(), Ensemble
                 "parameter {}{} ({}) is not finite in {} precision",
                 i % n_p.max(1),
                 match job.params {
-                    Params::PerMember(_) => format!(" of member {}", i / n_p.max(1)),
+                    Params::PerMember(_) => format!(" of member {}", i / n_p.max(1) + 1),
                     Params::Shared(_) => String::new(),
                 },
                 Short(v),

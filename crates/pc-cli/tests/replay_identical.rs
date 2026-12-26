@@ -95,6 +95,17 @@ fn a_changed_coefficient_is_not_identical() {
 }
 
 #[test]
+fn one_changed_value_differs_and_two_differ() {
+    passes_but_differs("one", "(H): omega differs", |s| {
+        s["branches"][0]["specials"][0]["omega"] = Value::from(123.0);
+    });
+    passes_but_differs("two", "(H): coefficient, omega differ", |s| {
+        s["branches"][0]["specials"][0]["omega"] = Value::from(123.0);
+        s["branches"][0]["specials"][0]["coefficient"] = Value::from(123.0);
+    });
+}
+
+#[test]
 fn a_changed_warning_is_not_identical() {
     passes_but_differs("warnings", "branch 1: warnings differ", |s| {
         s["branches"][0]["warnings"] = serde_json::json!(["something else"]);
@@ -209,5 +220,6 @@ fn a_cancelled_run_with_another_point_or_label_fails() {
     let (rc, run) = replay_cancelled("none", 0, |_, _| {});
     assert_eq!(run["pass"], false, "{run}");
     assert!(says(&run).contains("no stored points"), "{run}");
+    assert_eq!(run["identical"], false, "{run}");
     assert_eq!(rc, 1);
 }

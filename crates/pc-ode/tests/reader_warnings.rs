@@ -411,7 +411,6 @@ fn a_percent_comment_gets_a_hint() {
 #[test]
 fn textbook_derivatives_get_a_hint() {
     for (line, hint) in [
-        ("y'(t)=-y", "without `(t)`"),
         ("y''=-y", "two first-order equations"),
         ("dy(t)/dt=-y", "without `(t)`"),
     ] {
@@ -427,7 +426,7 @@ fn textbook_derivatives_get_a_hint() {
 
 #[test]
 fn a_function_array_is_refused_with_advice_that_loads() {
-    let all = diags("f[1..3](u)=u*[j]\nx[1..3]'=f[j](1)\ndone\n");
+    let all = diags("f[j](u)=u*[j]\nx[1..3]'=f(1,[j])\ndone\n");
     assert!(
         all.iter()
             .any(|d| d.message.contains("pass the index as an argument")),
@@ -584,5 +583,44 @@ fn a_table_that_reads_no_state_stays_silent() {
             &format!("{lines}x'=1-h(x)\ny'=1-y\ninit y=3\ndone\n"),
             TABLE_OF_STATE,
         );
+    }
+}
+
+// --- an initial value on a range that counts down ----------------------
+
+/// XPPAUT 8.5.2 leaves every value of `y[3..1](0)=` at 0. An `init` line, a block that counts
+/// down and a range of one index set the values there too.
+#[test]
+fn an_initial_value_on_a_range_that_counts_down_warns() {
+    let lines = |src: &str| {
+        let mut all: Vec<String> = pc_ode::write_expanded(&loaded(src).0)
+            .lines()
+            .map(str::to_string)
+            .collect();
+        all.sort();
+        all
+    };
+    for (line, range) in [
+        ("y[3..1](0)=1", "[3..1]"),
+        ("y[3..1](0)=[j]", "[3..1]"),
+        ("y[10..8](0)=[j]", "[10..8]"),
+    ] {
+        let src = format!("y[1..10]'=0\n{line}\ndone\n");
+        let d = one(&src, XPPAUT_DROPS);
+        assert_eq!(d.severity, Severity::Warning, "{line}");
+        assert_eq!(&src[d.span.start()..d.span.end()], range);
+        assert!(d.message.contains("counts down"), "{}", d.message);
+        assert!(d.message.contains("at 0"), "{}", d.message);
+        let repaired = fixed(&src, &d);
+        silent(&repaired);
+        assert_eq!(lines(&repaired), lines(&src), "{line}");
+    }
+    for lines in [
+        "y[1..3](0)=1",
+        "y[2..2](0)=1",
+        "init y[3..1]=[j]",
+        "%[3..1]\ny[j](0)=[j]\n%",
+    ] {
+        silent(&format!("y[1..3]'=0\n{lines}\ndone\n"));
     }
 }

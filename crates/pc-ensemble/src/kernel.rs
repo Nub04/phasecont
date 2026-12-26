@@ -277,6 +277,12 @@ fn rounded_products(body: &str, integrator: Integrator) -> String {
             ),
             ("y[i] + h * k[i]", "y[i] + pc_mul(h, k[i], pc_z)", 1),
             ("s2 + d * d", "s2 + pc_mul(d, d, pc_z)", 1),
+            ("h = h * PC_FIFTH;", "h = pc_mul(h, PC_FIFTH, pc_z);", 1),
+            (
+                "PC_TENTH * pc_fabs(h) > pc_fabs(t0) * PC_UROUND",
+                "pc_mul(PC_TENTH, pc_fabs(h), pc_z) > pc_mul(pc_fabs(t0), PC_UROUND, pc_z)",
+                1,
+            ),
             ("sf + a * a", "sf + pc_mul(a, a, pc_z)", 1),
             ("sy + b * b", "sy + pc_mul(b, b, pc_z)", 1),
             ("sd + d * d", "sd + pc_mul(d, d, pc_z)", 1),
@@ -505,6 +511,13 @@ fn with_calls(
                 &b,
                 "                st = PC_NONFINITE;\n            }\n        }\n        if (st == PC_RUNNING) {\n",
                 "                st = PC_NONFINITE;\n            }\n        }\n        if (*cerr != 0u) {\n            st = PC_RECURSION_DEPTH;\n        }\n        if (st == PC_RUNNING) {\n",
+                1,
+            );
+            // A call past the cap ends the repeats of the trial point of the first step.
+            b = swap(
+                &b,
+                "        if ((bad & again) == 0u) {\n",
+                "        if ((bad & again) == 0u || *cerr != 0u) {\n",
                 1,
             );
             b = swap(
@@ -976,14 +989,16 @@ PC_FN pc_real pc_clamp(pc_real x, pc_real lo, pc_real hi)
     return (x < lo) ? lo : ((x > hi) ? hi : x);
 }
 
-PC_FN pc_real pc_hinit(pc_real t0, pc_real rtol, pc_real atol, pc_real hmax,
+PC_FN pc_real pc_hinit(pc_real t0, pc_real tend, pc_real rtol, pc_real atol, pc_real hmax,
                        PC_SCR pc_real *y, PC_SCR pc_real *yt, PC_SCR pc_real *k,
                        PC_IN pc_real *par)
 {
     pc_uint i;
     pc_real dnf = PC_ZERO;
     pc_real dny = PC_ZERO;
-    pc_real s2 = PC_ZERO;
+    pc_real s2;
+    pc_real at;
+    pc_uint again = 0u;
     pc_uint big;
     pc_real root_dnf;
     pc_real root_dny;
@@ -1033,14 +1048,38 @@ PC_FN pc_real pc_hinit(pc_real t0, pc_real rtol, pc_real atol, pc_real hmax,
         h = pc_sqrt(dny / dnf) * PC_C001;
     }
     h = pc_fmin2(h, hmax);
-    for (i = 0u; i < PC_N; i++) {
-        yt[i] = y[i] + h * k[i];
-    }
-    pc_rhs(t0 + h, yt, par, k + PC_N);
-    for (i = 0u; i < PC_N; i++) {
-        pc_real sk = atol + rtol * pc_fabs(y[i]);
-        pc_real d = (k[PC_N + i] - k[i]) / sk;
-        s2 = s2 + d * d;
+    at = t0 + h;
+    /* An infinite value at the trial point would give a step of 0. The point is then repeated
+       as in `simulate`: cut to end at the last time when it reaches past it, then a fifth as
+       long each time until it is finite. A NaN there keeps the step it gives. A warp whose
+       members all pass the first trial leaves the loop together. */
+    for (;;) {
+        pc_uint bad = 0u;
+        for (i = 0u; i < PC_N; i++) {
+            yt[i] = y[i] + h * k[i];
+        }
+        pc_rhs(at, yt, par, k + PC_N);
+        s2 = PC_ZERO;
+        for (i = 0u; i < PC_N; i++) {
+            pc_real sk = atol + rtol * pc_fabs(y[i]);
+            pc_real d = (k[PC_N + i] - k[i]) / sk;
+            s2 = s2 + d * d;
+            bad |= pc_isfinite(k[PC_N + i]) ? 0u : 1u;
+        }
+        again |= (!pc_isfinite(s2) && s2 == s2) ? 1u : 0u;
+        if ((bad & again) == 0u) {
+            break;
+        }
+        if (h > tend - t0) {
+            h = tend - t0;
+            at = tend;
+        } else {
+            h = h * PC_FIFTH;
+            at = t0 + h;
+        }
+        if (!(pc_isfinite(h) && PC_TENTH * pc_fabs(h) > pc_fabs(t0) * PC_UROUND)) {
+            return PC_ZERO;
+        }
     }
     root_s2 = pc_sqrt(s2);
     if (!pc_isfinite(s2) && s2 == s2) {
@@ -1165,7 +1204,7 @@ PC_FN void pc_member(PC_IN pc_real *PC_RESTRICT rc, PC_IN pc_ulong *PC_RESTRICT 
             }
         }
         if (st == PC_RUNNING) {
-            h = pc_hinit(rc[0], rtol, atol, hmax, y, yt, k, par);
+            h = pc_hinit(rc[0], times[ns - 1u], rtol, atol, hmax, y, yt, k, par);
             if (!(pc_isfinite(h) && h > PC_ZERO)) {
                 st = PC_NONFINITE;
             } else {

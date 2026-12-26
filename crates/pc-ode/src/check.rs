@@ -381,6 +381,8 @@ struct Checker<'a> {
     declarer: Option<Span>,
     /// Keys that a statement tried to declare but are reserved.
     reserved_tried: HashSet<String>,
+    /// The right operands of the chains being walked, one list for all of them.
+    spine: Vec<&'a Expr>,
     /// Every global name that was declared without error, for the name
     /// length warning.
     declared: Vec<(Option<usize>, &'a Ident)>,
@@ -429,6 +431,7 @@ impl<'a> Checker<'a> {
             simulation_only: false,
             declarer: None,
             reserved_tried: HashSet::new(),
+            spine: Vec::new(),
             declared: Vec::new(),
             params: Vec::new(),
             edges: Vec::new(),
@@ -1061,7 +1064,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn walk(&mut self, expr: &Expr, owner: Owner<'a>) {
+    fn walk(&mut self, expr: &'a Expr, owner: Owner<'a>) {
         match expr {
             Expr::Num { .. } | Expr::Index(_) | Expr::Error { .. } => {}
             Expr::Name(id) => self.name_use(id, owner),
@@ -1071,12 +1074,25 @@ impl<'a> Checker<'a> {
                 }
                 self.walk(operand, owner);
             }
-            Expr::Binary { op, lhs, rhs, .. } => {
-                if op.is_comparison() || op.is_logical() {
-                    self.smooth = false;
+            Expr::Binary { .. } => {
+                // A long sum is a deep tree down its left side: that side is walked
+                // in a loop, and the operands in the order of the text.
+                let base = self.spine.len();
+                let mut left = expr;
+                while let Expr::Binary { op, lhs, rhs, .. } = left {
+                    if op.is_comparison() || op.is_logical() {
+                        self.smooth = false;
+                    }
+                    self.spine.push(rhs);
+                    left = lhs;
                 }
-                self.walk(lhs, owner);
-                self.walk(rhs, owner);
+                self.walk(left, owner);
+                // Innermost first, which is the order of the text.
+                while self.spine.len() > base
+                    && let Some(rhs) = self.spine.pop()
+                {
+                    self.walk(rhs, owner);
+                }
             }
             Expr::If {
                 cond, then, else_, ..

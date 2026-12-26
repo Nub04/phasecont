@@ -1,0 +1,7 @@
+# fn-array-range: Does f[1..3](u)=u*[j] on a range line declare f1, f2 and f3?
+# xpp: v@1=321
+# pc: ok
+f[1..3](u)=u*[j]
+x'=0
+aux v=f1(1)+10*f2(1)+100*f3(1)
+@ total=1,dt=1,meth=euler

@@ -1,0 +1,12 @@
+# fn-array-formal: Does a formal name of a function take an index, as in f[j](u[j],v)?
+# xpp: v@1=321 w@1=6
+# states: 3
+# pc: ok
+%[1..3]
+f[j](u[j],v)=u[j]*[j]+v
+x[j]'=f[j](1,0)
+%
+g(u[2])=u2*3
+aux v=f1(1,0)+10*f2(1,0)+100*f3(1,0)
+aux w=g(2)
+@ total=1,dt=1,meth=euler

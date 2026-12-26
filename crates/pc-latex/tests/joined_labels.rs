@@ -124,25 +124,19 @@ fn a_blanked_label_leaves_no_comma() {
     }
 }
 
-/// pgfplots cuts a node at the edge of the axis. A joined label is longer than one label and
-/// would lose a whole name there ("BP, LPC" printed as "BP"), so such a figure clips its curves
-/// one by one and leaves the labels whole.
+/// pgfplots cuts a node at the edge of the axis: "LPC" printed as "LP", and "BP, LPC" as "BP". So a
+/// figure clips its curves one by one and leaves the labels whole.
 #[test]
-fn a_figure_with_a_joined_label_does_not_cut_it() {
+fn a_figure_does_not_cut_its_labels() {
     let line = "  clip mode=individual,";
-    let joined = figure(json!([
-        {"label": "BP", "x": 1, "y": 1},
-        {"label": "LPC", "x": 1, "y": 1}
-    ]));
-    assert_eq!(starting(&joined, line), [line], "{joined}");
-    // no other figure changes
     for marks in [
         json!([]),
+        json!([{"label": "BP", "x": 1, "y": 1}, {"label": "LPC", "x": 1, "y": 1}]),
         json!([{"label": "BP", "x": 1, "y": 1}]),
         json!([{"label": "BP", "x": 1, "y": 1}, {"label": "BP", "x": 1, "y": 1}]),
         json!([{"label": "BP", "x": 1, "y": 1}, {"label": "LP", "x": 0, "y": 1}]),
     ] {
         let tex = figure(marks);
-        assert!(!tex.contains("clip"), "{tex}");
+        assert_eq!(starting(&tex, line), [line], "{tex}");
     }
 }

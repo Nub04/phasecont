@@ -1,7 +1,6 @@
 classdef FitDataFileTest < matlab.unittest.TestCase
     % A .mat data file of the Fit panel that somebody else made. MATLAB runs
-    % code of a .mat file when it loads it. A version 7.3 file tells the class
-    % of a variable without loading it, so only the data of such a file is
+    % code of a .mat file when it loads it, so only the data of the file is
     % loaded.
 
     properties (Constant)
@@ -85,16 +84,17 @@ classdef FitDataFileTest < matlab.unittest.TestCase
                 "a variable that is not the data was built");
         end
 
-        function aVersion73FileTakesTheClassesItTookBefore(testCase)
+        function aVersion73FileTakesPlainNumbers(testCase)
+            % A sparse matrix and a table, which were taken before, are
+            % refused now: FitMatFileTest.
             file = testCase.Folder + "/n.mat";
             note = "text"; flag = true; opts = struct("a", 1); list = {1, 2};
-            for data = {single([0 1; 1 2]), int16([0 1; 1 2]), ...
-                    sparse([0 1; 1 2]), table([0; 1], [1; 2])}
+            for data = {single([0 1; 1 2]), int16([0 1; 1 2])}
                 d = data{1};
                 save(file, "d", "note", "flag", "opts", "list", "-v7.3");
                 [t, Y] = phasecont.app.FitPanel.readData(file);
-                testCase.verifyEqual(full(t), [0; 1], class(data{1}));
-                testCase.verifyEqual(full(Y), [1; 2], class(data{1}));
+                testCase.verifyEqual(t, [0; 1], class(data{1}));
+                testCase.verifyEqual(Y, [1; 2], class(data{1}));
             end
         end
 

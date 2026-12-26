@@ -95,6 +95,12 @@ classdef TimeView < handle
                 end
             end
             hold(ax, "off");
+            % With more runs the keys are in the ink of the theme: they follow
+            % a later change of the theme of the copy.
+            if isprop(fig, "ThemeChangedFcn")
+                fig.ThemeChangedFcn = @(~, ~) set(findobj(ax, "Tag", "pc-time-key", ...
+                    "-and", "UserData", true), "Color", ax.XColor);
+            end
         end
 
         function refresh(obj)
@@ -238,6 +244,11 @@ classdef TimeView < handle
                 msg = "The plane has no time plot for a delay model.";
             elseif isempty(runs)
                 msg = "Press Run, or click in the 2D tab";
+                bare = m.Variables(isnan(m.Init));
+                if ~isempty(bare)
+                    msg = "Give a start value for " + strjoin(bare, ", ") ...
+                        + " and press Run, or click in the 2D tab";
+                end
             end
             if msg ~= ""
                 % Over the middle of the axes, whatever their limits.

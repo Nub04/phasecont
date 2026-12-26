@@ -939,6 +939,7 @@ impl Interp {
             x,
             p,
             frames: Vec::new(),
+            spine: Vec::new(),
             cache: HashMap::new(),
             visiting: HashSet::new(),
             depth: 0,
@@ -980,6 +981,8 @@ struct Ctx<'a, S: Scalar> {
     x: &'a [S],
     p: &'a [S],
     frames: Vec<Frame<'a, S>>,
+    /// The operators and right operands of the chains being walked.
+    spine: Vec<(BinaryOp, &'a Expr)>,
     /// Fixed and derived quantities, evaluated once per call in the global scope.
     cache: HashMap<&'a str, V<S>>,
     visiting: HashSet<&'a str>,
@@ -1018,7 +1021,10 @@ impl<'a, S: Scalar> Ctx<'a, S> {
             Expr::Name(id) => self.name(id),
             Expr::Index(_) | Expr::Error { .. } => Self::nan(),
             Expr::Unary { op, operand, .. } => self.unary(*op, operand),
-            Expr::Binary { op, lhs, rhs, .. } => self.binary(*op, lhs, rhs),
+            Expr::Binary { op, lhs, rhs, .. } => match **lhs {
+                Expr::Binary { .. } => self.chain(e),
+                _ => self.binary(*op, lhs, rhs),
+            },
             Expr::If {
                 cond, then, else_, ..
             } => {
@@ -1048,6 +1054,27 @@ impl<'a, S: Scalar> Ctx<'a, S> {
         let (a, ca) = self.ev(l);
         let (b, cb) = self.ev(r);
         (binary_value(op, a, b, cb), ca && cb)
+    }
+
+    /// A left chain such as `a+b-c`, in a loop, so that its length costs no depth. The
+    /// operands are evaluated from the left, in the order of the recursion.
+    #[inline(never)]
+    fn chain(&mut self, e: &'a Expr) -> V<S> {
+        let base = self.spine.len();
+        let mut left = e;
+        while let Expr::Binary { op, lhs, rhs, .. } = left {
+            self.spine.push((*op, &**rhs));
+            left = lhs;
+        }
+        let (mut a, mut ca) = self.ev(left);
+        while self.spine.len() > base
+            && let Some((op, rhs)) = self.spine.pop()
+        {
+            let (b, cb) = self.ev(rhs);
+            a = binary_value(op, a, b, cb);
+            ca &= cb;
+        }
+        (a, ca)
     }
 
     #[inline(never)]

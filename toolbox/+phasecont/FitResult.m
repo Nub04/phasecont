@@ -57,6 +57,11 @@ classdef FitResult < handle
         Error = MException.empty
     end
 
+    properties (SetAccess = private, Hidden)
+        % The warnings of phasecont.fit about this result, for the Fit tab.
+        Warnings (:,1) string = strings(0,1)
+    end
+
     methods
         function obj = FitResult(values)
             % Internal use: values is a struct with the property names as fields.

@@ -8,9 +8,6 @@ function tr = simulate(m, x0, tspan, options)
 %   nothing. simulate is for ODE models and maps: a delay model raises
 %   phasecont:engine:badArg.
 %
-%   A delay model (M.IsDelay is true) is refused with
-%   phasecont:engine:badArg.
-%
 %   The solver is the Dormand-Prince 5(4) pair with step size control. It
 %   returns one row per accepted step, so a plot of TR.X is as smooth as the
 %   steps are short; Hmax caps the step length. A model that uses the time t
@@ -82,6 +79,12 @@ arguments
     options.RelTol = []
     options.AbsTol = []
     options.MaxSteps = []
+    options.MaxS = []
+    options.MaxSt = []
+    options.MaxSte = []
+    options.M = []
+    options.Ma = []
+    options.Max = []
     options.Hmax = []
     options.Thin = []
     options.MaxStep = []
@@ -93,6 +96,7 @@ if ~isempty(options.MaxStep)
     error("phasecont:model:badOption", ...
         "MaxStep is not an option: Hmax is the largest step length, MaxSteps the number of steps.");
 end
+options = phasecont.internal.maxStepsAlias(options, "phasecont:model:badOption");
 
 if m.IsDelay
     error("phasecont:engine:badArg", "The model has delay terms, and simulate is for " ...

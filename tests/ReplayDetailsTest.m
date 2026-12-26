@@ -63,7 +63,7 @@ classdef ReplayDetailsTest < matlab.unittest.TestCase
                     """" + key + """:-123", "once"));
                 testCase.verifyFalse(c.Details);
                 testCase.verifyTrue(c.Structure && c.Labels && c.Stops);
-                testCase.verifySubstring(c.Notes, "(H): " + key);
+                testCase.verifySubstring(c.Notes, "(H): " + key + " differs");
             end
             c = cs(json, strrep(json, """coefficients"":{}", ...
                 """coefficients"":{""x1"":1.5}"));
@@ -72,6 +72,10 @@ classdef ReplayDetailsTest < matlab.unittest.TestCase
             testCase.verifySubstring(c.Notes, "(H): refined");
             c = cs(json, strrep(json, """coefficient2"":null", """coefficient2"":1.5"));
             testCase.verifySubstring(c.Notes, "(H): coefficient2");
+            % A list of the wrong form in a changed file is a difference,
+            % not a run that cannot be rerun.
+            c = cs(json, strrep(json, """warnings"":[]", """warnings"":{""a"":1}"));
+            testCase.verifySubstring(c.Notes, "warnings differ");
         end
 
         function aValueTheFileDoesNotStoreIsNoDifference(testCase)
@@ -121,6 +125,22 @@ classdef ReplayDetailsTest < matlab.unittest.TestCase
             [r, msg] = testCase.replayWithMessage(file);
             testCase.verifyFalse(r.Pass);
             testCase.verifySubstring(msg, "0 stored points");
+            testCase.verifyFalse(r.Identical);
+        end
+
+        function studioSaysThatNothingWasStored(testCase)
+            % "its numbers differ by 0" names the wrong reason.
+            [S, header, model] = testCase.hopfSession();
+            file = testCase.cancelled(S, header, model, 0, @(rows) rows);
+            m = phasecont.Model.fromSource(testCase.Hopf);
+            testCase.addTeardown(@() delete(m));
+            st = phasecont.app.Studio(Visible = "off", Model = m);
+            testCase.addTeardown(@() delete(st));
+            testCase.applyFixture(matlab.unittest.fixtures.SuppressedWarningsFixture( ...
+                "phasecont:session:cancelledRun"));
+            st.replaySession(file);
+            testCase.verifySubstring(st.Status, ...
+                "Failed: run 1 (EP), it stored no points to compare.");
         end
     end
 

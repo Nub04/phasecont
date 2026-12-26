@@ -521,6 +521,14 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
             drawnow;
             testCase.verifyEqual(testCase.overlaps([names; words]), 0);
             testCase.verifyTrue(any(arrayfun(@(t) logical(t.Visible), names)));
+            % A name that shows stands beside its own marker.
+            marks = findobj(ax, "Tag", "pc-td-point");
+            pixels = ax.InnerPosition(3:4) ./ [diff(ax.XLim) diff(ax.YLim)];
+            for t = names(arrayfun(@(h) logical(h.Visible), names)).'
+                m = marks(arrayfun(@(h) h.UserData == t.UserData, marks));
+                away = abs((t.Position(1:2) - [m.XData m.YData]) .* pixels);
+                testCase.verifyLessThanOrEqual(away, [90 50], string(t.String));
+            end
         end
 
         function noTypeLabelOrPointNameReachesOutsideTheAxes(testCase)

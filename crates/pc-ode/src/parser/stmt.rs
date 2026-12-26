@@ -80,6 +80,10 @@ pub const XPPAUT_DROPS: Code = Code(82);
 /// An entry of an `@` line that is not `name=value`, dropped as XPPAUT 8.5.2
 /// drops it (measured 2026-12-24).
 pub const DROPPED_ENTRY: Code = Code(86);
+/// A comment on an `@` line that holds `name=value` with the name of an
+/// option: XPPAUT 8.5.2 cuts the whole line at blanks and commas, the comment
+/// too, and sets the option (measured 2026-12-24). This reader does not.
+pub const COMMENT_OPTION: Code = Code(88);
 
 /// The code and message for an unsupported statement family.
 fn unsupported_info(family: Unsupported) -> (Code, &'static str) {
@@ -619,6 +623,24 @@ impl<'a> StmtParser<'a> {
         let ident = Ident::new(self.src(span), &key, None, span);
         self.advance();
         Some(ident)
+    }
+
+    /// A formal name of a function: a name, or `u[j]` or `u[2]` with no blank before the
+    /// `[`, which XPPAUT 8.5.2 numbers like every other name. It refuses a range there.
+    fn formal_name(&mut self) -> Option<Ident> {
+        if self.key_at(0).is_none() || *self.kind(1) != TokenKind::LBracket || self.blank_at(1) {
+            return self.plain_name();
+        }
+        let mut name = self.name()?;
+        if let Some(range @ Index::Range { .. }) = name.index.as_deref() {
+            let span = range.span();
+            let message = "a parameter name cannot have a range; write one name, as in \
+                           `f(u,v)`, or `u[j]` in an array block"
+                .to_string();
+            self.report(MALFORMED_STATEMENT, span, message, None);
+            name.index = None;
+        }
+        Some(name)
     }
 
     /// The span of token `k`, or a zero-width span at its start when it is
@@ -1338,7 +1360,7 @@ impl StmtParser<'_> {
     }
 
     /// A value: an optionally negative number literal or a bare index form.
-    /// With `plus` one `+` attached to the number is read and dropped, as
+    /// With `plus` one `+` attached to either is read and dropped, as
     /// XPPAUT 8.5.2 does in every value place but `x(0)=`.
     /// In a list (`to_line_end` false) the value ends at a comma, a blank,
     /// a comment or the line end; after `x(0)=` it runs to the comment or
@@ -1353,6 +1375,14 @@ impl StmtParser<'_> {
         let first = self.pos;
         let start = self.span_at(0).start();
         let mut value = None;
+        // XPPAUT 8.5.2 reads `+[j]` as `[j]` where it reads `+3` as 3.
+        if plus
+            && *self.kind(0) == TokenKind::Plus
+            && *self.kind(1) == TokenKind::LBracket
+            && !self.blank_at(1)
+        {
+            self.advance();
+        }
         if *self.kind(0) == TokenKind::LBracket {
             let before = self.diags.len();
             match self.index() {
@@ -2058,7 +2088,36 @@ impl StmtParser<'_> {
                 .to_string();
             self.report(DROPPED_ENTRY, span, message, None);
         }
+        if !indented && *self.kind(0) == TokenKind::Comment {
+            self.options_in_comment(self.span_at(0));
+        }
         self.end_statement(start, StmtKind::Options { entries }, true)
+    }
+
+    /// [`COMMENT_OPTION`] for the first word of the comment at `span` that
+    /// XPPAUT 8.5.2 reads as an option. Only the first line of the comment is
+    /// searched: a backslash at its end has a warning of its own.
+    fn options_in_comment(&mut self, span: Span) {
+        let text = &self.text[span.start()..span.end()];
+        let line = text.split(['\n', '\r']).next().unwrap_or_default();
+        let mut at = span.start();
+        for word in line.split([' ', ',']) {
+            let is_option = word.split_once('=').is_some_and(|(key, value)| {
+                !value.is_empty() && is_known_option(&key.to_ascii_lowercase())
+            });
+            if is_option {
+                let found = self.span(at, at + word.len());
+                let message = format!(
+                    "XPPAUT 8.5.2 reads `{}` in this comment as an option and PhaseCont does \
+                     not; to set it in both, write it in front of the `#`; if it is only a \
+                     note, put the comment on a line of its own",
+                    self.quote(found)
+                );
+                self.report(COMMENT_OPTION, found, message, None);
+                return;
+            }
+            at += word.len() + 1;
+        }
     }
 
     /// True when the current token starts an entry that XPPAUT reads and this
@@ -2262,7 +2321,8 @@ impl StmtParser<'_> {
             _ => return self.unrecognized(),
         }
         if let Some(name) = self.ddt_name() {
-            self.pos += 4;
+            self.pos += 3;
+            self.pos += self.time_note(0) + 1;
             let rhs = self.expr();
             let kind = StmtKind::Ode {
                 name,
@@ -2275,6 +2335,7 @@ impl StmtParser<'_> {
         match self.kind(0) {
             TokenKind::Quote => {
                 self.advance();
+                self.pos += self.time_note(0);
                 let hint = self.derivative_hint();
                 if !self.expect_eq(&format!("{}'", name.text)) {
                     if let (Some(hint), Some(d)) = (hint, self.diags.last_mut()) {
@@ -2306,7 +2367,8 @@ impl StmtParser<'_> {
             }
             // `dy[2]/dt=`: the name is `y[2]`.
             TokenKind::Slash if self.ddt_fixed_index(&name) => {
-                self.pos += 3;
+                self.pos += 2;
+                self.pos += self.time_note(0) + 1;
                 let rhs = self.expr();
                 let name = self.without_leading_d(name);
                 let kind = StmtKind::Ode {
@@ -2339,6 +2401,23 @@ impl StmtParser<'_> {
         } else {
             None
         }
+    }
+
+    /// The number of tokens of a `(t)` at token `k` that stands between `x'` or `dx/dt`
+    /// and its `=`, or 0 when there is none. A name or a number there is dropped, as
+    /// XPPAUT 8.5.2 drops any text there (measured 2026-12-24). Other text, such as
+    /// `t+1`, stays an error.
+    fn time_note(&self, k: usize) -> usize {
+        let note = *self.kind(k) == TokenKind::LParen
+            && matches!(self.kind(k + 1), TokenKind::Name | TokenKind::Num)
+            && *self.kind(k + 2) == TokenKind::RParen
+            && *self.kind(k + 3) == TokenKind::Eq;
+        if note { 3 } else { 0 }
+    }
+
+    /// True when the `=` of a derivative is at token `k`, with or without a `(t)` before it.
+    fn eq_at(&self, k: usize) -> bool {
+        *self.kind(k + self.time_note(k)) == TokenKind::Eq
     }
 
     /// Index of the first token of the line holding token `at`.
@@ -2380,7 +2459,7 @@ impl StmtParser<'_> {
             return None;
         }
         let is_dt = self.name_is(2, "dt");
-        if !(*self.kind(1) == TokenKind::Slash && is_dt && *self.kind(3) == TokenKind::Eq) {
+        if !(*self.kind(1) == TokenKind::Slash && is_dt && self.eq_at(3)) {
             return None;
         }
         let span = self.span_at(0);
@@ -2390,8 +2469,9 @@ impl StmtParser<'_> {
 
     /// True when `name`, just read, is `dy[2]` of a `dy[2]/dt=` left side,
     /// with the current token at the `/`. A constant index is read anywhere
-    /// (XPPAUT 8.2.2, measured on `dy[2]/dt=`), and `[j]`, `[j+n]`, `[j-n]` or
-    /// `[j*n]` inside a `%[..]` block with no space before the `/`, as XPPAUT 8.5.2 reads them there.
+    /// (XPPAUT 8.2.2, measured on `dy[2]/dt=`). A range `[i1..i2]` with no space before the
+    /// `/` is read as on a primed line, and so are `[j]`, `[j+n]`, `[j-n]` and `[j*n]`
+    /// inside a `%[..]` block, all as XPPAUT 8.5.2 reads them.
     fn ddt_fixed_index(&self, name: &Ident) -> bool {
         let mut chars = name.key().chars();
         let starts_d =
@@ -2400,15 +2480,16 @@ impl StmtParser<'_> {
         starts_d
             && match name.index.as_deref() {
                 Some(Index::Fixed { .. }) => true,
-                Some(Index::Var { .. }) => {
-                    // With a space before the `/`, XPPAUT reads the first word as `done`.
-                    self.in_block
+                Some(index @ (Index::Range { .. } | Index::Var { .. })) => {
+                    // With a space before the `/`, XPPAUT reads the first word as `done` or
+                    // refuses the file.
+                    (matches!(index, Index::Range { .. }) || self.in_block)
                         && !self.text[self.prev_end(0)..self.span_at(0).start()].contains(' ')
                 }
                 _ => false,
             }
             && is_dt
-            && *self.kind(2) == TokenKind::Eq
+            && self.eq_at(2)
     }
 
     /// `name` of `dy[2]` without the `d`: the name `y[2]`, with the span
@@ -2451,6 +2532,31 @@ impl StmtParser<'_> {
         }
         // `x(0)`
         if matches!(self.kind(1), TokenKind::Num) && src_at(self, 1) == "0" && close(self, 2) {
+            // XPPAUT 8.5.2 leaves every value of `y[3..1](0)=` at 0; an `init` line with
+            // that range, and a block that counts down, set them there too.
+            if let Some(
+                range @ Index::Range {
+                    start: from,
+                    end: to,
+                    ..
+                },
+            ) = name.index.as_deref()
+                && from > to
+                && !self.in_block
+            {
+                let span = range.span();
+                let base = clip(&name.text);
+                let message = format!(
+                    "XPPAUT 8.5.2 ignores this initial value because the range counts down, so \
+                     `{base}{to}` to `{base}{from}` start at 0 there; PhaseCont reads it. Write the \
+                     range as `[{to}..{from}]`"
+                );
+                let fix = FixIt {
+                    span,
+                    replacement: format!("[{to}..{from}]"),
+                };
+                self.report(XPPAUT_DROPS, span, message, Some(fix));
+            }
             let gap = self.span(name.span.end(), self.span_at(0).start());
             // XPPAUT reads the value when only a tab or form feed is there.
             if self.src(gap).contains(' ') {
@@ -2511,7 +2617,7 @@ impl StmtParser<'_> {
         self.advance();
         let mut params = Vec::new();
         loop {
-            match self.plain_name() {
+            match self.formal_name() {
                 Some(p) => params.push(p),
                 None if *self.kind(0) == TokenKind::Unknown => {
                     self.skip_line();
@@ -2543,16 +2649,32 @@ impl StmtParser<'_> {
                 }
             }
         }
-        // `g[2](u)=...` declares `g2`, like the other constant indices.
+        // `g[2](u)=...` declares `g2`, like the other constant indices. A range on the
+        // line, or `[j]` inside a block, declares one function for each index.
         if let Some(index) = name.index.as_deref()
             && !matches!(index, Index::Fixed { .. })
         {
-            let message = format!(
-                "a function name cannot have an index; write one function without `{}` and \
-                 pass the index as an argument, as in `f(u,j)=u*j` called as `f(u,[j])`",
-                self.quote(index.span())
-            );
-            self.report(MALFORMED_STATEMENT, index.span(), message, None);
+            let array = matches!(index, Index::Range { .. }) || self.in_block;
+            let gap = self.span(name.span.end(), self.tokens[open].span.start());
+            if !array {
+                let message = format!(
+                    "a function name cannot have an index; write one function without `{}` and \
+                     pass the index as an argument, as in `f(u,j)=u*j` called as `f(u,[j])`",
+                    self.quote(index.span())
+                );
+                self.report(MALFORMED_STATEMENT, index.span(), message, None);
+            } else if gap.start() < gap.end() {
+                // XPPAUT 8.5.2 refuses `f[1..2] (u)=`.
+                let message = format!(
+                    "XPPAUT 8.5.2 does not read a blank between `{}` and `(`; delete it",
+                    self.quote(name.span)
+                );
+                let fix = FixIt {
+                    span: gap,
+                    replacement: String::new(),
+                };
+                self.report(MALFORMED_STATEMENT, gap, message, Some(fix));
+            }
         }
         if !self.expect_eq(&format!("{}(..)", name.text)) {
             self.skip_line();

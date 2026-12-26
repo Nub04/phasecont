@@ -36,7 +36,7 @@ classdef Session
     %   save, load (static)
 
     properties (SetAccess = private)
-        Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
+        Model {mustBeA(Model, "phasecont.Model"), mustBeScalarOrEmpty} = phasecont.Model.empty
         Items (1,:) cell = cell(1, 0)
     end
 

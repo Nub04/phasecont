@@ -1287,6 +1287,27 @@ impl Run {
         })
     }
 
+    /// [`Run::read_points`] without the copy: `f` gets the points `start..start + count` of
+    /// `branch`, as many of them as exist, or the row width of a flat branch, under one hold
+    /// of the lock. So a caller takes them all from the same state of the run, also when the
+    /// worker stores the finished branch meanwhile. `f` must not call this run.
+    pub fn with_points<R>(
+        &self,
+        branch: usize,
+        start: usize,
+        count: usize,
+        f: impl FnOnce(Result<&[Point], usize>) -> R,
+    ) -> R {
+        let g = self.shared.lock();
+        if let Some(Some(r)) = g.rows.get(branch) {
+            return f(Err(r.stride()));
+        }
+        let points = g.branches.get(branch).map_or(&[][..], |b| &b.points[..]);
+        let start = start.min(points.len());
+        let end = start.saturating_add(count).min(points.len());
+        f(Ok(&points[start..end]))
+    }
+
     /// The width of the rows of `branch` when it is a flat branch (an IVP or ITER run,
     /// SPEC section 8af-1): 1 + n + the number of aux values. `None` for any other branch
     /// and a missing one.
@@ -1680,6 +1701,31 @@ mod tests {
         for (a, b) in got.iter().zip(&want) {
             assert_eq!(a.alpha.to_bits(), b.alpha.to_bits());
         }
+    }
+
+    #[test]
+    fn with_points_gives_one_state_of_the_run_and_holds_it() {
+        let sh = empty_shared();
+        let mut b = placeholder();
+        b.points = (0..5).map(|k| bare_point(f64::from(k))).collect();
+        sh.lock().branches.push(b);
+        let run = run_over(sh);
+        for (start, count, want) in [(0, 9, 5), (1, 3, 3), (5, 1, 0), (9, usize::MAX, 0)] {
+            run.with_points(0, start, count, |r| {
+                // The worker cannot store another branch while the points are read.
+                assert!(run.shared.inner.try_lock().is_err());
+                let got = r.expect("points");
+                assert_eq!(got.len(), want, "start {start}, count {count}");
+                if want > 0 {
+                    assert_eq!(got[0].alpha, start as f64);
+                }
+            });
+        }
+        run.with_points(7, 0, 4, |r| {
+            assert!(r.expect("a missing branch").is_empty())
+        });
+        run.shared.lock().rows = vec![Some(Rows::new(3))];
+        run.with_points(0, 0, 4, |r| assert_eq!(r.map(<[Point]>::len), Err(3)));
     }
 
     #[test]

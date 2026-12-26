@@ -94,7 +94,12 @@ pub fn dde_hh(problem_file: &Path) -> ExitCode {
         problem.omega1,
         problem.omega2,
     ) {
-        Ok(r) => result_json(&r),
+        Ok(r) => {
+            for words in r.rounding_warnings() {
+                to_stderr(&format!("pc-cli: warning: {words}\n"));
+            }
+            result_json(&r)
+        }
         Err(e) => return engine_error(&e, &shown.to_string()),
     };
     let mut text = value.to_string();

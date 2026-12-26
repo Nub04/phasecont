@@ -39,7 +39,7 @@ classdef sessionCodec
                 b = phasecont.internal.gateway("codec", "encode", a);
                 if numel(b) < 8*numel(a)
                     s = struct("shape", [r c], ...
-                        "xor1", string(matlab.net.base64encode(b)));
+                        "xor1", string(base64Text(b)));
                     coded = true;
                     return
                 end
@@ -48,7 +48,7 @@ classdef sessionCodec
             if isempty(bytes)
                 text = "";
             else
-                text = string(matlab.net.base64encode(bytes));
+                text = string(base64Text(bytes));
             end
             s = struct("shape", [r c], "f64le", text);
         end
@@ -735,8 +735,12 @@ classdef sessionCodec
                 end
                 if ~isempty(names)
                     label = sessionCodec.pick(ss(k), "label");
-                    notes(end+1, 1) = sprintf("special point %d (%s): %s differ", ...
-                        k, string(label), strjoin(names, ", ")); %#ok<AGROW>
+                    verb = "differ";
+                    if isscalar(names)
+                        verb = "differs";
+                    end
+                    notes(end+1, 1) = sprintf("special point %d (%s): %s %s", ...
+                        k, string(label), strjoin(names, ", "), verb); %#ok<AGROW>
                 end
             end
             if numel(notes) > shown
@@ -744,9 +748,17 @@ classdef sessionCodec
                 notes = [notes(1:shown); sprintf("%d more special points differ", more)];
             end
             if isfield(sb, "warnings") ...
-                    && ~isequal(reshape(string(sessionCodec.pick(nb, "warnings")), [], 1), ...
-                    reshape(string(sb.warnings), [], 1))
+                    && ~isequal(sessionCodec.asList(sessionCodec.pick(nb, "warnings")), ...
+                    sessionCodec.asList(sb.warnings))
                 notes(end+1, 1) = "warnings differ";
+            end
+        end
+
+        function v = asList(v)
+            % A list of texts as a string column, however jsondecode gave
+            % it; a value of another form, from a changed file, stays.
+            if isempty(v) || iscellstr(v) || ischar(v) || isstring(v)
+                v = reshape(string(v), [], 1);
             end
         end
 
@@ -881,7 +893,8 @@ classdef sessionCodec
                     sessionCodec.cutToStored(rec, points, specials, ...
                     phasecont.internal.Run.decode(char(json)), ss, tol);
                 c.Notes = [c.Notes; late];
-                c.Identical = isempty(late);
+                % With nothing stored nothing was compared.
+                c.Identical = isempty(late) && c.Compared > 0;
             end
             c.Points = points;
             c.Specials = specials;
@@ -1131,18 +1144,12 @@ classdef sessionCodec
             end
             % RFC 4648 as the Rust reader takes it: only the alphabet, full
             % padding and zero trailing bits. base64decode is more lenient,
-            % so the text must survive an encode of the decoded bytes.
-            try
-                bytes = matlab.net.base64decode(text);
-                canonical = isequal(char(matlab.net.base64encode(bytes)), text);
-            catch
-                canonical = false;
-            end
-            if ~canonical
+            % so the text is checked before it is decoded.
+            if ~isCanonicalBase64(text)
                 phasecont.internal.displayError("phasecont:session:badFile", ...
                     "The ""%s"" of an array block is not valid base64.", key);
             end
-            bytes = reshape(bytes, 1, []);
+            bytes = reshape(matlab.net.base64decode(text), 1, []);
         end
 
         function a = decodeXor1(s, version)
@@ -1206,4 +1213,51 @@ if ispc && isfile(target)
     end
 end
 [done, why] = movefile(part, target);
+end
+
+function text = base64Text(bytes)
+% The base64 text (RFC 4648 with padding) of BYTES, as
+% matlab.net.base64encode writes it. That function takes seconds on the
+% arrays of a large run.
+alphabet = base64Alphabet();
+n = numel(bytes);
+text = repmat('=', 1, 4 * ceil(n / 3));
+% A part at a time, so that the integers in between stay small. A part holds
+% whole groups of 3 bytes.
+part = 3 * 2^14;
+for first = 0:part:n-1
+    b = reshape(bytes(first+1:min(first + part, n)), 1, []);
+    pad = mod(-numel(b), 3);
+    b = reshape(uint32([b, zeros(1, pad, "uint8")]), 3, []);
+    v = bitor(bitor(bitshift(b(1, :), 16), bitshift(b(2, :), 8)), b(3, :));
+    t = alphabet([bitshift(v, -18); bitand(bitshift(v, -12), 63); ...
+        bitand(bitshift(v, -6), 63); bitand(v, 63)] + 1);
+    % The characters behind the last byte stay "=".
+    text(first / 3 * 4 + (1:numel(t) - pad)) = t(1:end-pad);
+end
+end
+
+function tf = isCanonicalBase64(text)
+% True when TEXT, which is not empty, is what an encode of some bytes writes.
+n = numel(text);
+tf = isrow(text) && mod(n, 4) == 0;
+if ~tf
+    return
+end
+% The value of each character plus 1; 0 for one outside the alphabet, and
+% for every character past 255.
+six = zeros(1, 256, "uint8");
+six(double(base64Alphabet()) + 1) = 1:64;
+pad = (text(n) == '=') + (text(n) == '=' && text(n-1) == '=');
+v = six(min(uint16(text(1:n-pad)), 255) + 1);
+tf = all(v);
+if tf && pad > 0
+    % The last character before one "=" has 2 bits behind the last byte,
+    % before two it has 4: they are zero.
+    tf = bitand(v(end) - 1, uint8(3 + 12 * (pad == 2))) == 0;
+end
+end
+
+function a = base64Alphabet()
+a = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 end

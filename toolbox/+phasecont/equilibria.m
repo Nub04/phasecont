@@ -9,8 +9,7 @@ function [pts, raw] = equilibria(m, X0, options)
 %   of phasecont.Point, one per group, in the order the groups were made.
 %   Each point is the one phasecont.equilibrium returns from the first
 %   start of its group. When no start converges, PTS is empty and no error
-%   is raised. A delay model (M.IsDelay is true) is refused with
-%   phasecont:engine:badArg.
+%   is raised.
 %   Newton's method does not converge from every start, so the search, here
 %   and with Window, can miss equilibria or find none where there is one. A
 %   smaller box or more starts (a finer Grid) helps.
@@ -49,9 +48,11 @@ function [pts, raw] = equilibria(m, X0, options)
 %   the X0 form, and the merge sees the points outside the box too.
 %
 %   Merging takes the converged starts in start order. Start j joins the
-%   first group whose point v has max(abs(u - v)) <= MergeTol*max(1,
-%   max(abs(v))), where u is the point start j reached; otherwise it makes
-%   a new group.
+%   first group whose point v has abs(u(i) - v(i)) <= MergeTol*max(1,
+%   abs(v(i))) for every state i, where u is the point start j reached;
+%   otherwise it makes a new group. So each state is compared in its own
+%   size, and a large state does not merge points that differ in a small
+%   one.
 %
 %   [PTS, RAW] = phasecont.equilibria(...) also returns a struct with one
 %   column or entry per start:
@@ -69,7 +70,7 @@ function [pts, raw] = equilibria(m, X0, options)
 %     Window, Variables, At, Grid  the box form, as above
 %     MergeTol  relative distance under which two points are the same
 %               equilibrium, a positive finite number (default 1e-6).
-%               The distance is compared with MergeTol*max(1, largest
+%               The distance in each state is compared with MergeTol*max(1,
 %               |state|), so below 1 it is absolute, as Tol is. For states
 %               far below 1, such as concentrations in mol/L, give a
 %               smaller Tol and MergeTol.
@@ -147,18 +148,18 @@ K = size(X0, 2);
 conv = status == 0;
 group = zeros(1, K);
 reps = zeros(1, 0);
-% R holds the point of each group and lim its merge distance, so one start
-% is compared with every group in one vector operation. The first group
-% within lim wins, as in a loop over the groups in order.
+% R holds the point of each group and lim its merge distance in each state, so
+% one start is compared with every group in one operation. The first group within
+% lim in every state wins, as in a loop over the groups in order.
 R = zeros(n, 0);
-lim = zeros(1, 0);
+lim = zeros(n, 0);
 for j = find(conv)
     u = U(:, j);
-    g = find(max(abs(R - u), [], 1) <= lim, 1);
+    g = find(all(abs(R - u) <= lim, 1), 1);
     if isempty(g)
         reps(end + 1) = j; %#ok<AGROW>
         R(:, end + 1) = u; %#ok<AGROW>
-        lim(end + 1) = mt * max(1, max(abs(u))); %#ok<AGROW>
+        lim(:, end + 1) = mt * max(1, abs(u)); %#ok<AGROW>
         group(j) = numel(reps);
     else
         group(j) = g;

@@ -25,6 +25,10 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             "x'=a+b+c+d-x" + newline + "y'=e+f+g+h-y" + newline + "done" + newline
         VdP = "par mu=1" + newline + "x'=y" + newline + "y'=mu*(1-x^2)*y-x" + ...
             newline + "init x=0.5,y=0" + newline + "done" + newline
+        % FitzHugh-Nagumo: its cycles need a fine mesh.
+        FHN = "par I=0" + newline + "x'=x-x^3/3-y+I" + newline + ...
+            "y'=0.08*(x+0.7-0.8*y)" + newline + "init x=-1.2,y=-0.62" + ...
+            newline + "done" + newline
     end
 
     methods (TestClassSetup)
@@ -312,14 +316,14 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             testCase.verifyEqual([hit.Branch hit.Index], [2 k]);
         end
 
-        function diagramKeepsWhatIsTypedInMore(testCase)
+        function diagramTakesAndKeepsWhatIsTypedInMore(testCase)
             st = testCase.open(testCase.Hopf);
             st.Runner.setMore("Hmax = 0.2");
             testCase.diagram(st);
             testCase.verifyEqual(string(testCase.one(st, "pc-run-more").Value), ...
                 "Hmax = 0.2", st.Status);
-            testCase.verifyEmpty(testCase.option(st.Runner.LastCall, "Hmax"), ...
-                "the button runs with the default step");
+            testCase.verifyEqual(testCase.option(st.Runner.LastCall, "Hmax"), 0.2, ...
+                "the button takes the Hmax of More");
         end
 
         function theOtherPointsOfAMapCycleAreComputedOnce(testCase)
@@ -352,16 +356,16 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
         end
 
         function theFullListIsBehindAButton(testCase)
-            st = testCase.open(testCase.VdP);
-            st.Plane.setParameter("mu", -1);
+            st = testCase.open(testCase.FHN);
             st.Plane.selectPoint(1);
             r = st.Runner;
-            r.setBounds([-1 1]);
+            r.setBounds([0 0.7]);
             testCase.runNow(st);
             testCase.verifyEqual(string(testCase.one(st, "pc-run-warnings").Visible), "off");
             [b, j] = testCase.special(r, "H");
             r.pickSpecial(b, j);
-            r.setBounds([]);
+            % 10 intervals are too few for these cycles.
+            r.setMesh(10, 4);
             testCase.runNow(st);
             testCase.assertNotEmpty(r.Branches{2}.Warnings, st.Status);
             % The cycles of an ODE are not dotted.
@@ -531,7 +535,40 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             testCase.verifyEqual(st.Plane.Params(1), p);
             ax.ButtonDownFcn(ax, at);
             st.Figure.WindowButtonUpFcn(st.Figure, struct());
-            testCase.verifyEqual(st.Plane.Params(1), br.Alpha(k));
+            % The size of the axes is in the message: a click counts in pixels.
+            t = findobj(ax, "Tag", "pc-diagram-label");
+            testCase.verifyEqual(st.Plane.Params(1), br.Alpha(k), ...
+                "axes at " + mat2str(round(getpixelposition(ax))) + ", XLim " ...
+                + mat2str(ax.XLim, 4) + ", labels at " + strjoin(string(arrayfun( ...
+                @(h) mat2str(h.Extent, 4), t, UniformOutput = false)), "; "));
+        end
+
+        function aClickInAWindowThatIsNotLaidOutPicksItsPoint(testCase)
+            % Axes of 5 pixels: every point and label is within reach of the
+            % click when those pixels are taken as they are.
+            st = testCase.hopfDiagram();
+            br = st.Runner.Branches{1};
+            ax = findobj(st.Figure, "Tag", "pc-diagram-stable");
+            ax = ax(1).Parent;
+            g = ax.Parent;
+            g.RowHeight = repmat({5}, size(g.RowHeight));
+            g.ColumnWidth = repmat({5}, size(g.ColumnWidth));
+            % The layout of a hidden window comes some time after drawnow.
+            for k = 1:200
+                drawnow
+                pos = getpixelposition(ax);
+                if min(pos(3:4)) < 100
+                    break
+                end
+                pause(0.05)
+            end
+            testCase.assertLessThan(min(pos(3:4)), 100);
+            for k = [size(br.Alpha, 1), 1]
+                st.Figure.SelectionType = "normal";
+                ax.ButtonDownFcn(ax, struct("IntersectionPoint", [br.Alpha(k), br.U(k, 1), 0]));
+                st.Figure.WindowButtonUpFcn(st.Figure, struct());
+                testCase.verifyEqual(st.Plane.Params(1), br.Alpha(k), mat2str(round(pos)));
+            end
         end
 
         % ---- questions ----

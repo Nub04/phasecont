@@ -205,8 +205,9 @@ impl Lu {
         }
     }
 
-    /// [`Lu::new`] without the scaled retry, for the equilibrium search, whose rule for a
-    /// singular Jacobian is stated on the plain pivot test (SPEC section 8ai-2).
+    /// [`Lu::new`] without the scaled retry, for the equilibrium search whose points a front
+    /// end labels. Its rule for a singular Jacobian is stated on the plain pivot test (SPEC
+    /// section 8ai-2).
     pub fn new_unscaled(a: &[f64], n: usize) -> Result<Lu, LinalgError> {
         let len = n.checked_mul(n).ok_or(LinalgError::BadShape)?;
         if a.len() != len {

@@ -99,7 +99,8 @@ classdef Branch < handle
     %                is one point of a k-cycle and Eigenvalues hold the
     %                multipliers of the k-th iterate; 1 for every other branch
     %   Stop         why the run stopped ("" when unknown)
-    %   Warnings     warning messages from the run
+    %   Warnings     warning messages from the run; a point number in one
+    %                counts the rows of U from 1, as Specials(k).Index does
     %   Model        the phasecont.Model the run used
     %
     % Methods
@@ -126,16 +127,16 @@ classdef Branch < handle
         NCOL (1,1) double = NaN
         StepSize (:,1) double = zeros(0,1)
         NewtonIters (:,1) double = zeros(0,1)
-        Specials (:,1) phasecont.Point = phasecont.Point.empty(0,1)
+        Specials (:,1) {mustBeA(Specials, "phasecont.Point")} = phasecont.Point.empty(0,1)
         Iterate (1,1) double = 1
         Stop (1,1) string = ""
         Warnings (:,1) string = strings(0,1)
-        Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
+        Model {mustBeA(Model, "phasecont.Model"), mustBeScalarOrEmpty} = phasecont.Model.empty
     end
 
     properties (SetAccess = private, Hidden)
         % The run that produced the branch, and which of its branches this is.
-        Record phasecont.internal.RunRecord {mustBeScalarOrEmpty} = phasecont.internal.RunRecord.empty
+        Record {mustBeA(Record, "phasecont.internal.RunRecord"), mustBeScalarOrEmpty} = phasecont.internal.RunRecord.empty
         RunBranch (1,1) double = NaN
     end
 
@@ -259,6 +260,10 @@ classdef Branch < handle
             h = gobjects(0, 1);
             if isempty(br)
                 return
+            end
+            % A wrong Var is refused before newplot clears the axes.
+            for k = 1:numel(br)
+                br(k).checkVar(options.Var);
             end
             if isempty(options.Parent)
                 ax = newplot;
@@ -433,7 +438,7 @@ classdef Branch < handle
         function h = drawOne(br, ax, var)
             % Draw this branch on ax: stability runs, then special points.
             if br.Type ~= "EP" && br.Type ~= "LC"
-                h = br.drawCurve(ax, var);
+                h = br.drawCurve(ax);
                 return
             end
             vi = br.variableIndex(var);
@@ -486,14 +491,8 @@ classdef Branch < handle
             ylabel(ax, ylab);
         end
 
-        function h = drawCurve(br, ax, var)
+        function h = drawCurve(br, ax)
             % Draw a curve in the (a1, a2) plane with its special points.
-            if ~isempty(var)
-                error("phasecont:model:badOption", ...
-                    "%s %s curve is plotted in its parameter plane and takes no Var.", ...
-                    phasecont.internal.curveArticle(br.Type), ...
-                    br.Type);
-            end
             h = gobjects(0, 1);
             if isempty(br.Alpha)
                 return
@@ -518,6 +517,18 @@ classdef Branch < handle
             h = [h; specialMarks(ax, br.Specials, px, py)];
             xlabel(ax, br.Free(1));
             ylabel(ax, br.Free(2));
+        end
+
+        function checkVar(br, var)
+            % The error of a Var that plot cannot draw for this branch.
+            if br.Type == "EP" || br.Type == "LC"
+                br.variableIndex(var);
+            elseif ~isempty(var)
+                error("phasecont:model:badOption", ...
+                    "%s %s curve is plotted in its parameter plane and takes no Var.", ...
+                    phasecont.internal.curveArticle(br.Type), ...
+                    br.Type);
+            end
         end
 
         function vi = variableIndex(br, var)
@@ -654,14 +665,22 @@ placed = zeros(0, 4);
 sides = ["left" "left" "right" "right" repmat("left", 1, 8)];
 ends = ["bottom" "top" "bottom" "top" repmat("bottom", 1, 8)];
 up = [0 0 0 0 1:8];
+% The pixels of the corners of the axes, the same for every label. With a
+% limit at Inf, or with a second y axis, ax.XLim and ax.YLim do not tell
+% where the corners are: the box of the axes is taken then.
 xl = ax.XLim;
 yl = ax.YLim;
-for k = 1:numel(labels)
-    t = labels(k);
-    mark = t.UserData;
-    if numel(mark) ~= 2 || ~all(isfinite(mark))
-        continue
-    end
+% Only the labels that hold their point can be placed.
+labels = labels(arrayfun(@(t) numel(t.UserData) == 2 && all(isfinite(t.UserData)), labels));
+if isempty(labels)
+    return
+end
+% Pixel positions in an axes start at 1.
+low = [0 0];
+high = box(3:4) + 1;
+corners = isscalar(ax.YAxis) && all(isfinite([xl yl]));
+if corners
+    t = labels(1);
     t.Units = "data";
     t.Position = [xl(1) yl(1) 0];
     t.Units = "pixels";
@@ -670,14 +689,23 @@ for k = 1:numel(labels)
     t.Position = [xl(2) yl(2) 0];
     t.Units = "pixels";
     high = t.Position(1:2);
+end
+for k = 1:numel(labels)
+    t = labels(k);
+    mark = t.UserData;
     t.Units = "data";
     t.Position = [mark(:).' 0];
     % The label of a mark outside the axes is clipped with it.
-    if ~flat || mark(1) < xl(1) || mark(1) > xl(2) || mark(2) < yl(1) || mark(2) > yl(2)
+    if ~flat || (corners && (mark(1) < xl(1) || mark(1) > xl(2) ...
+            || mark(2) < yl(1) || mark(2) > yl(2)))
         continue
     end
     t.Units = "pixels";
     at = t.Position(1:2);
+    if ~corners && any(at < low | at > high)
+        t.Units = "data";
+        continue
+    end
     for c = 1:numel(up)
         t.HorizontalAlignment = sides(c);
         t.VerticalAlignment = ends(c);
@@ -685,8 +713,10 @@ for k = 1:numel(labels)
         % Kept inside the axes: a label outside them is not drawn.
         p = min(max(at + off, min(low, high)), max(low, high));
         t.Position = [p(1), p(2), 0];
-        p(2) = min(p(2) + up(c) * t.Extent(4), max(low(2), high(2)));
-        t.Position = [p(1), p(2), 0];
+        if up(c) > 0
+            p(2) = min(p(2) + up(c) * t.Extent(4), max(low(2), high(2)));
+            t.Position = [p(1), p(2), 0];
+        end
         box = t.Extent;
         if isempty(placed) || all(box(1) + box(3) + 4 <= placed(:, 1) ...
                 | box(1) >= placed(:, 1) + placed(:, 3) + 4 ...

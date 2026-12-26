@@ -1103,12 +1103,28 @@ fn cut_specials(
     status["branches"][b]["specials"] = Value::Array(list);
 }
 
+/// Two values of a status, numbers by their value: `1` is `1.0`, as MATLAB reads them.
+fn same_value(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same_value(x, y))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(k, v)| y.get(k).is_some_and(|w| same_value(v, w)))
+        }
+        _ => a == b,
+    }
+}
+
 /// What a branch says about its special points and its run apart from labels, indexes and the
 /// numbers of the blocks: the coefficients of each special point and the warnings. A value the
 /// file does not store (absent or null) is not compared.
 fn detail_differences(stored: &Value, new: &Value) -> Vec<String> {
     const SHOWN: usize = 3;
-    let changed = |was: &Value, is: &Value| !was.is_null() && was != is;
+    let changed = |was: &Value, is: &Value| !was.is_null() && !same_value(was, is);
     let mut out = Vec::new();
     let specials = stored["specials"].as_array().into_iter().flatten();
     let fresh = new["specials"].as_array().into_iter().flatten();
@@ -1132,10 +1148,15 @@ fn detail_differences(stored: &Value, new: &Value) -> Vec<String> {
         }
         if !names.is_empty() {
             out.push(format!(
-                "special point {} ({}): {} differ",
+                "special point {} ({}): {} {}",
                 k + 1,
                 s["label"].as_str().unwrap_or("?"),
-                names.join(", ")
+                names.join(", "),
+                if names.len() == 1 {
+                    "differs"
+                } else {
+                    "differ"
+                }
             ));
         }
     }
@@ -1743,7 +1764,8 @@ fn replay_run(model: &ModelHandle<'_>, rec: &RunRec, index: usize, tol: f64) -> 
         }
     }
     if let Some((compared, last_compared)) = cancelled {
-        report.identical &= last_compared;
+        // With nothing stored nothing was compared.
+        report.identical &= last_compared && compared > 0;
         report.pass &= compared > 0;
     }
     report
@@ -1788,6 +1810,23 @@ pub fn replay(session: &Session, opts: ReplayOptions) -> Result<Report, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_written_without_its_point_is_the_same_number() {
+        // Another JSON writer may store 1.0 as 1; phasecont.session.replay
+        // compares doubles.
+        let stored = json!({"specials": [{"label": "H", "coefficient": 1,
+            "omega": 2, "coefficients": {"a": -1, "b": [3]}}], "warnings": []});
+        let new = json!({"specials": [{"label": "H", "coefficient": 1.0,
+            "omega": 2.0, "coefficients": {"a": -1.0, "b": [3.0]}}], "warnings": []});
+        assert_eq!(detail_differences(&stored, &new), Vec::<String>::new());
+        let other = json!({"specials": [{"label": "H", "coefficient": 1.5,
+            "omega": 2.0, "coefficients": {"a": -1.0, "b": [4.0]}}], "warnings": []});
+        assert_eq!(
+            detail_differences(&stored, &other),
+            vec!["special point 1 (H): coefficient, b differ".to_owned()]
+        );
+    }
 
     const SPECIAL: [f64; 10] = [
         f64::NAN,

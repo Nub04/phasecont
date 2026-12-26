@@ -12,6 +12,7 @@ mod lyap;
 mod lyap2;
 mod nodes;
 mod roots;
+mod unclear;
 mod zerohopf;
 
 pub use branch::{DdeBranch, DdePoint, DdeSpecial, continue_equilibrium};

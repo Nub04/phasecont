@@ -18,7 +18,9 @@ classdef FitPanel < handle
     %             whose other columns are the observed values, one column per
     %             name in Observe, in that order. A table works like a matrix.
     %             A file is read with readmatrix (.csv, .txt, .dat, .xlsx),
-    %             or is a .mat file with one numeric variable.
+    %             or is a .mat file with one variable of real, full numbers.
+    %             Its other variables are not loaded. Save the numbers of a
+    %             table with table2array.
     %             A .mat file can run code when MATLAB loads it, so take a
     %             .mat file only from someone you trust, or use a .csv file
     %   Fit       the parameters to fit, names separated by commas or spaces
@@ -75,7 +77,7 @@ classdef FitPanel < handle
     end
 
     properties (SetAccess = private)
-        Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
+        Model {mustBeA(Model, "phasecont.Model"), mustBeScalarOrEmpty} = phasecont.Model.empty
         Busy (1,1) logical = false
         Result = []
         % The states of the fitted trajectory at T0 and the data times, n-by-(S+1).
@@ -184,16 +186,24 @@ classdef FitPanel < handle
             obj.Ui.Run.Enable = "off";
             obj.setStatus("Fitting ... phasecont.fit blocks the window and reports no progress.");
             drawnow;
-            r = phasecont.fit(m, x0, p, t, Y, args{:});
-            obj.Result = r;
-            obj.Data = [t(:) Y];
-            obj.makeOverlay(m, x0, t, r, args);
+            try
+                r = phasecont.fit(m, x0, p, t, Y, args{:});
+                obj.Result = r;
+                obj.Data = [t(:) Y];
+                obj.makeOverlay(m, x0, t, r, args);
+            catch err
+                % The estimates of an earlier fit do not answer this one.
+                if isvalid(obj)
+                    obj.dropResult();
+                end
+                rethrow(err);
+            end
             clear release
             obj.fillTable();
             obj.draw();
             obj.setStatus(sprintf("Fit: cost %.6g after %d iterations, stop %s%s.", ...
                 r.Cost, r.Iterations, r.Stop, convergedText(r)) ...
-                + obj.apartText() + obj.lineText());
+                + obj.apartText() + obj.shortText() + obj.lineText() + obj.outsideText());
         end
 
         function clearOverlay(obj)
@@ -262,6 +272,24 @@ classdef FitPanel < handle
     end
 
     methods (Hidden)
+        function s = boxState(obj)
+            % What the boxes hold and whether X0 is still filled in, for the
+            % panel of the same model after an edit (Studio.openEdited).
+            s = struct("Flags", bitand(obj.Flags, obj.X0Bit));
+            for name = ["Data" "Fit" "Observe" "X0" "Starts" "Options"]
+                s.(name) = obj.Ui.(name).Value;
+            end
+        end
+
+        function takeBoxState(obj, s)
+            % Put what boxState read into the boxes. A result is not kept.
+            for name = ["Data" "Fit" "Observe" "X0" "Starts" "Options"]
+                obj.Ui.(name).Value = s.(name);
+            end
+            obj.Flags = bitor(bitand(obj.Flags, bitcmp(obj.X0Bit)), s.Flags);
+            obj.refreshX0();
+        end
+
         function useEstimates(obj)
             % useEstimates(obj) sets the parameters of the plane to the
             % estimates. The table and the fitted curve stay.
@@ -315,14 +343,15 @@ classdef FitPanel < handle
             elseif isfile(text)
                 [~, ~, ext] = fileparts(text);
                 if lower(ext) == ".mat"
-                    S = phasecont.app.FitPanel.loadData(text);
-                    names = string(fieldnames(S));
-                    isNum = cellfun(@(n) isnumeric(S.(n)) || istable(S.(n)), cellstr(names));
-                    if nnz(isNum) ~= 1
+                    [S, why] = phasecont.app.FitPanel.loadData(text);
+                    names = fieldnames(S);
+                    if isempty(names) && why ~= ""
+                        phasecont.internal.displayError("phasecont:app:badOption", "%s", why);
+                    elseif numel(names) ~= 1
                         error("phasecont:app:badOption", ...
-                            "A .mat data file must hold exactly one numeric variable or table.");
+                            "A .mat data file must hold exactly one numeric variable.");
                     end
-                    D = S.(names(isNum));
+                    D = S.(names{1});
                 else
                     D = readmatrix(text);
                     % A file with decimal commas is refused only when it was not read
@@ -361,31 +390,40 @@ classdef FitPanel < handle
             Y = D(:, 2:end);
         end
 
-        function S = loadData(file)
-            % MATLAB runs code of a .mat file when it loads a variable of it.
-            % A version 7.3 file tells the class of a variable without loading
-            % it, so of such a file only numbers and tables are loaded.
-            head = '';
-            fid = fopen(file, "r");
-            if fid >= 0
-                head = fread(fid, [1 19], "*char");
-                fclose(fid);
-            end
-            if ~strcmp(head, 'MATLAB 7.3 MAT-file')
-                S = load(file);
-                return
-            end
-            data = ["double" "single" "int8" "uint8" "int16" "uint16" ...
-                "int32" "uint32" "int64" "uint64" "table"];
-            names = string(who("-file", file));
-            % load reads a name with * as a pattern and one with - as an
-            % option. MATLAB gives no variable such a name.
-            wanted = arrayfun(@(n) isvarname(n) && any(data == ...
-                string(h5readatt(file, "/" + n, "MATLAB_class"))), names);
-            keep = cellstr(names(logical(wanted)));
-            S = struct();
-            if ~isempty(keep)
-                S = load(file, keep{:});
+        function [S, why] = loadData(file)
+            % MATLAB runs code of a .mat file when it loads some kinds of
+            % variables, so of a file only its plain real numbers are
+            % loaded (phasecont.internal.matNumbers). WHY says what to do
+            % about a table, an object or a figure of the file, and is ""
+            % when there is none.
+            [S, other] = phasecont.internal.matNumbers(file);
+            why = "";
+            for kind = ["table" "sparse" "complex" "object"]
+                for k = 1:numel(other)
+                    n = other(k).Name;
+                    class = other(k).Class;
+                    if class == "string"   % text, which is no data
+                        continue
+                    elseif kind == "table" && class == "table"
+                        why = n + " is a table. Save its numbers: " + n ...
+                            + " = table2array(" + n + "); save data.mat " + n;
+                    elseif other(k).Kind ~= kind
+                        continue
+                    elseif kind == "sparse"
+                        why = n + " is a sparse matrix. Save its full numbers: " + n ...
+                            + " = full(" + n + "); save data.mat " + n;
+                    elseif kind == "complex"
+                        why = "The data must be a real matrix with the times in column 1 " ...
+                            + "and one column per observed variable.";
+                    elseif class == "matlab.ui.Figure"
+                        why = n + " is a figure. Save the numbers that it shows as a matrix " ...
+                            + "with the times in column 1 and one column per observed variable.";
+                    else
+                        why = n + " is an object of the class " + class + ". Save its numbers " ...
+                            + "as a matrix with the times in column 1 and one column per observed variable.";
+                    end
+                    return
+                end
             end
         end
     end
@@ -592,25 +630,66 @@ classdef FitPanel < handle
         end
 
         function text = apartText(obj)
-            % A sentence when the data fix only a combination of parameters.
+            % The warnings of phasecont.fit that the data do not fix a
+            % parameter, or only a combination of some.
+            fixed = obj.Result.Warnings(startsWith(obj.Result.Warnings, "The data "));
             text = "";
-            weak = phasecont.internal.weakParameters(obj.Result.Jacobian);
-            if any(weak)
-                text = " The fit cannot tell " + strjoin(obj.Result.Fit(weak), ", ") ...
-                    + " apart: only a combination of them is fixed. Leave one of them out of Fit and press Fit again.";
+            if ~isempty(fixed)
+                text = " " + strjoin(replace(fixed, "fit again.", "press Fit again."), " ");
+            end
+        end
+
+        function text = shortText(obj)
+            % The warning of phasecont.fit that a parameter did not move.
+            late = obj.Result.Warnings(startsWith(obj.Result.Warnings, "The fit stopped"));
+            text = "";
+            if ~isempty(late)
+                text = " " + strjoin(late, " ");
+            end
+        end
+
+        function text = outsideText(obj)
+            % A sentence when data or the fitted curve lie outside the
+            % window of the plane, where they cannot be seen.
+            text = "";
+            plane = obj.Studio.Plane;
+            if isempty(plane) || ~isvalid(plane) || isempty(plane.Axes) || ~isgraphics(plane.Axes)
+                return
+            end
+            w = plane.Window;
+            for h = findobj(plane.Axes, "-regexp", "Tag", "^pc-fit-").'
+                out = any(h.XData < w(1) | h.XData > w(2));
+                if numel(obj.Model.Variables) > 1
+                    out = out || any(h.YData < w(3) | h.YData > w(4));
+                end
+                if plane.ZIndex > 0
+                    z = plane.ZWindow;
+                    out = out || any(h.ZData < z(1) | h.ZData > z(2));
+                end
+                if out
+                    text = " Some of the data or the fitted curve is outside the window: " ...
+                        + "press Fit above the plane.";
+                    return
+                end
             end
         end
 
         function text = lineText(obj)
-            % The marks of a one-variable model are on the phase line: that tab
-            % is shown, and the sentence says so.
+            % Where the fit is drawn. The marks of a one-variable model are on
+            % the phase line: that tab is shown, and the sentence says so.
             text = "";
             plane = obj.Studio.Plane;
-            if numel(obj.Model.Variables) > 1 || isempty(plane) || ~isvalid(plane)
+            if isempty(plane) || ~isvalid(plane)
                 return
             end
-            phasecont.internal.showPlaneTab(plane);
-            text = " The fitted values are on the phase line.";
+            if numel(obj.Model.Variables) == 1
+                phasecont.internal.showPlaneTab(plane);
+                text = " The fitted values are on the phase line.";
+            end
+            if obj.Studio.LayoutMode == "narrow"
+                % The plane is behind the other tab of the window.
+                text = text + " See the plane in the Workspace tab.";
+            end
         end
 
         function fillTable(obj)
@@ -706,6 +785,7 @@ classdef FitPanel < handle
             ui = struct();
             ui.Data = wide(g, 1, "Data", "pc-fit-data-field", ...
                 "A workspace variable or a file: times in column 1, one column per observed variable. " + ...
+                "Of a .mat file only plain numbers are loaded. " + ...
                 "A .mat file can run code when MATLAB loads it, so take one only from someone you trust, or use a .csv file");
             lbl(g, 2, 1, "Fit");
             ui.Fit = uieditfield(g, "text", Tag = "pc-fit-names", Placeholder = "a, b", ...

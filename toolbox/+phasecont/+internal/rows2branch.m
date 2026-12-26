@@ -60,6 +60,11 @@ function br = rows2branch(m, free, p, n, points, specials, branchStatus, kind, g
 % empty RootCount. A run with mesh adaptation has GRID = [NTST NCOL c 1] and
 % N+1 mesh values after trivial_error, which become Mesh and the mesh of each
 % special point; any other fourth entry than 0 or 1 is refused.
+% The engine counts the points of a branch from 0, and the rows of BR.U and
+% BR.Specials(k).Index count from 1: the point numbers in the warnings are
+% raised by one here, the only place. ST keeps the engine's text, which a
+% session file stores.
+%
 % All have NaN for missing values. The function makes no
 % engine calls.
 %
@@ -280,7 +285,7 @@ end
 warn = strings(0, 1);
 if isfield(branchStatus, "warnings") && ~isempty(branchStatus.warnings)
     warn = string(branchStatus.warnings);
-    warn = warn(:);
+    warn = fromOne(warn(:));
     if ~isCurve
         warn = plainWarnings(warn, name);
     end
@@ -522,6 +527,23 @@ if size(points, 1) ~= stride || size(specials, 1) ~= stride
 end
 end
 
+function warn = fromOne(warn)
+% WARN with every point number raised by one: the number after "point " and
+% both numbers of "points A and B". Counts ("3 of 40 points") and the
+% number of a special point stay.
+for k = 1:numel(warn)
+    [at, numbers] = regexp(warn(k), "(?<!special point )(?<=\<point )\d+" ...
+        + "|(?<!special points )(?<=\<points )\d+ and \d+", ...
+        "start", "match");
+    text = char(warn(k));
+    for j = numel(at):-1:1
+        parts = string(double(split(numbers(j), " and ")) + 1);
+        text = [text(1:at(j)-1) char(join(parts, " and ")) text(at(j)+strlength(numbers(j)):end)];
+    end
+    warn(k) = string(text);
+end
+end
+
 function [stop, warn] = stopAndWarnings(branchStatus)
 stop = "";
 if isfield(branchStatus, "stop") && ~isempty(branchStatus.stop)
@@ -530,7 +552,7 @@ end
 warn = strings(0, 1);
 if isfield(branchStatus, "warnings") && ~isempty(branchStatus.warnings)
     warn = string(branchStatus.warnings);
-    warn = warn(:);
+    warn = fromOne(warn(:));
 end
 end
 
@@ -688,22 +710,26 @@ end
 end
 
 function warn = plainWarnings(warn, name)
-% The warning of a normal form coefficient that could not be computed calls
-% the free parameter "alpha", prints it with every digit and gives a failed
-% solve under two internal names. Say it in the words of the user.
+% The warnings about a special point call the free parameter "alpha" and
+% print it with every digit, and the one of a normal form coefficient gives
+% a failed solve under two internal names. Say it in the words of the user.
+none = "no normal form coefficient: ";
 for k = 1:numel(warn)
-    tok = regexp(warn(k), ...
-        "^(.*) point at alpha = ([^:]+): (no normal form coefficient: )(.*)$", ...
-        "tokens", "once");
+    tok = regexp(warn(k), "^(.*) point at alpha = ([^:]+): (.*)$", "tokens", "once");
     if isempty(tok)
+        % A branch of cycles whose parameter does not change.
+        tok = regexp(warn(k), "^(the parameter does not change .* within \S+ of )([^)]+)(\).*)$", ...
+            "tokens", "once");
+        if ~isempty(tok)
+            warn(k) = tok(1) + name + " = " + compose("%.6g", str2double(tok(2))) + tok(3);
+        end
         continue
     end
-    why = tok(4);
-    if startsWith(why, "singular matrix")
-        why = "a linear system it needs is singular";
+    why = tok(3);
+    if startsWith(why, none + "singular matrix")
+        why = none + "a linear system it needs is singular";
     end
-    warn(k) = sprintf("%s point at %s = %.6g: %s%s", ...
-        tok(1), name, str2double(tok(2)), tok(3), why);
+    warn(k) = sprintf("%s point at %s = %.6g: %s", tok(1), name, str2double(tok(2)), why);
 end
 end
 

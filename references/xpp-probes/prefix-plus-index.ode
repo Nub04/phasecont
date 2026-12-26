@@ -1,0 +1,9 @@
+# prefix-plus-index: Is a + before a bare index value read?
+# xpp: 1234
+# pc: ok
+# states: 2
+par a[1..2]=+[j]
+x[1..2]'=0
+x[1..2](0)=+[j+2]
+aux v=a1*1000+a2*100+x1*10+x2
+@ total=0,dt=1

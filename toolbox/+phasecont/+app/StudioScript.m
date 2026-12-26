@@ -310,8 +310,13 @@ classdef StudioScript
                         iTr, val(it.X0(:).'), val(ts), val(pv), extra); %#ok<AGROW>
                 elseif isa(it, "phasecont.Point")
                     iEq = iEq + 1;
-                    L(end+1, 1) = sprintf("equilibria{%d} = phasecont.equilibrium(m, %s, Params = %s);  %% started at the stored solution", ...
-                        iEq, val(it.U(:).'), val(pv)); %#ok<AGROW>
+                    % A point of period K of a map is a fixed point of F^K.
+                    extra = "";
+                    if it.Iterate ~= 1
+                        extra = ", Iterate = " + val(it.Iterate);
+                    end
+                    L(end+1, 1) = sprintf("equilibria{%d} = phasecont.equilibrium(m, %s, Params = %s%s);  %% started at the stored solution", ...
+                        iEq, val(it.U(:).'), val(pv), extra); %#ok<AGROW>
                 end
             end
             if nTr > 0
