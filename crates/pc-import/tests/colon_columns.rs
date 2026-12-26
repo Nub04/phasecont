@@ -149,3 +149,18 @@ fn a_row_on_one_way_and_a_column_on_the_other_is_said_in_those_words() {
         "{message}"
     );
 }
+
+/// Nothing reads the output of the entry function again, so a row before one
+/// `return` and a column at the end are the same equations.
+#[test]
+fn a_row_and_a_column_output_of_the_entry_function_are_the_same_equations() {
+    let row_late = "r = [y(1) y(2)]; d = r(:); if y(1) > 5; return; end; d = [7 9];";
+    assert_eq!(rhs(row_late), [7.0, 9.0]);
+    let row_early = "r = [y(1) y(2)]; d = r; if y(1) > 0; return; end; d = r(:) * 3;";
+    assert_eq!(rhs(row_early), [2.0, 4.0]);
+    // The caller of another function reads the orientation: still refused.
+    let text = "function d = f(t, y, p)\nw = g(y(1)); d = [size(w,1); size(w,2)];\nend\n\
+                function w = g(a)\nr = [a a]; w = r(:); if a > 0; return; end; w = [a a];\nend\n";
+    let e = import(text, &[], &[]).expect_err(text);
+    assert!(matches!(e.kind, Kind::Mismatch), "{e}");
+}

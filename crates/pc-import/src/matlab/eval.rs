@@ -3900,7 +3900,19 @@ impl<'a> Interp<'a> {
                             let msg = one_way_text(name, Some(pos));
                             return Err(self.e(f, at, Kind::Mismatch, msg));
                         }
-                        Some(Part::is(self.select_value(f, at, c, p, q)?))
+                        // Nothing reads the output of the entry function again: a row on
+                        // one way and a column on the other are the same equations, as in
+                        // `materialize`.
+                        Some(Part::is(match (p, q) {
+                            (V::Vec(a, ra), V::Vec(b, rb))
+                                if f.depth == 0 && !f.in_fn && ra != rb =>
+                            {
+                                let a = V::Vec(a.clone(), false);
+                                let b = V::Vec(b.clone(), false);
+                                self.select_value(f, at, c, &a, &b)?
+                            }
+                            _ => self.select_value(f, at, c, p, q)?,
+                        }))
                     }
                     _ => Part::sel(c, x, y, false),
                 };
