@@ -45,6 +45,8 @@ classdef SliderStrip < handle
         WaitBits (1,:) uint8 = zeros(1, 0, "uint8")
         % The bit Moving while a step is being computed.
         State (1,1) uint8 = 0
+        % True where the narrow row has room for longer limit boxes.
+        LongBoxes (1,1) logical = false
     end
 
     properties (SetAccess = private, Hidden)
@@ -59,6 +61,9 @@ classdef SliderStrip < handle
         RowHeight = 26
         % A plot column narrower than this many pixels takes the narrow row.
         NarrowWidth = 440
+        % A narrow row in a column of at least this many pixels has room
+        % for longer limit boxes and a slider of 60 pixels.
+        LongWidth = 370
         RowSpacing = 2
     end
 
@@ -87,10 +92,12 @@ classdef SliderStrip < handle
             % Narrow boxes in a plot column of WIDTH pixels, so that the
             % slider keeps a length that can be dragged.
             narrow = width < obj.NarrowWidth;
-            if narrow == obj.Narrow
+            long = width >= obj.LongWidth;
+            if narrow == obj.Narrow && long == obj.LongBoxes
                 return
             end
             obj.Narrow = narrow;
+            obj.LongBoxes = long;
             for row = reshape(obj.Grid.Children, 1, [])
                 obj.setColumns(row);
             end
@@ -278,10 +285,14 @@ classdef SliderStrip < handle
 
         function setColumns(obj, row)
             if obj.Narrow
-                row.ColumnWidth = {64, 38, "1x", 38, 48, 56, 20};
+                box = 38;
+                if obj.LongBoxes
+                    box = 54;
+                end
+                row.ColumnWidth = {64, box, "1x", box, 48, 56, 20};
                 row.ColumnSpacing = 2;
             else
-                row.ColumnWidth = {72, 46, "1x", 46, 60, 58, 22};
+                row.ColumnWidth = {72, 56, "1x", 56, 60, 58, 22};
                 row.ColumnSpacing = 4;
             end
         end
@@ -349,6 +360,11 @@ classdef SliderStrip < handle
             if ranged
                 ui.From.Value = r(1);
                 ui.To.Value = r(2);
+                % A box can cut a long number: the tip says it whole.
+                ui.From.Tooltip = char("Lower end of the slider, and the lower bound of Diagram. Now " ...
+                    + sprintf("%.15g", r(1)) + ".");
+                ui.To.Tooltip = char("Upper end of the slider, and the upper bound of Diagram. Now " ...
+                    + sprintf("%.15g", r(2)) + ".");
                 % While a move goes the thumb belongs to the mouse.
                 held = bitand(obj.State, obj.Moving) ~= 0;
                 if ~held
@@ -362,6 +378,8 @@ classdef SliderStrip < handle
             else
                 ui.From.Value = [];
                 ui.To.Value = [];
+                ui.From.Tooltip = 'Lower end of the slider, and the lower bound of Diagram.';
+                ui.To.Tooltip = 'Upper end of the slider, and the upper bound of Diagram.';
             end
             if isnan(v)
                 ui.Value.Value = [];

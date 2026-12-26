@@ -567,6 +567,23 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(string(id), "Callback"), string(id));
         end
 
+        % ---- the limit boxes of a slider ----
+
+        function theLimitOfASliderIsWrittenWholeOrInTheTip(testCase)
+            st = testCase.open("x'=sin(x)" + newline + "init x=0.7853981633974483");
+            lo = 0.7853981633974483 - 1;
+            for wide = [1400 1100]
+                testCase.resize(st, wide, 700 + 150 * (wide > 1200));
+                box = testCase.one(st, "pc-slider-from-1");
+                testCase.verifyEqual(box.Value, lo, AbsTol = 1e-12);
+                q = getpixelposition(box);
+                shown = sprintf(box.ValueDisplayFormat, box.Value);
+                % About 7 pixels a character, and 8 for the sides of the box.
+                testCase.verifyGreaterThanOrEqual(q(3), 7 * strlength(strtrim(shown)) + 4, shown);
+                testCase.verifySubstring(string(box.Tooltip), "-0.214601836602552");
+            end
+        end
+
     end
 
     methods
