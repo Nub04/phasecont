@@ -36,6 +36,14 @@ pub trait Problem {
         3
     }
 
+    /// Exchanges the two border vectors `V` of a curve whose bordered matrix has a null space
+    /// of dimension 2, so that its two equations are the other column of `G`. False for a
+    /// problem without such a pair. See `curve2::start_tangent_in_any_units`.
+    #[doc(hidden)]
+    fn swap_start_basis(&mut self) -> bool {
+        false
+    }
+
     /// A square state matrix at `x`, column-major, whose eigenvalues the engine reports
     /// with the point: the (dim-1) by (dim-1) state Jacobian A = F_u on equilibrium
     /// branches, where the eigenvalues feed the Hopf test function, and the n by n

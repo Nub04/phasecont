@@ -48,6 +48,7 @@ use crate::branch::{Branch, Extras, Options, Point, SpecialPoint, StopReason};
 use crate::codim2::{BT_NORMALIZATION, bt_coefficients, real_zero_sums};
 use crate::curve2::{
     BorderedCache, CurveSetup, Model2, Watch, balanced, dot, norm, start_tangent_in_any_units,
+    swap_halves,
 };
 use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit, note_missing};
@@ -908,6 +909,11 @@ impl<'a> HopfCurveProblem<'a> {
 }
 
 impl Problem for HopfCurveProblem<'_> {
+    fn swap_start_basis(&mut self) -> bool {
+        self.cache = None;
+        swap_halves(&mut self.v_b)
+    }
+
     fn step_blocks(&self) -> usize {
         10
     }

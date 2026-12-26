@@ -374,7 +374,40 @@ fn state_row_of_noise(p: &mut dyn Problem, x: &[f64], n: usize) -> Result<bool, 
 /// vanishes identically. Their size is that of the matrix of the bordered system,
 /// `bordered_size` of the state Jacobian `A`, so noise stays small and such a start stays
 /// refused.
+///
+/// A curve with a pair of critical eigenvalues has two border vectors, the singular vectors
+/// of two singular values that are zero to rounding, so which comes first is an accident.
+/// Both choices have the same zeros, but with states in very different units one of them can
+/// give two equations that are dependent to rounding. A start that is refused with the one
+/// is tried with the other.
 pub(crate) fn start_tangent_in_any_units(
+    p: &mut dyn Problem,
+    x: &[f64],
+    n: usize,
+    rate: f64,
+    bordered_size: &dyn Fn(&[f64]) -> f64,
+) -> Result<(Vec<f64>, bool), EngineError> {
+    match start_tangent_with_basis(p, x, n, rate, bordered_size) {
+        Err(refused @ EngineError::BadProblem(_)) if p.swap_start_basis() => {
+            // A second failure says nothing new about the start.
+            start_tangent_with_basis(p, x, n, rate, bordered_size).map_err(|e| match e {
+                EngineError::BadProblem(_) => refused,
+                e => e,
+            })
+        }
+        done => done,
+    }
+}
+
+/// Exchanges the first half of `v`, a matrix of two columns, with the second.
+pub(crate) fn swap_halves(v: &mut [f64]) -> bool {
+    let (first, second) = v.split_at_mut(v.len() / 2);
+    first.swap_with_slice(second);
+    true
+}
+
+/// `start_tangent_in_any_units` with the border vectors as they are.
+fn start_tangent_with_basis(
     p: &mut dyn Problem,
     x: &[f64],
     n: usize,

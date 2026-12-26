@@ -48,7 +48,9 @@
 //! no label.
 
 use crate::branch::{Branch, Options, Point, StopReason};
-use crate::curve2::{CurveSetup, Model2, Watch, balanced, dot, norm, start_tangent_in_any_units};
+use crate::curve2::{
+    CurveSetup, Model2, Watch, balanced, dot, norm, start_tangent_in_any_units, swap_halves,
+};
 use crate::cycle::{
     kappa_roots, nearest_pair, nearest_pair_is_complex, pair_factors, pair_product,
     pair_product_scaled, remove_nearest, rest_product, rest_product_scaled, split_factors,
@@ -612,6 +614,10 @@ impl<'a> MapNsProblem<'a> {
 }
 
 impl Problem for MapNsProblem<'_> {
+    fn swap_start_basis(&mut self) -> bool {
+        swap_halves(&mut self.v_b)
+    }
+
     fn step_blocks(&self) -> usize {
         11
     }

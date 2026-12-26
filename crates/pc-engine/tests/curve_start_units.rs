@@ -702,6 +702,42 @@ fn brusselator_chain(s: [f64; 4], t: f64) -> Result<(Branch, f64), EngineError> 
     Ok((br, err))
 }
 
+/// Two singular values are zero to rounding at the start, so their order is an accident, and
+/// here the first of the two border vectors gives equations that are dependent to rounding.
+#[test]
+fn a_start_that_one_border_vector_refuses_is_taken_with_the_other() {
+    for (s, t) in [
+        ([1e-2, 1e2, 1.0, 1.0], 1e-2),
+        ([1e-2, 1e2, 1.0, 1.0], 1e-3),
+        ([1e-3, 1e3, 1.0, 1.0], 1.0),
+    ] {
+        let (br, err) = brusselator_chain(s, t).unwrap_or_else(|e| panic!("{s:?}, t={t:e}: {e}"));
+        assert_eq!(br.points.len(), 21, "{s:?}, t={t:e}: {:?}", br.stop);
+        assert!(err < 1e-8, "{s:?}, t={t:e}: error {err:e}");
+    }
+    // The NS curve a = 2 of the delayed logistic map, with a third state behind it.
+    let mut m = model(
+        "par a=2, d=0\n\
+         x(t+1)=(a*(x/1e4)*(1-y/1e-2)+d*(y/1e-2))*1e4\n\
+         y(t+1)=(x/1e4)*1e-2\n\
+         z(t+1)=((x/1e4)+0.5*(z/1e2))*1e2\ndone\n",
+    );
+    let setup = CurveSetup::new([0, 1], vec![2.0, 0.0], vec![0.5e4, 0.5e-2, 1e2]);
+    let opts = Options {
+        bounds: (-5.0, 5.0),
+        hmax: 0.05,
+        max_steps: 20,
+        ..Options::default()
+    };
+    let br = continue_map_ns_curve(&mut *m, &setup, &opts, &AtomicBool::new(false), &mut |_| {})
+        .expect("NS");
+    assert_eq!(br.points.len(), 21);
+    for p in &br.points {
+        assert!((p.u[3] - 2.0).abs() < 1e-8, "a = {}", p.u[3]);
+        assert!((p.u[4] - 0.5 * (1.0 - p.alpha)).abs() < 1e-8);
+    }
+}
+
 /// With states in units of their own a coupling of two states is far larger than any rate, so
 /// it must not count as one in the sizes by which the points are judged.
 #[test]
