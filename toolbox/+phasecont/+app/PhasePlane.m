@@ -1442,11 +1442,14 @@ classdef PhasePlane < handle
             if isprop(fig, "ThemeChangedFcn")
                 setappdata(ax, "pcColors", [inkOf(src); src.XColor]);
                 % From the figure: a saved and opened copy has other axes.
-                follow = @(f, ~) arrayfun(@recolorCopy, findobj(f, "Type", "axes"));
-                fig.ThemeChangedFcn = follow;
+                fig.ThemeChangedFcn = @(f, ~) phasecont.app.PhasePlane.recolorPopped(f);
                 % savefig does not keep ThemeChangedFcn: a figure opened
-                % from its file sets it again.
-                fig.CreateFcn = @(f, ~) set(f, "ThemeChangedFcn", follow);
+                % from its file sets it again. Both are text: a handle
+                % would keep the folder of this toolbox, and after an
+                % update a change of theme would end in an error. Without
+                % the toolbox the colors stay.
+                again = 'try, phasecont.app.PhasePlane.recolorPopped(gcbo); catch, end';
+                fig.CreateFcn = sprintf('set(gcbo, ''ThemeChangedFcn'', ''%s'')', again);
             end
         end
 
@@ -1468,6 +1471,16 @@ classdef PhasePlane < handle
             app.dropStudio();
             if app.OwnsModel && ~isempty(app.Model) && isvalid(app.Model)
                 delete(app.Model);
+            end
+        end
+    end
+
+    methods (Static, Hidden)
+        function recolorPopped(fig)
+            % The theme of the popped out figure FIG changed: recolor its
+            % axes.
+            for ax = reshape(findobj(fig, "Type", "axes"), 1, [])
+                recolorCopy(ax);
             end
         end
     end

@@ -387,6 +387,25 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
             end
         end
 
+        function aSavedPopOutDoesNotDependOnTheToolboxFolder(testCase)
+            % A function handle keeps the folder of the file that made it:
+            % after an update a change of theme would end in an error.
+            m = phasecont.Model.fromEquations(["x' = y"; "y' = -x - y"], Init = struct(x = 1, y = 0));
+            testCase.addTeardown(@() delete(m));
+            app = phasecont.app.PhasePlane(m, Visible = "off");
+            testCase.addTeardown(@() delete(app));
+            testCase.assumeTrue(isprop(app.Figure, "Theme"), "no themes in this release");
+            fig = app.popOut();
+            testCase.addTeardown(@() delete(fig(isvalid(fig))));
+            file = testCase.Temp + "/pop.fig";
+            savefig(fig, file);
+            delete(fig);
+            g = openfig(file, "invisible");
+            testCase.addTeardown(@() delete(g(isvalid(g))));
+            testCase.verifyClass(g.CreateFcn, "char");
+            testCase.verifyClass(g.ThemeChangedFcn, "char");
+        end
+
         function aPoppedOutPlotWithOtherAxesKeepsItsTheme(testCase)
             m = phasecont.Model.fromEquations(["x' = y"; "y' = -x - y"], Init = struct(x = 1, y = 0));
             testCase.addTeardown(@() delete(m));
