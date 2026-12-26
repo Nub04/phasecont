@@ -599,6 +599,10 @@ classdef FitPanel < handle
         end
 
         function release(obj)
+            if ~isvalid(obj)
+                % The window was closed during the fit.
+                return
+            end
             obj.Busy = false;
             if ~isempty(obj.Studio) && isvalid(obj.Studio)
                 obj.Studio.releaseBusy("fit");

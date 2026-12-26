@@ -1399,8 +1399,13 @@ classdef Studio < handle
                 if app.BusyOwner == "ensemble"
                     article = "An";
                 end
-                error("phasecont:app:busy", ...
-                    "%s %s is going. Cancel it or wait for it to end.", article, app.BusyOwner);
+                % A fit and a replay have no Cancel.
+                advice = "Cancel it or wait for it to end.";
+                if any(app.BusyOwner == ["fit" "replay"])
+                    advice = "Wait for it to end.";
+                end
+                error("phasecont:app:busy", "%s %s is going. %s", ...
+                    article, app.BusyOwner, advice);
             end
         end
 
@@ -1505,6 +1510,10 @@ classdef Studio < handle
             end
             h = [h(keep); app.Ui.OpenSession; app.Ui.SaveSession; ...
                 app.Ui.Replay; app.Ui.ExportLatex; app.Ui.CopyScript];
+            if owner ~= "run"
+                % A run greys the diagram's Clear button itself.
+                h = [h(:); app.Ui.DiagramClear];
+            end
             h = h(:);
             vals = strings(numel(h), 1);
             for k = 1:numel(h)
