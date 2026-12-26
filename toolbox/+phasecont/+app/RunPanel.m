@@ -2980,6 +2980,16 @@ classdef RunPanel < handle
             ax = obj.Ui.Axes;
         end
 
+        function panAnew(obj)
+            if ~isvalid(obj) || isempty(obj.Studio) || ~isvalid(obj.Studio)
+                return
+            end
+            plane = obj.Studio.Plane;
+            if ~isempty(plane) && isvalid(plane)
+                plane.restartPan(obj.Ui.Axes);
+            end
+        end
+
         function color = colorOf(obj, k)
             order = obj.Ui.Axes.ColorOrder;
             color = order(mod(k - 1, size(order, 1)) + 1, :);
@@ -3116,6 +3126,9 @@ classdef RunPanel < handle
                 return
             end
             ax = obj.Ui.Axes;
+            % A drag of the diagram that is under way goes on from the view that
+            % is drawn now, not from the one it started at.
+            panned = onCleanup(@() obj.panAnew());
             obj.DrawnAs = [];
             delete(findobj(ax, "-regexp", "Tag", "^pc-diagram-"));
             obj.Drawn = obj.Drawn([]);

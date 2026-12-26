@@ -7548,6 +7548,14 @@ classdef PhasePlane < handle
             end
         end
 
+        function restartPan(app, ax)
+            % A move of AX that is under way goes on from the limits that AX
+            % has now and from the pointer of now.
+            if ~isempty(app.Pan) && isequal(app.Pan.Axes, ax)
+                app.panAxes(ax);
+            end
+        end
+
         function moved = moveKeepingRuns(app, name, value, u, orbit)
             % moveTo for a click on the diagram of Studio, which keeps the
             % runs and points of the plane: computeAgain then computes them
