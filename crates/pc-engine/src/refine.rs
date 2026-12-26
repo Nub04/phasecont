@@ -476,12 +476,28 @@ impl<'a> BpSystem<'a> {
         u: &[f64],
         alpha: f64,
     ) -> Result<BpSystem<'a>, EngineError> {
+        BpSystem::new_from(model, params, free, u, alpha, 0)
+    }
+
+    /// [`BpSystem::new`] with `phi` from the left singular vector `skip` places above the
+    /// smallest one.
+    fn new_from(
+        model: &'a mut dyn ModelEval,
+        params: &[f64],
+        free: usize,
+        u: &[f64],
+        alpha: f64,
+        skip: usize,
+    ) -> Result<BpSystem<'a>, EngineError> {
         let mut ctx = Ctx::new(model, params, free)?;
         let n = ctx.n;
         check_len(u, n)?;
         ctx.set_alpha(alpha);
         let fx = ctx.f_x(u)?;
-        let phi = first(null_left(&fx, n, n + 1, 1)?)?;
+        let mut vectors = null_left(&fx, n, n + 1, skip + 1)?;
+        let phi = vectors
+            .pop()
+            .ok_or_else(|| EngineError::Singular("no null vector".into()))?;
         let mut z0 = u.to_vec();
         z0.push(alpha);
         z0.push(0.0);
@@ -869,6 +885,22 @@ fn solve_special(
     opts: &Options,
     cancel: &AtomicBool,
 ) -> Result<Solution, EngineError> {
+    solve_special_from(model, params, free, sp, sitting, 0, opts, cancel)
+}
+
+/// [`solve_special`] with the branch point system started from the left singular vector
+/// `skip` places above the smallest one.
+#[allow(clippy::too_many_arguments)]
+fn solve_special_from(
+    model: &mut dyn ModelEval,
+    params: &[f64],
+    free: usize,
+    sp: &SpecialPoint,
+    sitting: &[Pair],
+    skip: usize,
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Result<Solution, EngineError> {
     let n = model.n();
     // On the residual of a map the stored eigenvalues are the multipliers, those of G_u + I.
     let shift = model.map_residual();
@@ -881,7 +913,7 @@ fn solve_special(
             (r.z, r.log, None)
         }
         "BP" => {
-            let mut s = BpSystem::new(model, params, free, u, alpha)?;
+            let mut s = BpSystem::new_from(model, params, free, u, alpha, skip)?;
             let z0 = s.start().to_vec();
             let r = newton(&mut s, &z0, opts, cancel)?;
             (r.z, r.log, None)
@@ -963,6 +995,13 @@ fn loose_residual(
     Ok((worst > 0.0).then_some(worst))
 }
 
+/// A TolF below an equation that is off by `by`, to name in a warning. Written as text: a
+/// power of ten need not print as one, and `powi` with a variable exponent links the x87
+/// `pow` on windows-gnu.
+fn finer_tol_f(by: f64) -> String {
+    format!("1e{}", by.log10().round() as i32 - 1)
+}
+
 /// How small the parameter part of the unit tangent of the followed branch at a branch
 /// point must be, against the larger LP test at the two ends of the step, for the branch to
 /// turn there.
@@ -976,6 +1015,7 @@ fn take_branch_point(
     model: &mut dyn ModelEval,
     params: &[f64],
     free: usize,
+    tol_f: f64,
     cancel: &AtomicBool,
     branch: &mut Branch,
 ) {
@@ -1038,12 +1078,22 @@ fn take_branch_point(
             bp.point.alpha,
             bp.point.eigenvalues.clone(),
         );
+        // Where only TolF makes the BP an equilibrium, a small term may have broken it apart
+        // and the fold may lie away from it, so the point is shown there but not as refined.
+        let by = match loose_residual(model, params, free, (&u, alpha)) {
+            Ok(by) => by,
+            Err(e) if e.is_call_limit() => {
+                branch.end_with_error(e);
+                return;
+            }
+            Err(_) => continue,
+        };
         let index = lp.index;
         let sp = &mut branch.specials[k];
         sp.point.u = u;
         sp.point.alpha = alpha;
         sp.point.eigenvalues = eigenvalues;
-        sp.extras.refined = true;
+        sp.extras.refined = by.is_none();
         for stale in [
             format!("could not refine LP near point {index}"),
             format!(
@@ -1054,6 +1104,14 @@ fn take_branch_point(
             if let Some(at) = branch.warnings.iter().position(|w| *w == stale) {
                 branch.warnings.remove(at);
             }
+        }
+        if let Some(by) = by {
+            branch.warnings.push(format!(
+                "the LP near point {index} cannot be told from the branch point at tol_f = \
+                 {tol_f:e}: it is shown there, not refined, and the fold may lie away from it; \
+                 run again with tol_f = {}",
+                finer_tol_f(by)
+            ));
         }
     }
 }
@@ -1079,11 +1137,46 @@ pub fn refine_specials(
 ) {
     refine_each(model, params, free, opts, cancel, branch);
     if !cancel.load(Ordering::Relaxed) {
-        take_branch_point(model, params, free, cancel, branch);
+        take_branch_point(model, params, free, opts.tol_f, cancel, branch);
     }
     // `refine_each` clears the label of a special that is none.
     branch.specials.retain(|sp| !sp.label.is_empty());
     one_of_each_branch_point(branch);
+}
+
+/// The directions above the smallest singular value that a failed branch point system is
+/// also started from.
+const OTHER_STARTS: usize = 3;
+
+/// Whether the error of a solve ends the refinement.
+fn stops(solved: &Result<Solution, EngineError>) -> bool {
+    matches!(solved, Err(e) if *e == EngineError::Cancelled || e.is_call_limit())
+}
+
+/// Whether the solve gave a solution within `reach` of the located point `sp`. A zero reach
+/// means a hand-made point without a step, with nothing to compare.
+fn kept(solved: &Result<Solution, EngineError>, sp: &SpecialPoint, reach: f64) -> bool {
+    matches!(solved, Ok(Some((r, _))) if reach <= 0.0 || moved(r, &sp.point) <= reach)
+}
+
+/// Beside a direction far slower than the states that cross at a branch point, the smallest
+/// singular vector at the located point is that direction, and the branch point system
+/// started from it fails. It is then started from the next ones. `Some` is a solution that
+/// is an equilibrium within `reach`, or the error that ends the refinement.
+fn other_start(
+    model: &mut dyn ModelEval,
+    params: &[f64],
+    free: usize,
+    sp: &SpecialPoint,
+    reach: f64,
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Option<Result<Solution, EngineError>> {
+    (1..model.n().min(OTHER_STARTS + 1)).find_map(|skip| {
+        let solved = solve_special_from(model, params, free, sp, &[], skip, opts, cancel);
+        let good = matches!(solved, Ok(Some((_, None)))) && kept(&solved, sp, reach);
+        (good || stops(&solved)).then_some(solved)
+    })
 }
 
 fn refine_each(
@@ -1106,14 +1199,18 @@ fn refine_each(
             (Some(a), Some(b)) if sp.label == "H" => sitting_pairs(&a.eigenvalues, &b.eigenvalues),
             _ => Vec::new(),
         };
-        match solve_special(model, params, free, sp, &sitting, opts, cancel) {
+        let reach = 2.0
+            * branch
+                .points
+                .get(sp.index)
+                .map_or(0.0, |q| q.h)
+                .max(sp.point.h);
+        let mut solved = solve_special(model, params, free, sp, &sitting, opts, cancel);
+        if sp.label == "BP" && !stops(&solved) && !kept(&solved, sp, reach) {
+            solved = other_start(model, params, free, sp, reach, opts, cancel).unwrap_or(solved);
+        }
+        match solved {
             Ok(Some((r, off))) => {
-                let reach = 2.0
-                    * branch
-                        .points
-                        .get(sp.index)
-                        .map_or(0.0, |q| q.h)
-                        .max(sp.point.h);
                 let moved = moved(&r, &sp.point);
                 // A zero reach means a hand-made point without a step; nothing to compare.
                 if reach > 0.0 && (moved.is_nan() || moved > reach) {
@@ -1151,14 +1248,12 @@ fn refine_each(
                     && let Ok(Some(by)) =
                         loose_residual(model, params, free, (&sp.point.u, sp.point.alpha))
                 {
-                    // Written as text: a power of ten need not print as one, and `powi` with a
-                    // variable exponent links the x87 `pow` on windows-gnu.
-                    let finer = by.log10().round() as i32 - 1;
+                    let finer = finer_tol_f(by);
                     branch.warnings.push(format!(
                         "the equations at the BP near point {} are off by {by:.1e}, within tol_f = \
                          {:e} but far above rounding, so a small term may have broken the branch \
                          point apart and the run may have changed branch there; run again with \
-                         tol_f = 1e{finer}",
+                         tol_f = {finer}",
                         sp.index, opts.tol_f
                     ));
                 }
