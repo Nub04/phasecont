@@ -656,6 +656,8 @@ classdef RunPanel < handle
             if ~isempty(obj.Pending) && ~isempty(obj.Pending.Reach) ...
                     && strtrim(string(obj.Ui.Switch.Value)) == obj.Pending.Switch
                 reach = obj.Pending.Reach;
+                reach.Changed = any(obj.boxTexts() ~= obj.Pending.Boxes) ...
+                    || string(obj.Ui.More.Value) ~= obj.Pending.More;
             end
             run = phasecont.Run.continuation(m, startArg, args{:});
             obj.Reach = reach;
@@ -2409,7 +2411,7 @@ classdef RunPanel < handle
                     && ~(numel(br) == 2 && startsAt(br(2), reach))
                 % The run switched somewhere else: neither branch is kept.
                 br = br([]);
-                missed = unreached(reach.Branch);
+                missed = unreached(reach);
             end
             obj.stopTimer();
             obj.Current = [];
@@ -2644,7 +2646,7 @@ classdef RunPanel < handle
                 text = "The run failed: " + phasecont.app.RunPanel.plainError(err, true);
                 if ~isempty(obj.Reach)
                     % In front: the line is cut where the window ends.
-                    text = unreached(obj.Reach.Branch) + " " + text;
+                    text = unreached(obj.Reach) + " " + text;
                 end
                 obj.setStatus(text);
             end
@@ -4130,12 +4132,18 @@ near = @(a, b) numel(a) == numel(b) && all(abs(a(:) - b(:)) <= 1e-8 * max(1, abs
 tf = ~isempty(br.Alpha) && near(br.Alpha(1, :), point.Alpha) && near(br.U(1, :), point.U);
 end
 
-function text = unreached(branch)
-% The status when the run for a BP of the switched branch BRANCH did not
-% switch at it.
+function text = unreached(reach)
+% The status when the run for a BP of a switched branch did not switch at
+% it. REACH is that of switchCall, with Changed: a box of the run was
+% changed after the click, which is then the likely reason.
 text = sprintf("This branch point cannot be reached this way: the run from a point " ...
-    + "of branch %d did not switch at it. Start a run at a point of this branch, " ...
-    + "then click its BP.", branch);
+    + "of branch %d did not switch at it. ", reach.Branch);
+if reach.Changed
+    text = text + "Dir, From, To, Steps or More changed since the click, so click " ...
+        + "the BP again for the settings of its run.";
+else
+    text = text + "Start a run at a point of this branch, then click its BP.";
+end
 end
 
 function checkCurveStart(m, start, args, name)

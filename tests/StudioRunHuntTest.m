@@ -181,7 +181,8 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
             testCase.runIt(r);
             testCase.verifyNumElements(r.Branches, 3);
             testCase.verifySubstring(st.Status, "cannot be reached this way");
-            testCase.verifySubstring(st.Status, "click its BP");
+            % To was changed after the click: the advice is to take it back.
+            testCase.verifySubstring(st.Status, "click the BP again");
             testCase.verifyTrue(startsWith(st.Status, "This branch point cannot"), st.Status);
         end
 
@@ -194,6 +195,10 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
             testCase.runIt(r);
             testCase.verifyNumElements(r.Branches, 3, st.Status);
             testCase.verifySubstring(st.Status, "did not switch at it");
+            testCase.verifySubstring(st.Status, "click the BP again");
+            % The click writes the settings of the run once more.
+            testCase.switchAt(r, 3, 0.5);
+            testCase.verifyNumElements(r.Branches, 5, st.Status);
         end
 
         function aBpOfADelayEquilibriumBranchOffersNoSwitch(testCase)
