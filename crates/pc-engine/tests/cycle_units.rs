@@ -87,3 +87,55 @@ fn a_state_in_small_units_leaves_the_multipliers_beside_a_large_one() {
         );
     }
 }
+
+/// Why the switch to the intervals does not look at the entries in balanced units: on this
+/// Hindmarsh-Rose branch, with x in units of 1e6, the balanced entries of the monodromy
+/// matrix are small, but its product is lost on the way, and the trivial multiplier of the
+/// product is off by up to 1. The values from the intervals keep it.
+#[test]
+fn a_product_that_is_lost_on_the_way_comes_from_the_intervals() {
+    let src = "par I=1.3120278739074616\n\
+               x'=1e6*(y-(x/1e6)^3+3*(x/1e6)^2-z+I)\ny'=1-5*(x/1e6)^2-y\n\
+               z'=0.0033594801890484*(4*(x/1e6+1.6)-z)\ndone\n";
+    let mut map = SourceMap::new();
+    let top = map.add("hr.ode", src.to_string());
+    let l = load(top, &mut map, &mut MapLoader::new());
+    assert!(l.diagnostics.is_empty(), "{:?}", l.diagnostics);
+    let mut m = build(&l.expanded, &l.info, Evaluator::Jit).expect("builds");
+    let start = CycleStart::Hopf(HopfStart {
+        free: 0,
+        params: vec![1.312_027_873_907_461_6],
+        u0: vec![
+            -1_318_175.315_768_541_3,
+            -7.687_930_815_507_469,
+            1.127_298_736_925_834_7,
+        ],
+        ntst: 100,
+        ncol: 4,
+    });
+    let opts = Options {
+        h0: 1e4,
+        hmax: 1e5,
+        bounds: (1.112_027_873_907_461_6, 1.949_906_750_712_602_4),
+        max_steps: 60,
+        ..Options::default()
+    };
+    let b = continue_cycle(
+        m.as_mut(),
+        &start,
+        &opts,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )
+    .expect("the start is found");
+    assert!(b.points.len() > 40, "{}", b.points.len());
+    for (i, p) in b.points.iter().enumerate() {
+        let off = |m: &(f64, f64)| (m.0 - 1.0).hypot(m.1);
+        let trivial = p.eigenvalues.iter().map(off).fold(f64::INFINITY, f64::min);
+        assert!(
+            p.eigenvalues.is_empty() || trivial < 0.02,
+            "point {i}: {:?}",
+            p.eigenvalues
+        );
+    }
+}
