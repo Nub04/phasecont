@@ -186,3 +186,65 @@ fn a_root_of_a_part_that_is_never_read_has_a_small_residual() {
     let set = run(4, &a0, &a1, 1.0, -1.5);
     small(&set, 3, "triple");
 }
+
+/// The root `re +- i im` is listed once each, with a small residual, at the degree `n`.
+fn assert_pair_at(p: &LinearDde, n: usize, re_min: f64, (re, im): (f64, f64)) {
+    let set = characteristic_roots(p, &RootOptions { n, re_min }).unwrap();
+    for im in [im, -im] {
+        let near: Vec<_> = set
+            .roots
+            .iter()
+            .filter(|r| (r.re - re).hypot(r.im - im) <= 1e-9 * (1.0 + re.hypot(im)))
+            .collect();
+        assert_eq!(near.len(), 1, "{re} {im}: {:?}", set.roots);
+        assert!(near[0].residual <= 1e-12, "{:?}", near[0]);
+    }
+}
+
+// The last two states are read by no delayed term and are split off. At so small an `n` no start
+// of the smaller system leads Newton's method to the first pair below, and one start of the whole
+// model does. The same holds for the second model, whose split-off pair is at another place.
+#[test]
+fn a_part_that_is_split_off_takes_no_root_with_it_at_a_small_n() {
+    #[rustfmt::skip]
+    let a0 = vec![
+        1.0085439365833264, -0.6627521106788493, 0.0, 0.0,
+        -0.6809755444504835, -1.4460678583476274, 0.0, 0.0,
+        -1.25, -0.75, -2.361472558336947, 0.5,
+        1.348809415361191, 1.0, -0.11990241430594395, -2.279759944990736,
+    ];
+    #[rustfmt::skip]
+    let a1 = vec![
+        -0.47159033148877105, 0.25, 0.0, 0.0,
+        -1.5, 1.372019919380305, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0,
+        0.0, -1.25, 0.0, 0.0,
+    ];
+    let p = LinearDde {
+        dim: 4,
+        a0,
+        delays: vec![(358.5344803584549, a1)],
+    };
+    let lost = (-0.0026221006165365714, 0.03357776300216626);
+    assert_pair_at(&p, 4, -0.5613494925523774, lost);
+
+    #[rustfmt::skip]
+    let a0 = vec![
+        -0.548364932252329, -0.3097309837567104, 0.0, 0.0,
+        1.2044454520290708, -0.703076955963667, 0.0, 0.0,
+        0.0, 0.0, -0.548364932252329, -0.3097309837567104,
+        0.0, 0.0, 1.2044454520290708, -0.703076955963667,
+    ];
+    #[rustfmt::skip]
+    let row = [
+        -0.4692011704450963, -0.25, -0.4692011704450963, -0.25,
+        -0.3438036457704946, -0.3002072902591079, -0.3438036457704946, -0.3002072902591079,
+    ];
+    let p = LinearDde {
+        dim: 4,
+        a0,
+        delays: vec![(4.211052320977051, [row, row].concat())],
+    };
+    let lost = (-1.0326017166044685, 12.308295513954137);
+    assert_pair_at(&p, 4, -3.109172285134086, lost);
+}

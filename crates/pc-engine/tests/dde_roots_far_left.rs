@@ -71,3 +71,43 @@ fn a_fast_state_that_is_never_read_keeps_its_root() {
     );
     assert_listed(&set, -800.0, 0.0, "diagonal");
 }
+
+// At `n = 7` only the real start at -0.18 leads to the pair below, by its second run from beside
+// the axis. Its first run goes to -2e26, where `Delta` overflows and every step is small against
+// `lambda`.
+#[test]
+fn a_real_start_that_ends_where_delta_overflows_is_run_a_second_time() {
+    #[rustfmt::skip]
+    let a0 = vec![
+        -1.8742213034676938, 1.2506874334638112, 1.2804653504981545,
+        -0.611304693304455, 0.27630936819049534, 1.0,
+        -1.2809695579012614, 1.25, -0.9990236682011101,
+    ];
+    #[rustfmt::skip]
+    let delays = vec![
+        (2.296016271230892, vec![
+            0.9724337985910649, 0.7116389177421105, 0.0,
+            0.0, 0.0, 0.0,
+            0.0, 0.009219638395118412, 0.0,
+        ]),
+        (36.43999959192982, vec![
+            0.04108312362788369, -1.042194722166173, 0.0,
+            0.0, 0.9832493562460596, 0.0,
+            0.0, -1.4813650776539218, 0.0,
+        ]),
+        (0.01, vec![
+            -0.5401969354756871, 0.0, 0.0,
+            0.25, 0.0, 0.0,
+            1.2973087010624016, 0.0, 0.0,
+        ]),
+    ];
+    let p = LinearDde { dim: 3, a0, delays };
+    let o = RootOptions {
+        n: 7,
+        re_min: -0.6352795308728176,
+    };
+    let set = characteristic_roots(&p, &o).unwrap();
+    for im in [1.1760740602632758, -1.1760740602632758] {
+        assert_listed(&set, -0.0234791808531554, im, "pair");
+    }
+}
