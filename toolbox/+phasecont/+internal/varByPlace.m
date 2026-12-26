@@ -9,6 +9,14 @@ function var = varByPlace(extra, var, call, two)
 if isempty(extra)
     return
 end
+if any(cellfun(@(x) isa(x, "matlab.graphics.Graphics"), extra))
+    error("phasecont:model:badOption", ...
+        "plot takes the axes by name: plot(%s, Parent = ax).", call);
+end
+if any(cellfun(@(x) isa(x, "phasecont.EnsembleResult"), extra))
+    error("phasecont:model:badOption", "plot draws one EnsembleResult at " ...
+        + "a time: plot(r(1)), then hold on and plot(r(2)).");
+end
 if any(cellfun(@(x) isa(x, "phasecont.Branch") || isa(x, "phasecont.Trajectory"), extra))
     error("phasecont:model:badOption", ...
         "To plot several together, give them as one array: plot([a b]).");

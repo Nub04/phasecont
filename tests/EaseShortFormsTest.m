@@ -134,6 +134,22 @@ classdef EaseShortFormsTest < matlab.unittest.TestCase
             brs = phasecont.continuationBatch({[{m, eq}, calls{2}]});
             testCase.verifyEqual(brs{1}.U, want.U);
         end
+        function axesOrAnotherObjectByItsPlaceSaysWhatToWrite(testCase)
+            [m, eq] = testCase.brusselator();
+            br = phasecont.continuation(m, eq, Free = "b", MaxSteps = 3);
+            tr = phasecont.simulate(m, [1 1.5], [0 1]);
+            r = phasecont.ensemble(m, [1; 1.5], [], [0 1], Backend = "cpu", ...
+                Precision = "double", Dt = 0.1);
+            fig = figure(Visible = "off");
+            testCase.addTeardown(@() close(fig));
+            ax = axes(fig);
+            id = "phasecont:model:badOption";
+            testCase.refused(@() plot(br, ax), id, "Parent =");
+            testCase.refused(@() plot(tr, ax), id, "Parent =");
+            testCase.refused(@() plot(r, ax), id, "Parent =");
+            testCase.refused(@() plot(r, r), id, "hold on");
+            testCase.verifyEmpty(ax.Children);
+        end
     end
 
     methods
