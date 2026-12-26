@@ -232,6 +232,20 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(r.Estimate, 2, "RelTol", 1e-3);
         end
 
+        function aPulseThatDtStepsOverSaysToGiveASmallerDt(testCase)
+            % With fixed steps the error said only that the data do not
+            % depend on the height.
+            t = (0.1:0.1:3).';
+            [m, Y] = testCase.pulse(1.0537, 1e-4, t);
+            fit = @(dt) testCase.fitOf(m, 1, struct(a = 1.5), t, Y, "a", "Observe", "x", ...
+                "Dt", dt, "MaxSteps", 5e5);
+            err = testCase.errorOf(@() fit(1e-3));
+            testCase.verifyEqual(string(err.identifier), "phasecont:fit:unidentifiable");
+            testCase.verifySubstring(err.message, "give a smaller Dt");
+            r = fit(1e-5);
+            testCase.verifyEqual(r.Estimate, 2, "RelTol", 5e-2);
+        end
+
         function aPulseBetweenTheDataTimesThatIsSteppedOverIsSaid(testCase)
             % No step of the fit ends at the start of the pulse, so the check
             % with tighter tolerances can step over it too. The fit kept a

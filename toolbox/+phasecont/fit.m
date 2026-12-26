@@ -293,6 +293,7 @@ ctx = struct("m", m, "x0", x0, "p0", p0, "fitIdx", fitIdx, "obsIdx", obsIdx, ...
 % switch in such a model needs more care than a smooth right-hand side.
 ctx.capped = isempty(options.Dt) && ~m.Autonomous;
 ctx.switched = ctx.capped && hasSwitch(m);
+ctx.fixed = ~isempty(options.Dt) && ~m.Autonomous;
 
 % The warning for members that stop is expected here: a trial point may
 % leave the region where the model has a solution. Restore it on any exit.
@@ -707,6 +708,9 @@ if ctx.capped
     hint = " With Rtol and Atol a model that uses t takes steps of at most " ...
         + "(T(end) - T0)/2000, and a shorter pulse can be stepped over: then give " ...
         + "Dt instead, a small part of the length of the pulse.";
+elseif ctx.fixed
+    hint = " A pulse shorter than Dt can be stepped over: then give a smaller Dt, a " ...
+        + "small part of the length of the pulse.";
 end
 end
 
