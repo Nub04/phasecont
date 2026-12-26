@@ -225,7 +225,7 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
             testCase.typeBox(st, "i", ["x = 1"; "y = 0"]);
             testCase.verifySubstring(st.Editor.Status, "problem");
             said = string(st.Editor.Diagnostics(1).Message);
-            testCase.verifySubstring(said, "y is a formula there and not a variable");
+            testCase.verifySubstring(said, "in the Equations box y is a formula and not a variable");
             testCase.verifySubstring(said, "write y' = ...");
             testCase.typeBox(st, "i", "x = 1");
             testCase.verifyFalse(contains(st.Editor.Status, "formula"), st.Editor.Status);

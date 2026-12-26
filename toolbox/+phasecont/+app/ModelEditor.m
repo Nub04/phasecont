@@ -717,7 +717,7 @@ classdef ModelEditor < handle
                 % A name that a line without a prime defines.
                 formulas = inBox(definedNames(app.lines(app.Ui.Eq), inBox));
                 if ~isempty(formulas)
-                    d(k).Message = "The Initial box names " + strjoin(inBox, ", ") + ", but " ...
+                    d(k).Message = "The Initial box names " + strjoin(inBox, ", ") + ", but in " ...
                         + formulaSentence(formulas, mapIndex(app.lines(app.Ui.Eq)));
                 elseif ~isempty(inBox)
                     d(k).Message = "The Initial box names " + strjoin(inBox, ", ") ...
@@ -1389,17 +1389,17 @@ end
 
 function text = formulaSentence(names, index)
 % What to write when NAMES are formulas and not variables; INDEX is "t" or
-% "n" for a map, else "".
+% "n" for a map, else "". The text goes on from "In " or "in ".
 left = names + "'";
 if index ~= ""
     left = names + "(" + index + "+1)";
 end
-what = " is a formula there and not a variable";
+what = " is a formula and not a variable";
 if numel(names) > 1
-    what = " are formulas there and not variables";
+    what = " are formulas and not variables";
 end
-text = strjoin(names, ", ") + what + ". For an equation write " ...
-    + strjoin(left + " = ...", ", ") + " in the Equations box.";
+text = "the Equations box " + strjoin(names, ", ") + what + ". For an equation write " ...
+    + strjoin(left + " = ...", ", ") + " there.";
 end
 
 function d = emptyDiagnostics()
