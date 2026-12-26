@@ -81,6 +81,28 @@ classdef EaseRepairsTest < matlab.unittest.TestCase
             testCase.verifyEqual(p.ZWindow, [0 2]);
         end
 
+        function theTimeTitleFollowsAZoom(testCase)
+            [st, p] = testCase.studio("x'=1" + newline + "y'=-y" + newline ...
+                + "init x=0,y=1" + newline + "done" + newline);
+            tab = findobj(st.Figure, "Type", "uitab", "Title", "Time");
+            tab.Parent.SelectedTab = tab;
+            fcn = tab.Parent.SelectionChangedFcn;
+            fcn(tab.Parent, struct("NewValue", tab, "OldValue", tab));
+            p.editMaxSteps(20);
+            p.setT(1000);
+            tr = p.addTrajectory(0, 1);
+            testCase.assertEqual(tr.Stop, "MaxSteps");
+            marks = findobj(st.Figure, "Tag", "pc-time-stop");
+            testCase.assertNotEmpty(marks);
+            ax = marks(1).Parent;
+            testCase.verifySubstring(string(ax.Title.String), "(x)");
+            ax.XLim = [0 tr.T(end) / 2];
+            testCase.verifyFalse(contains(string(ax.Title.String), "(x)"));
+            testCase.verifySubstring(string(ax.Title.String), "stopped early");
+            ax.XLim = [0 tr.T(end) * 1.1];
+            testCase.verifySubstring(string(ax.Title.String), "(x)");
+        end
+
         function aPointKeepsItsNameAfterAStartValueChanged(testCase)
             [~, p] = testCase.studio("x'=x-x^3" + newline + "y'=-y" + newline ...
                 + "init x=-0.5,y=0" + newline + "done" + newline);

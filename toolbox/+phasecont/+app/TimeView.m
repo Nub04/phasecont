@@ -26,6 +26,12 @@ classdef TimeView < handle
         % The variables to choose when the list is filled next, those that
         % were chosen before an edit of the model.
         Wanted (1,:) string = strings(1, 0)
+        % What the title of the plot says: the runs that stopped early, the
+        % places [t y] of their marks, and whether the y limits cut a
+        % blow-up.
+        Stopped (1,1) double = 0
+        Ends (:,2) double = zeros(0, 2)
+        Cut (1,1) logical = false
     end
 
     methods (Hidden)
@@ -164,6 +170,9 @@ classdef TimeView < handle
             grid(ui.Axes, "on");
             obj.Ui = ui;
             obj.Names = strings(1, 0);
+            % A zoom or pan can take the marks out of view or bring them in.
+            addlistener(ui.Axes, "XLim", "PostSet", @(~, ~) obj.retitle());
+            addlistener(ui.Axes, "YLim", "PostSet", @(~, ~) obj.retitle());
         end
 
         function draw(obj)
@@ -204,8 +213,8 @@ classdef TimeView < handle
             ax.YLimMode = "auto";
             colors = ax.ColorOrder;
             stopped = 0;
-            % The values at which the x marks stand.
-            ends = zeros(1, 0);
+            % The places [t y] at which the x marks stand.
+            ends = zeros(0, 2);
             for k = 1:numel(runs)
                 tr = runs{k};
                 stopped = stopped + (tr.Stop ~= "End");
@@ -235,34 +244,19 @@ classdef TimeView < handle
                         line(ax, tr.T(end), tr.X(end, i), Color = color, LineStyle = "none", ...
                             Marker = "x", MarkerSize = 9, LineWidth = 1.5, Tag = "pc-time-stop", ...
                             PickableParts = "none");
-                        ends(end+1) = tr.X(end, i); %#ok<AGROW>
+                        ends(end+1, :) = [tr.T(end), tr.X(end, i)]; %#ok<AGROW>
                     end
                 end
             end
+            obj.Stopped = 0;
             limits = obj.cutLimits(runs, at);
             if ~isempty(limits)
                 ax.YLim = limits;
             end
-            if stopped == 0
-                title(ax, "");
-            else
-                head = "1 run stopped early";
-                if stopped > 1
-                    head = stopped + " runs stopped early";
-                end
-                % The x is named only when one is in view.
-                seen = isfinite(ends);
-                if ~isempty(limits)
-                    seen = seen & ends >= limits(1) & ends <= limits(2);
-                end
-                if any(seen)
-                    head = head + " (x)";
-                end
-                if ~isempty(limits)
-                    head = head + "; the plot does not follow a blow-up";
-                end
-                title(ax, head);
-            end
+            obj.Stopped = stopped;
+            obj.Ends = ends;
+            obj.Cut = ~isempty(limits);
+            obj.retitle();
             msg = "";
             if isempty(at)
                 msg = "Choose a variable in the list";
@@ -281,6 +275,33 @@ classdef TimeView < handle
                 text(ax, 0.5, 0.5, char(msg), Units = "normalized", ...
                     HorizontalAlignment = "center", Tag = "pc-time-empty");
             end
+        end
+
+        function retitle(obj)
+            % The title says how many runs stopped early, and names their x
+            % marks only when one is in view.
+            if ~isfield(obj.Ui, "Axes") || ~isvalid(obj.Ui.Axes)
+                return
+            end
+            ax = obj.Ui.Axes;
+            if obj.Stopped == 0
+                title(ax, "");
+                return
+            end
+            head = "1 run stopped early";
+            if obj.Stopped > 1
+                head = obj.Stopped + " runs stopped early";
+            end
+            t = obj.Ends(:, 1);
+            y = obj.Ends(:, 2);
+            if any(isfinite(y) & t >= ax.XLim(1) & t <= ax.XLim(2) ...
+                    & y >= ax.YLim(1) & y <= ax.YLim(2))
+                head = head + " (x)";
+            end
+            if obj.Cut
+                head = head + "; the plot does not follow a blow-up";
+            end
+            title(ax, head);
         end
 
         function limits = cutLimits(obj, runs, at)
