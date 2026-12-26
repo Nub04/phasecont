@@ -74,8 +74,8 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
 
         function y = drawnY(~, ax)
             lines = findobj(ax, "-regexp", "Tag", "^pc-diagram-(stable|unstable)$");
-            y = vertcat(lines.YData);
-            y = y(:);
+            y = arrayfun(@(h) h.YData(:), lines, "UniformOutput", false);
+            y = vertcat(y{:});
             y = y(isfinite(y));
         end
 
@@ -90,6 +90,18 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             for k = 1:numel(drawn)
                 testCase.verifyEqual(out.branches{k}.U, drawn{k}.U, "branch " + k);
                 testCase.verifyEqual(out.branches{k}.Alpha, drawn{k}.Alpha, "branch " + k);
+            end
+        end
+    end
+
+    methods (Static)
+        function T = periodsOf(br)
+            % The periods of the rows and of the special points of a branch.
+            T = br.Period(:);
+            for sp = br.Specials(:).'
+                if isfield(sp.Data, "period")
+                    T(end+1) = sp.Data.period; %#ok<AGROW>
+                end
             end
         end
     end
@@ -158,12 +170,17 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             st = testCase.open(EaseDiagramTest.Pitchfork);
             st.Plane.setWindow([-2 2 -1 1]);
             testCase.range(st, -1, 2);
+            % Runs long enough to still be going when Cancel is pressed.
+            st.Runner.setSteps(100000);
+            st.Runner.setMore("Hmax = 1e-5, H0 = 1e-5");
             b = testCase.one(st, "pc-slider-diagram-1");
             b.ButtonPushedFcn(b, struct());
+            testCase.assertTrue(st.Runner.Busy, "the press ended before Cancel");
             st.Runner.cancel();
             testCase.assertTrue(st.Runner.waitRun(90));
             testCase.verifyLessThanOrEqual(numel(st.Runner.Branches), 1);
             testCase.verifySubstring(st.Status, "Cancelled");
+            testCase.verifySubstring(st.Status, "not followed");
         end
 
         function theButtonDeletesTheBranchThatWasClicked(testCase)
@@ -313,13 +330,14 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             testCase.verifyEqual(r.YAxis, "period");
             ax = testCase.diagramAxes(st);
             testCase.verifyEqual(string(ax.YLabel.String), "period T");
-            testCase.verifyTrue(all(ismember(testCase.drawnY(ax), lc.Period)));
+            periods = EaseDiagramTest.periodsOf(lc);
+            testCase.verifyTrue(all(ismember(testCase.drawnY(ax), periods)));
             testCase.verifySubstring(st.Status, "equilibrium branches are not drawn");
             r.pickPoint(numel(r.Branches), 5);
             testCase.verifySubstring(st.Status, sprintf("Period %.6g, x from", lc.Period(5)));
             r.setYAxis("frequency");
             testCase.verifyEqual(string(ax.YLabel.String), "frequency (1/T)");
-            testCase.verifyTrue(all(ismember(testCase.drawnY(ax), 1 ./ lc.Period)));
+            testCase.verifyTrue(all(ismember(testCase.drawnY(ax), 1 ./ periods)));
             r.pickPoint(numel(r.Branches), 5);
             testCase.verifySubstring(st.Status, sprintf("Frequency %.6g", 1 / lc.Period(5)));
             file = fullfile(testCase.applyFixture( ...
@@ -424,16 +442,47 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             testCase.verifyEqual(marks.XData, 0.6);
         end
 
+        function theScriptGivesACycleBranchWhoseParentWasDeleted(testCase)
+            st = testCase.open(EaseDiagramTest.Brusselator);
+            st.Plane.selectPoint(1);
+            r = st.Runner;
+            r.setFree("b");
+            r.setBounds([0.5 3]);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            r.pickSpecial(1, find([r.Branches{1}.Specials.Label] == "H", 1));
+            r.setSteps(10);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            r.pickPoint(1, 3);
+            r.deleteBranch(1);
+            testCase.assertNumElements(r.Branches, 1);
+            testCase.verifyEmpty(findobj(testCase.diagramAxes(st), "Tag", "pc-diagram-seed"));
+            testCase.scriptGivesTheSameBranches(st);
+        end
+
+        function marksOfASessionThatCannotBeReadGiveASentence(testCase)
+            st = testCase.open(EaseDiagramTest.Decay);
+            r = st.Runner;
+            for bad = {5, "1 two", struct()}
+                note = r.loadFields(struct("Marks", bad{1}));
+                testCase.verifySubstring(note, "Check the boxes of the Run tab");
+                testCase.verifyEmpty(r.Marks);
+            end
+        end
+
         function atMostTwentyEquilibriaAreFollowedAndTheStatusSaysSo(testCase)
-            st = testCase.open("par r=1" + newline + "x'=sin(pi*x)" + newline + "y'=r-y" ...
+            st = testCase.open("par r=1" + newline + "x'=sin(pi*x)" + newline + "y'=r*sin(pi*y)" ...
                 + newline + "init x=1, y=1" + newline + "done" + newline);
-            st.Plane.setWindow([0.5 23.5 0 2]);
-            testCase.assertNumElements(st.Plane.AutoEquilibria, 23);
+            st.Plane.setWindow([0.5 6.5 0.5 6.5]);
+            % The search of the window does not find every one of them.
+            n = numel(st.Plane.AutoEquilibria);
+            testCase.assertGreaterThan(n, 21);
             testCase.range(st, 0.5, 1.5);
             testCase.press(st);
             testCase.verifyNumElements(st.Runner.Branches, 40);
             testCase.verifySubstring(st.Status, "At most 20 equilibria are followed");
-            testCase.verifySubstring(st.Status, "3 were left out");
+            testCase.verifySubstring(st.Status, (n - 20) + " more were left out");
         end
 
         function aDragThatARunEndsUnderGoesOnFromTheNewView(testCase)
@@ -442,9 +491,13 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             st.Plane.selectPoint(1);
             r.setFree("b");
             r.setBounds([0.5 3]);
+            % A long run, so that it is still going when the button goes down.
+            r.setSteps(100000);
+            r.setMore("Hmax = 1e-5, H0 = 1e-5");
             r.start();
             ax = testCase.diagramAxes(st);
             st.Figure.SelectionType = "alt";
+            testCase.assertTrue(r.Busy, "the run ended before the button went down");
             ax.ButtonDownFcn(ax, struct());
             testCase.assertTrue(r.waitRun(90));
             after = [ax.XLim ax.YLim];

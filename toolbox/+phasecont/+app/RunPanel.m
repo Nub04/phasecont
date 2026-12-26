@@ -773,6 +773,7 @@ classdef RunPanel < handle
                 % A cancelled press replaces nothing and runs nothing again.
                 obj.Pressing.Old = zeros(1, 0);
                 obj.Pressing.Stopped = true;
+                obj.Pressing.Count.Skipped = numel(obj.Pressing.Starts);
                 obj.Pressing.Starts = phasecont.Point.empty;
                 obj.Pressing.Back = [];
                 obj.Pressing.Points = cell(1, 0);
@@ -1445,11 +1446,15 @@ classdef RunPanel < handle
             % Followed, Same and Over count equilibria; Switched, Alone and
             % OverPoints count branch points.
             obj.Pressing.Count = struct("Followed", 1, "Same", 0, "Over", 0, ...
-                "Switched", 0, "Alone", 0, "OverPoints", 0, "Again", 0, "Drawn", 0);
+                "Switched", 0, "Alone", 0, "OverPoints", 0, "Again", 0, "Drawn", 0, "Skipped", 0);
             obj.Pressing.First = pt;
             obj.Pressing.Prior = cell(1, 0);
             if obj.Pressing.Given > 1
-                obj.Pressing.Note = "equilibrium 1 of " + obj.Pressing.Given;
+                word = "equilibrium";
+                if obj.Model.IsMap
+                    word = "fixed point";
+                end
+                obj.Pressing.Note = word + " 1 of " + obj.Pressing.Given;
             end
             obj.Pressing.Failed = strings(1, 0);
             try
@@ -2218,7 +2223,11 @@ classdef RunPanel < handle
                     obj.Pressing.Count.Over = obj.Pressing.Count.Over + 1;
                 else
                     obj.Pressing.Count.Followed = obj.Pressing.Count.Followed + 1;
-                    note = sprintf("equilibrium %d of %d", ...
+                    word = "equilibrium";
+                    if obj.Model.IsMap
+                        word = "fixed point";
+                    end
+                    note = sprintf("%s %d of %d", word, ...
                         obj.Pressing.Given - numel(obj.Pressing.Starts), obj.Pressing.Given);
                     job = struct("Kind", "eq", "Note", note, "Point", pt, "Call", {{}}, "Reach", []);
                     return
@@ -2543,8 +2552,11 @@ classdef RunPanel < handle
                 text = text + ", " + counted(numel(mine), "branch", "branches") + " with " + spec;
             end
             text = text + ".";
-            if state == "cancelled"
+            if state == "cancelled" || press.Stopped
                 text = "Cancelled. " + text;
+            end
+            if c.Skipped > 0
+                text = text + " " + counted(c.Skipped, one + " was", many + " were") + " not followed.";
             end
             text = strip(text + " " + replaced);
             if ~isempty(mine) && bitand(obj.Flags, obj.FramedBit) ~= 0
@@ -2560,14 +2572,14 @@ classdef RunPanel < handle
                     + " is drawn already.";
             end
             if c.Over > 0
-                text = text + sprintf(" At most %d %s are followed in one press, and %d more " ...
-                    + "were left out: pick one in the Points list, press Use pick in the Run " ...
-                    + "tab, then Start.", obj.DiagramStarts, many, c.Over);
+                text = text + sprintf(" At most %d %s are followed in one press, and %s left " ...
+                    + "out: pick one in the Points list, press Use pick in the Run tab, then " ...
+                    + "Start.", obj.DiagramStarts, many, counted(c.Over, "more was", "more were"));
             end
             if c.OverPoints > 0
                 text = text + sprintf(" At most %d branch points are followed in one press, and " ...
-                    + "%d more were left out: click one in the diagram, then press Start.", ...
-                    obj.DiagramBranchPoints, c.OverPoints);
+                    + "%s left out: click one in the diagram, then press Start.", ...
+                    obj.DiagramBranchPoints, counted(c.OverPoints, "more was", "more were"));
             end
             if c.Alone > 0
                 text = text + " The other branch of " + counted(c.Alone, "branch point", "branch points") ...

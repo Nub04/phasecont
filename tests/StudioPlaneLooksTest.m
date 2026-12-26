@@ -572,7 +572,7 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
             p.diagramFrom("c", [-7 0]);
             % With nothing picked one press follows both fixed points.
             testCase.assertTrue(st.Runner.waitRun(90));
-            testCase.verifySubstring(p.Studio.Status, "Diagram: followed 2 fixed points in c");
+            testCase.verifySubstring(st.Status, "Diagram: followed 2 fixed points in c");
         end
 
         function aPickWritesRoundingResidueAsZeroAsTheListDoes(testCase)
