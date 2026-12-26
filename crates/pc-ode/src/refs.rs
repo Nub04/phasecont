@@ -1,0 +1,411 @@
+//! Where a name of a model stands, for the editor's find references and rename.
+//!
+//! [`target`] takes a place in a file and gives the name that is meant there,
+//! with every place it stands. It works on the expanded and checked model, so
+//! the places lie in the model's file and in the files it includes. The text
+//! of those files is not searched: a name is found where the syntax tree has
+//! it, and in the `set` and `@` values that name a variable.
+
+use crate::Expanded;
+use crate::ast::{Expr, Ident, MarkovLine, Model, RawAssign, StmtKind, Value};
+use crate::builtins::{builtin, yields_to_model};
+use crate::check::{ModelInfo, SymbolKind, arg_number};
+use crate::options::is_known_option;
+use crate::span::{FileId, Span};
+
+/// What a name is in the place where it stands. A set of roles is the bits
+/// `1 << role`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Role {
+    /// The line that declares it.
+    Declaration,
+    /// The line that declares it as an `aux` quantity, which no formula reads.
+    AuxDeclaration,
+    /// A formula that reads or calls it.
+    Read,
+    /// `init x=`, `x(0)=`, a `global` target or an entry of a `set` block.
+    Write,
+    /// A word of `only`, or the value of an option that names a variable.
+    Output,
+    /// A parameter of a function, or its use in the body.
+    Argument,
+    /// Surely something else: an option name, the name of a set, a builtin.
+    Other,
+    /// It cannot be said what it is.
+    Unsure,
+}
+
+const fn bit(role: Role) -> u16 {
+    1 << role as u16
+}
+
+/// The roles of a name that one line declares.
+const ALL: u16 = bit(Role::Declaration)
+    | bit(Role::AuxDeclaration)
+    | bit(Role::Read)
+    | bit(Role::Write)
+    | bit(Role::Output);
+/// Of a name that an `aux` quantity shares with a parameter or a fixed
+/// quantity, the roles of the `aux` quantity. Formulas read the other one.
+const OF_AUX: u16 = bit(Role::AuxDeclaration) | bit(Role::Output);
+const DECLARATIONS: u16 = bit(Role::Declaration) | bit(Role::AuxDeclaration);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Occurrence {
+    span: Span,
+    role: Role,
+    /// The statement it is in.
+    stmt: usize,
+}
+
+/// The options whose value is the name of a variable or a parameter.
+fn names_a_variable(option: &str) -> bool {
+    matches!(
+        option,
+        "xp" | "yp" | "zp" | "rangeover" | "poivar" | "autovar" | "fold" | "s1" | "s2" | "s3"
+    ) || matches!(option.as_bytes(), [b'x' | b'y' | b'z', b'p', b'2'..=b'8'])
+}
+
+struct Walk<'a> {
+    key: &'a str,
+    /// Whether a formula that reads a builtin of this name means the model's.
+    own: bool,
+    stmt: usize,
+    out: Vec<Occurrence>,
+}
+
+impl Walk<'_> {
+    fn add(&mut self, span: Span, role: Role) {
+        self.out.push(Occurrence {
+            span,
+            role,
+            stmt: self.stmt,
+        });
+    }
+
+    fn name(&mut self, id: &Ident, role: Role) {
+        if id.key() == self.key {
+            self.add(id.span, role);
+        }
+    }
+
+    /// A name that a formula reads or calls; `params` are the parameters of
+    /// the function it is in.
+    fn read(&mut self, id: &Ident, params: &[Ident]) {
+        if id.key() != self.key {
+            return;
+        }
+        let argument = params.iter().any(|p| p.key() == self.key)
+            || arg_number(self.key).is_some_and(|k| k <= params.len());
+        let role = if argument {
+            Role::Argument
+        } else if builtin(self.key).is_some() && !self.own {
+            Role::Other
+        } else {
+            Role::Read
+        };
+        self.add(id.span, role);
+    }
+
+    fn expr(&mut self, expr: &Expr, params: &[Ident]) {
+        match expr {
+            Expr::Num { .. } | Expr::Index(_) | Expr::Error { .. } => {}
+            Expr::Name(id) => self.read(id, params),
+            Expr::Unary { operand, .. } => self.expr(operand, params),
+            Expr::Binary { .. } => {
+                // A long sum is a deep tree down its left side, so that side
+                // is walked in a loop.
+                let mut left = expr;
+                while let Expr::Binary { lhs, rhs, .. } = left {
+                    self.expr(rhs, params);
+                    left = lhs;
+                }
+                self.expr(left, params);
+            }
+            Expr::Call { name, args, .. } => {
+                self.read(name, params);
+                for a in args {
+                    self.expr(a, params);
+                }
+            }
+            Expr::If {
+                cond, then, else_, ..
+            } => {
+                self.expr(cond, params);
+                self.expr(then, params);
+                self.expr(else_, params);
+            }
+        }
+    }
+
+    fn value(&mut self, option: &RawAssign) {
+        if option.value.eq_ignore_ascii_case(self.key) {
+            let role = if names_a_variable(option.name.key()) {
+                Role::Output
+            } else {
+                Role::Unsure
+            };
+            self.add(option.value_span, role);
+        }
+    }
+
+    fn statement(&mut self, kind: &StmtKind) {
+        match kind {
+            StmtKind::Ode { name, rhs, .. }
+            | StmtKind::Map { name, rhs }
+            | StmtKind::Derived { name, rhs }
+            | StmtKind::Fixed { name, rhs }
+            | StmtKind::Table { name, rhs, .. } => {
+                self.name(name, Role::Declaration);
+                self.expr(rhs, &[]);
+            }
+            StmtKind::Aux { name, rhs } => {
+                self.name(name, Role::AuxDeclaration);
+                self.expr(rhs, &[]);
+            }
+            StmtKind::InitValue { name, value } => {
+                self.name(name, Role::Write);
+                if let Value::Formula(expr) = &**value {
+                    self.expr(expr, &[]);
+                }
+            }
+            StmtKind::Init { entries } => {
+                for e in entries {
+                    self.name(&e.name, Role::Write);
+                }
+            }
+            StmtKind::Par { entries } | StmtKind::Number { entries } => {
+                for e in entries {
+                    self.name(&e.name, Role::Declaration);
+                }
+            }
+            StmtKind::Function { name, params, rhs } => {
+                self.name(name, Role::Declaration);
+                for p in params {
+                    self.name(p, Role::Argument);
+                }
+                self.expr(rhs, params);
+            }
+            StmtKind::Options { entries } => {
+                for e in entries {
+                    // XPPAUT reads the text before `=` as an option, not as a
+                    // name of the model.
+                    let role = if is_known_option(self.key) {
+                        Role::Other
+                    } else {
+                        Role::Unsure
+                    };
+                    self.name(&e.name, role);
+                    self.value(e);
+                }
+            }
+            StmtKind::Set { name, entries } => {
+                self.name(name, Role::Other);
+                for e in entries {
+                    // An entry of a set is a name of the model or an option.
+                    let role = if is_known_option(self.key) {
+                        Role::Unsure
+                    } else {
+                        Role::Write
+                    };
+                    self.name(&e.name, role);
+                    self.value(e);
+                }
+            }
+            StmtKind::Global { cond, assigns, .. } => {
+                self.expr(cond, &[]);
+                for a in assigns {
+                    self.name(&a.name, Role::Write);
+                    self.expr(&a.rhs, &[]);
+                }
+            }
+            StmtKind::Markov { name, lines, .. } => {
+                self.name(name, Role::Declaration);
+                for line in lines {
+                    if let MarkovLine::Row(row) = line {
+                        for e in &row.entries {
+                            self.expr(e, &[]);
+                        }
+                    }
+                }
+            }
+            StmtKind::Wiener { names } => {
+                for n in names {
+                    self.name(n, Role::Declaration);
+                }
+            }
+            StmtKind::Only { names } => {
+                for n in names {
+                    self.name(n, Role::Output);
+                }
+            }
+            StmtKind::Include { .. }
+            | StmtKind::Block { .. }
+            | StmtKind::BadBlock { .. }
+            | StmtKind::Comment(_)
+            | StmtKind::Unsupported { .. }
+            | StmtKind::Done => {}
+        }
+    }
+}
+
+/// Every place where `key` stands in `model`, each once, in the order of the
+/// files and of their text. The copies that an array makes of a line stand in
+/// one place.
+fn occurrences(model: &Model, info: &ModelInfo, key: &str) -> Vec<Occurrence> {
+    let own = yields_to_model(key) && info.symbol(key).is_some_and(|s| s.kind != SymbolKind::Aux);
+    let mut walk = Walk {
+        key,
+        own,
+        stmt: 0,
+        out: Vec::new(),
+    };
+    for (i, stmt) in model.statements.iter().enumerate() {
+        walk.stmt = i;
+        walk.statement(&stmt.kind);
+    }
+    let mut out = walk.out;
+    let at = |o: &Occurrence| (o.span.file.0, o.span.start(), o.span.end(), o.role);
+    out.sort_by_key(at);
+    out.dedup_by_key(|o| at(o));
+    out
+}
+
+/// One place of the name that was asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place {
+    pub span: Span,
+    /// True where the name is declared.
+    pub declaration: bool,
+}
+
+/// The name that is meant at a place of a file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Target {
+    /// The lower-case name.
+    pub key: String,
+    /// Where it stands. An array line writes its names with an index, so a
+    /// place may read `x[j]` for the name `x1`.
+    pub places: Vec<Place>,
+    /// True when an array line declares it.
+    pub array: bool,
+    /// For a parameter of a function, the statement of the function.
+    pub function: Option<usize>,
+    /// The places where the same spelling is surely something else.
+    pub others: Vec<Span>,
+}
+
+/// Why no name of the model is meant at a place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoTarget {
+    /// A builtin function, `t`, `pi`, a keyword or `argK`.
+    Builtin,
+    /// The name of an option or of a set, or a word that nothing declares.
+    Nothing,
+    /// A value or a `set` entry of this spelling that may or may not be the
+    /// name of the model.
+    Unsure,
+}
+
+/// The name that stands at byte `offset` of `file`, where the lexer reads
+/// `word`.
+pub fn target(
+    model: &Expanded,
+    file: FileId,
+    offset: usize,
+    word: &str,
+) -> Result<Target, NoTarget> {
+    let mut key = word.to_ascii_lowercase();
+    let holds = |o: &Occurrence, at: usize| {
+        o.span.file == file && o.span.start() <= at && at <= o.span.end()
+    };
+    let mut all = occurrences(&model.expanded, &model.info, &key);
+    let mut here = all.iter().find(|o| holds(o, offset)).copied();
+    // `dx/dt=` declares `x`, and the lexer reads the word `dx`.
+    if here.is_none() && key.len() > 1 && key.starts_with('d') {
+        let rest = key[1..].to_string();
+        let found = occurrences(&model.expanded, &model.info, &rest);
+        let at = found.iter().find(|o| {
+            holds(o, offset.max(o.span.start()))
+                && o.span.start() <= offset + 1
+                && o.role == Role::Declaration
+        });
+        if let Some(&o) = at {
+            here = Some(o);
+            key = rest;
+            all = found;
+        }
+    }
+    let reserved = matches!(key.as_str(), "t" | "pi" | "not" | "if" | "then" | "else")
+        || arg_number(&key).is_some();
+    let declared = model.info.symbol(&key).is_some();
+    let Some(here) = here else {
+        return Err(if reserved || (builtin(&key).is_some() && !declared) {
+            NoTarget::Builtin
+        } else {
+            NoTarget::Nothing
+        });
+    };
+    let symbols: Vec<_> = model
+        .info
+        .symbols
+        .iter()
+        .filter(|s| s.name.key() == key)
+        .collect();
+    let (roles, function) = match here.role {
+        Role::Argument if arg_number(&key).is_none() => (bit(Role::Argument), Some(here.stmt)),
+        Role::Argument => return Err(NoTarget::Builtin),
+        Role::Unsure => return Err(NoTarget::Unsure),
+        Role::Other if builtin(&key).is_some() => return Err(NoTarget::Builtin),
+        Role::Other => return Err(NoTarget::Nothing),
+        _ if symbols.is_empty() => {
+            return Err(if reserved || builtin(&key).is_some() {
+                NoTarget::Builtin
+            } else {
+                NoTarget::Nothing
+            });
+        }
+        _ if symbols.len() == 1 => (ALL, None),
+        role if bit(role) & OF_AUX != 0 => (OF_AUX, None),
+        _ => (ALL & !OF_AUX, None),
+    };
+    let wanted =
+        |o: &Occurrence| bit(o.role) & roles != 0 && function.is_none_or(|stmt| o.stmt == stmt);
+    let params: &[Ident] = match function.map(|i| &model.expanded.statements[i].kind) {
+        Some(StmtKind::Function { params, .. }) => params,
+        _ => &[],
+    };
+    let places = all
+        .iter()
+        .filter(|o| wanted(o))
+        .map(|o| Place {
+            span: o.span,
+            declaration: bit(o.role) & DECLARATIONS != 0 || params.iter().any(|p| p.span == o.span),
+        })
+        .collect();
+    // The symbol that is meant: the `aux` quantity or the other one.
+    let symbol = symbols
+        .iter()
+        .find(|s| (s.kind == SymbolKind::Aux) == (roles == OF_AUX))
+        .or(symbols.first());
+    let array = function.is_none()
+        && symbol.is_some_and(|s| {
+            model
+                .expanded
+                .statements
+                .get(s.stmt)
+                .is_some_and(|s| s.array_template.is_some())
+        });
+    let others = all
+        .iter()
+        .filter(|o| !wanted(o) && o.role != Role::Unsure)
+        .map(|o| o.span)
+        .collect();
+    Ok(Target {
+        key,
+        places,
+        array,
+        function,
+        others,
+    })
+}

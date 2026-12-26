@@ -23,6 +23,7 @@ pub mod include;
 pub mod lexer;
 pub mod options;
 pub mod parser;
+pub mod refs;
 pub mod span;
 pub mod writer;
 

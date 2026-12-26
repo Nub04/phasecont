@@ -1,5 +1,6 @@
 //! What the server answers besides diagnostics: hover, completion, document
-//! symbols, go to definition, the links of include lines and code actions.
+//! symbols, go to definition, find references, the links of include lines and
+//! code actions.
 //!
 //! All of them work on one [`Analysis`] and on the file of the request.
 //! The name at a position is the one the lexer reads there, so a comment and
@@ -20,6 +21,7 @@ use lsp_types::{
 };
 use pc_ode::builtins::{BUILTINS, Builtin, builtin, yields_to_model};
 use pc_ode::options::{NAMES, NUMBERED};
+use pc_ode::refs::{self, NoTarget, Target};
 use pc_ode::{FileId, Ident, ModelKind, Span, StateKind, StmtKind, Symbol, SymbolKind, TokenKind};
 
 use crate::analysis::Analysis;
@@ -514,6 +516,54 @@ pub fn definition(
     let range = span_range(a, target)?;
     let uri = uri_of(a.map.name(target.file))?;
     Some(Location::new(uri, range))
+}
+
+/// The name of the model at `pos` with every place it stands.
+fn target_at(a: &Analysis, file: FileId, pos: Position) -> Result<Target, NoTarget> {
+    let (text, start, end) = name_at(a, file, pos).ok_or(NoTarget::Nothing)?;
+    refs::target(&a.loaded, file, start, &text[start..end])
+}
+
+/// The text of the model at `span`, when the span lies in a file of it.
+fn written(a: &Analysis, span: Span) -> Option<&str> {
+    if span.file.0 as usize >= a.map.file_count() {
+        return None;
+    }
+    a.map.text(span.file).get(span.start()..span.end())
+}
+
+/// Every place of the name at `pos` in the files of the model, with its
+/// declaration when `declaration`. A place where an array line writes the name
+/// with an index, such as `x[j]`, is not listed, and a name that the model
+/// does not declare has none.
+pub fn references(
+    a: &Analysis,
+    file: FileId,
+    pos: Position,
+    declaration: bool,
+    uri_of: &mut dyn FnMut(&str) -> Option<Uri>,
+) -> Vec<Location> {
+    let Ok(target) = target_at(a, file, pos) else {
+        return Vec::new();
+    };
+    let mut files: HashMap<FileId, Option<(Uri, LineIndex<'_>)>> = HashMap::new();
+    target
+        .places
+        .iter()
+        .filter(|p| declaration || !p.declaration)
+        .filter(|p| written(a, p.span).is_some_and(|w| w.eq_ignore_ascii_case(&target.key)))
+        .filter_map(|p| {
+            let (uri, index) = files
+                .entry(p.span.file)
+                .or_insert_with(|| {
+                    let uri = uri_of(a.map.name(p.span.file))?;
+                    Some((uri, LineIndex::new(a.map.text(p.span.file))))
+                })
+                .as_ref()?;
+            let range = index.range(p.span.start(), p.span.end());
+            Some(Location::new(uri.clone(), range))
+        })
+        .collect()
 }
 
 /// One fix that the server put into a diagnostic's `data`.

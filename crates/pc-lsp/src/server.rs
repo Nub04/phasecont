@@ -24,7 +24,7 @@ use lsp_types::{
     DidCloseTextDocumentParams, DidOpenTextDocumentParams, DocumentLinkOptions, DocumentLinkParams,
     DocumentSymbolParams, DocumentSymbolResponse, FileChangeType, GotoDefinitionParams,
     GotoDefinitionResponse, HoverParams, HoverProviderCapability, NumberOrString, OneOf,
-    PublishDiagnosticsParams, ServerCapabilities, TextDocumentContentChangeEvent,
+    PublishDiagnosticsParams, ReferenceParams, ServerCapabilities, TextDocumentContentChangeEvent,
     TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, Uri,
     WorkspaceFoldersServerCapabilities, WorkspaceServerCapabilities,
 };
@@ -81,6 +81,7 @@ pub fn capabilities() -> ServerCapabilities {
             ..CompletionOptions::default()
         }),
         definition_provider: Some(OneOf::Left(true)),
+        references_provider: Some(OneOf::Left(true)),
         document_link_provider: Some(DocumentLinkOptions {
             resolve_provider: Some(false),
             work_done_progress_options: Default::default(),
@@ -660,6 +661,31 @@ impl State {
         self.analyses.get(uri)
     }
 
+    /// The analysis that answers for the names of `uri`, with the id of its
+    /// file there: of the open model it is a part of, when there is one, else
+    /// its own.
+    fn model_of(&self, uri: &Uri) -> Option<(&Analysis, FileId)> {
+        let own = self.analyses.get(uri)?;
+        if !self.is_part(uri) {
+            return Some((own, own.top));
+        }
+        let name = &self.docs.get(uri)?.name;
+        let whole = self
+            .analyses
+            .iter()
+            .filter(|(other, analysis)| {
+                *other != uri && includes(analysis, name) && !self.is_part(other)
+            })
+            .min_by_key(|(other, _)| other.as_str());
+        let Some((_, analysis)) = whole else {
+            return Some((own, own.top));
+        };
+        let file = (0..analysis.map.file_count() as u32)
+            .map(FileId)
+            .find(|&id| id != analysis.top && same_file(analysis.map.name(id), name))?;
+        Some((analysis, file))
+    }
+
     fn answer(&self, method: &str, params: Value) -> Result<Value, Failure> {
         macro_rules! params {
             ($ty:ty) => {
@@ -699,6 +725,20 @@ impl State {
                     .analysis(&at.text_document.uri)
                     .and_then(|a| features::definition(a, a.top, at.position, &mut uri_of));
                 value!(location.map(GotoDefinitionResponse::Scalar))
+            }
+            "textDocument/references" => {
+                let p = params!(ReferenceParams);
+                let at = p.text_document_position;
+                let names = &self.names;
+                let mut uri_of = |n: &str| names.get(n).cloned().or_else(|| uri_from_path(n));
+                let locations = self
+                    .model_of(&at.text_document.uri)
+                    .map(|(a, file)| {
+                        let declaration = p.context.include_declaration;
+                        features::references(a, file, at.position, declaration, &mut uri_of)
+                    })
+                    .unwrap_or_default();
+                value!(locations)
             }
             "textDocument/documentLink" => {
                 let p = params!(DocumentLinkParams);
