@@ -1079,6 +1079,9 @@ classdef RunPanel < handle
                         + "branch %d. Delete branch %d first.", j, k, j);
                 end
             end
+            % A start that a click on this branch picked goes with it.
+            clicked = k == obj.PickedBranch && obj.SeedRun == obj.BranchRuns(k) ...
+                && obj.SeedRun > 0;
             obj.Images = obj.Images([]);
             obj.LastPick = double.empty(1, 0);
             obj.Branches(k) = [];
@@ -1090,10 +1093,12 @@ classdef RunPanel < handle
             elseif ~isempty(obj.Pending) && obj.Pending.Branch > k
                 obj.Pending.Branch = obj.Pending.Branch - 1;
             end
-            if obj.SeedBranch == k
+            if obj.SeedBranch == k || clicked
                 obj.clearStart();
                 obj.SeedAt = double.empty(1, 0);
                 obj.SeedP = double.empty(1, 0);
+                obj.offerTypes([]);
+                obj.fillState();
             elseif obj.SeedBranch > k
                 obj.SeedBranch = obj.SeedBranch - 1;
             end
