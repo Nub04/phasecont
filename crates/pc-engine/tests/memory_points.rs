@@ -380,8 +380,7 @@ fn a_large_problem_without_room_for_its_first_step_does_not_ask_for_fewer_steps(
     let e = capped(3 << 19, || {
         continue_ep(m.as_mut(), &setup, &opts, &cancel, &mut |_| {})
     })
-    .err()
-    .expect("no room for a step")
+    .expect_err("no room for a step")
     .to_string();
     assert!(e.contains("not enough memory"), "{e}");
     assert!(e.contains("fewer states"), "{e}");
