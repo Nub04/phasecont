@@ -88,13 +88,16 @@ impl OverlayLoader<'_> {
     }
 }
 
-impl SourceLoader for OverlayLoader<'_> {
-    fn load(
+impl OverlayLoader<'_> {
+    /// The file that `#include path` in `from_name` names, if it may be read:
+    /// its display name, and for a file without an open buffer the canonical
+    /// path to read it from. No text is read. [`SourceLoader::load`] and the
+    /// links of the include lines share it, so they cannot differ.
+    pub(crate) fn resolve(
         &mut self,
-        _from: FileId,
         from_name: &str,
         path: &str,
-    ) -> Result<(String, String), String> {
+    ) -> Result<(String, Option<PathBuf>), String> {
         if !from_name.starts_with('/') && !from_name.starts_with("//") && !is_drive(from_name) {
             return Err("save the file before it includes another file".to_string());
         }
@@ -115,8 +118,8 @@ impl SourceLoader for OverlayLoader<'_> {
                 "{name}: the file is outside the workspace folders and the folder of the document"
             ));
         }
-        if let Some(text) = self.overlay.buffers.get(&name) {
-            return Ok((name, text.clone()));
+        if self.overlay.buffers.contains_key(&name) {
+            return Ok((name, None));
         }
         pc_ode::include::check_referenced_path(std::path::Path::new(from_dir), &supplied)?;
         let canonical = std::fs::canonicalize(&name).map_err(|e| format!("{name}: {e}"))?;
@@ -136,7 +139,24 @@ impl SourceLoader for OverlayLoader<'_> {
                 MAX_FILE_BYTES / (1024 * 1024)
             ));
         }
-        let text = std::fs::read_to_string(&canonical).map_err(|e| format!("{name}: {e}"))?;
+        Ok((name, Some(canonical)))
+    }
+}
+
+impl SourceLoader for OverlayLoader<'_> {
+    fn load(
+        &mut self,
+        _from: FileId,
+        from_name: &str,
+        path: &str,
+    ) -> Result<(String, String), String> {
+        let (name, on_disk) = self.resolve(from_name, path)?;
+        let text = match on_disk {
+            Some(canonical) => {
+                std::fs::read_to_string(&canonical).map_err(|e| format!("{name}: {e}"))?
+            }
+            None => self.overlay.buffers[&name].clone(),
+        };
         Ok((name, text))
     }
 

@@ -1,5 +1,5 @@
 //! What the server answers besides diagnostics: hover, completion, document
-//! symbols, go to definition and code actions.
+//! symbols, go to definition, the links of include lines and code actions.
 //!
 //! All of them work on one [`Analysis`] and on the file of the request.
 //! The name at a position is the one the lexer reads there, so a comment and
@@ -15,8 +15,8 @@ use std::collections::HashMap;
 
 use lsp_types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, CompletionItem, CompletionItemKind,
-    Diagnostic, DocumentSymbol, Hover, HoverContents, Location, MarkupContent, MarkupKind,
-    Position, Range, SymbolKind as LspKind, TextEdit, Uri, WorkspaceEdit,
+    Diagnostic, DocumentLink, DocumentSymbol, Hover, HoverContents, Location, MarkupContent,
+    MarkupKind, Position, Range, SymbolKind as LspKind, TextEdit, Uri, WorkspaceEdit,
 };
 use pc_ode::builtins::{BUILTINS, Builtin, builtin, yields_to_model};
 use pc_ode::options::{NAMES, NUMBERED};
@@ -25,6 +25,7 @@ use pc_ode::{FileId, Ident, ModelKind, Span, StateKind, StmtKind, Symbol, Symbol
 use crate::analysis::Analysis;
 use crate::convert::LineIndex;
 use crate::diagnostics::SOURCE;
+use crate::overlay::OverlayLoader;
 
 /// The byte range of the identifier that touches `offset`: the one the
 /// offset is inside, or the one that ends at it. Identifiers are ASCII
@@ -448,6 +449,46 @@ pub fn document_symbols(a: &Analysis, file: FileId) -> Vec<DocumentSymbol> {
                 selection_range: range,
                 children: None,
             }
+        })
+        .collect()
+}
+
+/// One link for each `#include` line of the document whose file the loader may
+/// read. A missing or refused file gives none; its diagnostic says why.
+pub fn document_links(
+    a: &Analysis,
+    loader: &mut OverlayLoader<'_>,
+    uri_of: &mut dyn FnMut(&str) -> Option<Uri>,
+) -> Vec<DocumentLink> {
+    let text = a.map.text(a.top);
+    if !text.contains("#include") {
+        return Vec::new();
+    }
+    // The analysis holds the statements of the included files instead of the
+    // include lines, so the document is parsed again.
+    let (model, _) = pc_ode::parse(text, a.top);
+    let from = a.map.name(a.top);
+    let index = LineIndex::new(text);
+    model
+        .statements
+        .iter()
+        .filter_map(|s| match &s.kind {
+            StmtKind::Include { path, path_span } => Some((path, path_span)),
+            _ => None,
+        })
+        .take(pc_ode::MAX_INCLUDES)
+        .filter_map(|(path, span)| {
+            // The include pass reads a name in quotes without them.
+            let quoted = ['"', '\'']
+                .iter()
+                .find_map(|&q| path.strip_prefix(q)?.strip_suffix(q));
+            let (name, _) = loader.resolve(from, quoted.unwrap_or(path)).ok()?;
+            Some(DocumentLink {
+                range: index.range(span.start(), span.end()),
+                target: Some(uri_of(&name)?),
+                tooltip: None,
+                data: None,
+            })
         })
         .collect()
 }

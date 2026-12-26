@@ -18,11 +18,12 @@ use lsp_types::{
     CodeActionKind, CodeActionOptions, CodeActionParams, CodeActionProviderCapability,
     CompletionOptions, CompletionParams, CompletionResponse, Diagnostic,
     DidChangeTextDocumentParams, DidChangeWatchedFilesParams, DidChangeWorkspaceFoldersParams,
-    DidCloseTextDocumentParams, DidOpenTextDocumentParams, DocumentSymbolParams,
-    DocumentSymbolResponse, FileChangeType, GotoDefinitionParams, GotoDefinitionResponse,
-    HoverParams, HoverProviderCapability, OneOf, PublishDiagnosticsParams, ServerCapabilities,
-    TextDocumentContentChangeEvent, TextDocumentSyncCapability, TextDocumentSyncKind,
-    TextDocumentSyncOptions, Uri, WorkspaceFoldersServerCapabilities, WorkspaceServerCapabilities,
+    DidCloseTextDocumentParams, DidOpenTextDocumentParams, DocumentLinkOptions, DocumentLinkParams,
+    DocumentSymbolParams, DocumentSymbolResponse, FileChangeType, GotoDefinitionParams,
+    GotoDefinitionResponse, HoverParams, HoverProviderCapability, OneOf, PublishDiagnosticsParams,
+    ServerCapabilities, TextDocumentContentChangeEvent, TextDocumentSyncCapability,
+    TextDocumentSyncKind, TextDocumentSyncOptions, Uri, WorkspaceFoldersServerCapabilities,
+    WorkspaceServerCapabilities,
 };
 use serde_json::{Value, json};
 
@@ -76,6 +77,10 @@ pub fn capabilities() -> ServerCapabilities {
             ..CompletionOptions::default()
         }),
         definition_provider: Some(OneOf::Left(true)),
+        document_link_provider: Some(DocumentLinkOptions {
+            resolve_provider: Some(false),
+            work_done_progress_options: Default::default(),
+        }),
         document_symbol_provider: Some(OneOf::Left(true)),
         code_action_provider: Some(CodeActionProviderCapability::Options(CodeActionOptions {
             code_action_kinds: Some(vec![CodeActionKind::QUICKFIX]),
@@ -614,6 +619,19 @@ impl State {
                     .analysis(&at.text_document.uri)
                     .and_then(|a| features::definition(a, a.top, at.position, &mut uri_of));
                 value!(location.map(GotoDefinitionResponse::Scalar))
+            }
+            "textDocument/documentLink" => {
+                let p = params!(DocumentLinkParams);
+                let uri = &p.text_document.uri;
+                let names = &self.names;
+                let mut uri_of = |n: &str| names.get(n).cloned().or_else(|| uri_from_path(n));
+                let dir = self.docs.get(uri).and_then(|d| d.dir.as_deref());
+                let mut loader = self.overlay.loader(dir);
+                let links = self
+                    .analysis(uri)
+                    .map(|a| features::document_links(a, &mut loader, &mut uri_of))
+                    .unwrap_or_default();
+                value!(links)
             }
             "textDocument/documentSymbol" => {
                 let p = params!(DocumentSymbolParams);
