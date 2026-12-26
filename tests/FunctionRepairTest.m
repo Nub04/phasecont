@@ -32,6 +32,15 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
             testCase.addTeardown(@() delete(m));
         end
 
+        function [m, Y] = pulse(testCase, s, w, t)
+            % x' = -x + 2 while the pulse from s to s + w is on, x(0) = 1.
+            e = s + w;
+            m = testCase.model("par a=2" + newline + "x'=-x+a*heav(t-" + compose("%.17g", s) ...
+                + ")*heav(" + compose("%.17g", e) + "-t)" + newline + "init x=1" + newline ...
+                + "done" + newline);
+            Y = exp(-t) + 2 * (exp(-max(t - e, 0)) - exp(-max(t - s, 0)));
+        end
+
         function quiet(testCase, id)
             saved = warning("query", id);
             warning("off", id);
@@ -159,9 +168,14 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
             t = (0.1:0.1:3).';
             % The closed form of the pulse from 1 to 1.001, with a = 1 and c = 2.
             Y = exp(-t) + 2 * (exp(-max(t - 1.001, 0)) - exp(-max(t - 1, 0)));
-            r = testCase.verifyWarningFree(@() testCase.fitOf(m, 1, struct(a = 1.3, c = 1.5), ...
-                t, Y, ["a" "c"], "Observe", "x", "Rtol", 1e-9, "Atol", 1e-12));
+            % The fit ends at c = 1.7 here, where the data still move it.
+            testCase.quiet("phasecont:fit:inaccurate");
+            r = testCase.fitOf(m, 1, struct(a = 1.3, c = 1.5), ...
+                t, Y, ["a" "c"], "Observe", "x", "Rtol", 1e-9, "Atol", 1e-12);
             testCase.verifyEqual(r.Estimate(1), 1, "RelTol", 1e-2);
+            testCase.verifyGreaterThan(abs(r.Estimate(2) - 2), 0.2);
+            testCase.verifySubstring(strjoin(r.Warnings), "far from the best ones for c.");
+            testCase.verifyFalse(contains(strjoin(r.Warnings), "do not depend"));
         end
 
         function aPulseThatFixedStepsStepOverIsNotCalledWithoutEffect(testCase)
@@ -176,6 +190,294 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
             r = testCase.verifyWarningFree(@() testCase.fitOf(m, 1, struct(a = 1.3, c = 1.5), ...
                 t, Y, ["a" "c"], "Observe", "x", "Rtol", 1e-12, "Atol", 1e-15));
             testCase.verifyEqual(r.Estimate, [1; 2], "RelTol", 1e-4);
+        end
+
+        function aPulseThatLeavesTheHeightWrongIsSaid(testCase)
+            % The solver sees the jump of a short pulse at one stage of a
+            % step, so the fit ended far from the height, without a word.
+            t = (0.1:0.1:3).';
+            cases = [5e-5 1e-6; 1e-3 1e-10; 5e-5 1e-4];   % width, Rtol
+            for i = 1:size(cases, 1)
+                [m, Y] = testCase.pulse(1, cases(i, 1), t);
+                rtol = cases(i, 2);
+                fit = @(a, tol) testCase.fitOf(m, 1, struct(a = a), t, Y, "a", ...
+                    "Observe", "x", "Rtol", tol, "Atol", tol * 1e-3);
+                testCase.quiet("phasecont:fit:stoppedShort");
+                r = testCase.verifyWarning(@() fit(1.5, rtol), "phasecont:fit:inaccurate");
+                testCase.verifyGreaterThan(abs(r.Estimate - 2), 0.2, "case " + i);
+                % What the warning says to do ends at the height.
+                for k = 1:4
+                    said = regexp(strjoin(r.Warnings), "Set Rtol = ([^ ]+) and Atol = ", ...
+                        "tokens", "once");
+                    if isempty(said)
+                        break
+                    end
+                    rtol = str2double(said{1});
+                    lastwarn("");
+                    r = fit(r.Estimate, rtol);
+                end
+                testCase.verifyEmpty(r.Warnings, "case " + i);
+                testCase.verifyEqual(r.Estimate, 2, "RelTol", 1e-2, "case " + i);
+            end
+        end
+
+        function aPulseThatIsSteppedOverSaysToGiveDt(testCase)
+            t = (0.1:0.1:3).';
+            [m, Y] = testCase.pulse(1.00013, 3e-4, t);
+            fit = @(varargin) testCase.fitOf(m, 1, struct(a = 1.5), t, Y, "a", "Observe", "x", varargin{:});
+            err = testCase.errorOf(@() fit("Rtol", 1e-6, "Atol", 1e-9));
+            testCase.verifyEqual(string(err.identifier), "phasecont:fit:unidentifiable");
+            testCase.verifySubstring(err.message, "give Dt instead");
+            r = testCase.verifyWarningFree(@() fit("Dt", 3e-5, "MaxSteps", 2e5));
+            testCase.verifyEqual(r.Estimate, 2, "RelTol", 1e-3);
+        end
+
+        function aPulseThatDtStepsOverSaysToGiveASmallerDt(testCase)
+            % With fixed steps the error said only that the data do not
+            % depend on the height.
+            t = (0.1:0.1:3).';
+            [m, Y] = testCase.pulse(1.0537, 1e-4, t);
+            fit = @(dt) testCase.fitOf(m, 1, struct(a = 1.5), t, Y, "a", "Observe", "x", ...
+                "Dt", dt, "MaxSteps", 5e5);
+            err = testCase.errorOf(@() fit(1e-3));
+            testCase.verifyEqual(string(err.identifier), "phasecont:fit:unidentifiable");
+            testCase.verifySubstring(err.message, "give a smaller Dt");
+            r = fit(1e-5);
+            testCase.verifyEqual(r.Estimate, 2, "RelTol", 5e-2);
+        end
+
+        function aPulseBetweenTheDataTimesThatIsSteppedOverIsSaid(testCase)
+            % No step of the fit ends at the start of the pulse, so the check
+            % with tighter tolerances can step over it too. The fit kept a
+            % wrong height, its start value even, without a word.
+            t = (0.1:0.1:3).';
+            cases = [1e-4 1.5; 1e-4 3; 3e-4 1.5; 3e-4 3];   % width, start
+            for i = 1:size(cases, 1)
+                [m, Y] = testCase.pulse(1.0537, cases(i, 1), t);
+                fit = @(varargin) testCase.fitOf(m, 1, struct(a = cases(i, 2)), t, Y, "a", ...
+                    "Observe", "x", varargin{:});
+                testCase.quiet("phasecont:fit:stoppedShort");
+                r = testCase.verifyWarning(@() fit("Rtol", 1e-6, "Atol", 1e-9), ...
+                    "phasecont:fit:inaccurate", "case " + i);
+                testCase.verifyGreaterThan(abs(r.Estimate - 2), 0.2, "case " + i);
+                testCase.verifySubstring(strjoin(r.Warnings), "Give Dt instead", "case " + i);
+                % What the warning says to do finds the height.
+                r = testCase.verifyWarningFree(@() fit("Dt", 1e-5, "MaxSteps", 5e5), "case " + i);
+                testCase.verifyEqual(r.Estimate, 2, "RelTol", 5e-2, "case " + i);
+            end
+            % Here the fit saw the pulse and its estimate is right, but the
+            % check with tighter tolerances stepped over it.
+            for right = [1.0537 5e-4 1.5; 1.2345 3e-4 2.6].'    % start, width, a0
+                [m, Y] = testCase.pulse(right(1), right(2), t);
+                r = testCase.verifyWarningFree(@() testCase.fitOf(m, 1, struct(a = right(3)), ...
+                    t, Y, "a", "Observe", "x", "Rtol", 1e-6, "Atol", 1e-9), "width " + right(2));
+                testCase.verifyEqual(r.Estimate, 2, "RelTol", 1e-2, "width " + right(2));
+            end
+        end
+
+        function anEarlyStopOfARightSolutionIsNotBlamedOnTheSolver(testCase)
+            % The solver is accurate here: a fit that stops early because of
+            % MaxIter, GradTol or StepTol must not ask for tighter tolerances.
+            m = testCase.model("par a=1, c=2" + newline + "x'=-a*x+c*heav(t-1)" + newline ...
+                + "init x=1" + newline + "done" + newline);
+            t = (0.25:0.25:6).';
+            Y = (t <= 1) .* exp(-t) + (t > 1) .* (2 + (exp(-1) - 2) * exp(-(t - 1)));
+            fit = @(gradTol, stepTol, maxIter) phasecont.fit(m, 1, struct(a = 1.6, c = 1), t, Y, ...
+                Fit = ["a" "c"], Observe = "x", T0 = 0, Rtol = 1e-8, Atol = 1e-11, FdStep = 1e-7, ...
+                FdScale = 1, Tau = 1e-3, GradTol = gradTol, StepTol = stepTol, MaxIter = maxIter);
+            for maxIter = [1 3]
+                r = testCase.verifyWarningFree(@() fit(1e-8, 1e-8, maxIter), "MaxIter " + maxIter);
+                testCase.verifyEqual(r.Stop, "maxIter");
+            end
+            for tols = [1 1e-8; 1e-8 0.01].'
+                r = testCase.verifyWarning(@() fit(tols(1), tols(2), 100), ...
+                    "phasecont:fit:stoppedShort", mat2str(tols.'));
+                testCase.verifyFalse(contains(strjoin(r.Warnings), "far from the best ones for"), ...
+                    mat2str(tols.'));
+            end
+        end
+
+        function aShortTrianglePulseMadeWithMaxThatLeavesTheHeightWrongIsSaid(testCase)
+            % max makes a corner, which the solver can step over as a jump.
+            % The fit ended at a = 2.97 and a = 2.14 without a word.
+            t = (0.1:0.1:3).';
+            for w = [3e-4 1e-3]                % half width
+                c = 1.0537 + w;
+                m = testCase.model("par a=2" + newline + "x'=-x+a*max(0,1-abs(t-" ...
+                    + compose("%.17g", c) + ")/" + compose("%.17g", w) + ")" + newline ...
+                    + "init x=1" + newline + "done" + newline);
+                % After the pulse; no data time is inside it.
+                Y = exp(-t) + 2 * (2 * cosh(w) - 2) / w * exp(-(t - c)) .* (t > c);
+                r = testCase.verifyWarning(@() testCase.fitOf(m, 1, struct(a = 3), t, Y, "a", ...
+                    "Observe", "x", "Rtol", 1e-6, "Atol", 1e-9), "phasecont:fit:inaccurate", ...
+                    "width " + w);
+                testCase.verifyGreaterThan(abs(r.Estimate - 2), 0.1, "width " + w);
+            end
+        end
+
+        function aRightFitOfAParameterFarBelowFdScaleStaysSilent(testCase)
+            % The check moved k by 1e-3 of FdScale, ten times its value, so
+            % its column was no derivative and the best fit of noisy data was
+            % named as stopped short.
+            m = testCase.model("par k=1e-4" + newline + "x'=-10000*k*x+heav(t-1)" + newline ...
+                + "init x=1" + newline + "done" + newline);
+            t = (0.1:0.1:6).';
+            curve = @(a) (t <= 1) .* exp(-a * t) ...
+                + (t > 1) .* (1 / a + (exp(-a) - 1 / a) * exp(-a * (t - 1)));
+            for c = [0.05 2; 0.2 2; 0.2 3].'          % noise, seed
+                rng(c(2));
+                Y = curve(1) + c(1) * randn(size(t));
+                best = fminbnd(@(a) sum((curve(a) - Y) .^ 2), 0.5, 2, optimset("TolX", 1e-10));
+                r = testCase.verifyWarningFree(@() testCase.fitOf(m, 1, struct(k = 1.5e-4), t, Y, ...
+                    "k", "Observe", "x", "Rtol", 1e-8, "Atol", 1e-11), mat2str(c.'));
+                testCase.verifyEqual(r.Estimate * 1e4, best, "RelTol", 1e-4, mat2str(c.'));
+            end
+        end
+
+        function aRightSwitchTimeWhoseCheckStepsOverThePulseStaysSilent(testCase)
+            % The check steps over this pulse at the estimate, so its column
+            % was noise and it named a right switch time. What it said to do
+            % ended in an error.
+            s = 1.0537;
+            t = (0.1:0.1:3).';
+            m = testCase.model("par s=1.05" + newline + "x'=-x+2*heav(t-s)*heav(s+0.0005-t)" ...
+                + newline + "init x=1" + newline + "done" + newline);
+            Y = exp(-t) + 2 * (exp(-max(t - s - 5e-4, 0)) - exp(-max(t - s, 0)));
+            for rtol = [1e-7 1e-8]
+                r = testCase.verifyWarningFree(@() phasecont.fit(m, 1, struct(s = 1.0536), t, Y, ...
+                    Fit = "s", Observe = "x", T0 = 0, Rtol = rtol, Atol = rtol * 1e-3, FdStep = 1e-5, ...
+                    FdScale = 1, Tau = 1e-3, GradTol = 1e-10, StepTol = 1e-10, MaxIter = 100), ...
+                    "Rtol " + rtol);
+                testCase.verifyEqual(r.Estimate, s, "RelTol", 1e-3, "Rtol " + rtol);
+            end
+        end
+
+        function goodFitsOfModelsWithASwitchStaySilent(testCase)
+            t = (0.25:0.25:6).';
+            switches = ["heav(t-1)", "heav(sin(2*t))", "heav(t-1)*heav(1.5-t)", ...
+                "if(mod(t,2)<1)then(1)else(0)", "heav(t-1.2345)", "abs(sin(t))", "max(0,sin(t))"];
+            for i = 1:numel(switches)
+                m = testCase.model("par a=1, c=2" + newline + "x'=-a*x+c*" + switches(i) ...
+                    + newline + "init x=1" + newline + "done" + newline);
+                R = phasecont.ensemble(m, 1, m.ParameterValues, [0; t].', "Backend", "cpu", ...
+                    "Precision", "double", "Rtol", 1e-12, "Atol", 1e-14);
+                Y = reshape(R.States(1, end - numel(t) + 1:end, 1), [], 1);
+                for noise = [0 0.01]
+                    rng(i);
+                    data = Y + noise * randn(size(Y));
+                    for rtol = [1e-4 1e-8]
+                        for start = [1.5 1.5; 1 2].'
+                            testCase.verifyWarningFree(@() testCase.fitOf(m, 1, ...
+                                struct(a = start(1), c = start(2)), t, data, ["a" "c"], ...
+                                "Observe", "x", "Rtol", rtol, "Atol", rtol * 1e-3), ...
+                                switches(i) + " noise " + noise + " rtol " + rtol);
+                        end
+                    end
+                end
+            end
+        end
+
+        function aParameterOfASmallStateThatStayedIsNamed(testCase)
+            % GradTol is compared with the gradient as it is, and with Rtol
+            % and Atol the column of c is noise of the large state.
+            m = testCase.model(testCase.Two);
+            t = (0.1:0.1:3).';
+            cases = {
+                [1; 1e-6], {"Dt", 0.01}, "gradient"
+                [1; 1e-6], {"Rtol", 1e-9, "Atol", 1e-15}, "gradient"
+                [1e6; 1e-6], {"Rtol", 1e-9, "Atol", 1e-18}, "step"
+                };
+            for i = 1:size(cases, 1)
+                [x0, method, test] = cases{i, :};
+                Y = x0.' .* exp(-t * [1 2]);
+                r = testCase.verifyWarning(@() testCase.fitOf(m, x0, struct(a = 1.3, c = 2.5), ...
+                    t, Y, ["a" "c"], "Observe", ["x" "y"], method{:}), ...
+                    "phasecont:fit:stoppedShort", "case " + i);
+                testCase.verifyEqual(r.Estimate(2), 2.5, "RelTol", 1e-2, "case " + i);
+                testCase.verifySubstring(strjoin(r.Warnings), ...
+                    "its " + test + " test, but the data still move c", "case " + i);
+                if test == "step"
+                    testCase.verifySubstring(strjoin(r.Warnings), ...
+                        "If the warning stays, rescale the model and the data", "case " + i);
+                end
+            end
+            % A smaller StepTol is enough for states 1e7 apart.
+            small = [1e5; 1e-2];
+            far = (0.5:0.5:3).';
+            fit = @(stepTol) phasecont.fit(m, small, [1; 1], far, small.' .* exp(-far * [0.5 2]), ...
+                Fit = ["a" "c"], Observe = ["x" "y"], T0 = 0, Dt = 0.01, FdStep = 1e-7, ...
+                FdScale = 1, Tau = 1e-3, GradTol = 1e-8, StepTol = stepTol, MaxIter = 200);
+            testCase.verifyWarning(@() fit(1e-8), "phasecont:fit:stoppedShort");
+            r = testCase.verifyWarningFree(@() fit(1e-14));
+            testCase.verifyEqual(r.Estimate, [0.5; 2], "RelTol", 1e-6);
+            % What the warnings say works: a smaller GradTol, or a model
+            % whose states are of one size.
+            Y = [exp(-t) 1e-6 * exp(-2 * t)];
+            r = testCase.verifyWarningFree(@() phasecont.fit(m, [1; 1e-6], struct(a = 1.3, c = 2.5), ...
+                t, Y, Fit = ["a" "c"], Observe = ["x" "y"], T0 = 0, Dt = 0.01, FdStep = 1e-7, ...
+                FdScale = 1, Tau = 1e-3, GradTol = 1e-30, StepTol = 1e-10, MaxIter = 100));
+            testCase.verifyEqual(r.Estimate, [1; 2], "RelTol", 1e-6);
+            r = testCase.verifyWarningFree(@() testCase.fitOf(m, [1; 1], struct(a = 1.3, c = 2.5), ...
+                t, exp(-t * [1 2]), ["a" "c"], "Observe", ["x" "y"], "Rtol", 1e-9, "Atol", 1e-12));
+            testCase.verifyEqual(r.Estimate, [1; 2], "RelTol", 1e-6);
+        end
+
+        function theWarningForParametersOfASmallSizeSaysToRescale(testCase)
+            % One observed variable of size 1e-9: no tolerance reaches the
+            % values, and the text spoke of the sizes of observed variables.
+            S = 1e-9;
+            m = testCase.model("par a=1.2, b=7e-10" + newline + "x'=-a*x+b" + newline ...
+                + "init x=1e-9" + newline + "done" + newline);
+            t = (0.1:0.1:3).';
+            Y = 0.7 * S / 1.2 + (S - 0.7 * S / 1.2) * exp(-1.2 * t);
+            r = testCase.verifyWarning(@() phasecont.fit(m, S, struct(a = 1, b = 0.3 * S), t, Y, ...
+                Fit = ["a" "b"], Observe = "x", T0 = 0, Rtol = 1e-9, Atol = 1e-12 * S, FdStep = 1e-7, ...
+                FdScale = [1; S], Tau = 1e-3, GradTol = 1e-10, StepTol = 1e-10, MaxIter = 100), ...
+                "phasecont:fit:stoppedShort");
+            testCase.verifySubstring(strjoin(r.Warnings), "the fitted parameters are near 1");
+            % What it says to do finds the values.
+            n = testCase.model("par a=1.2, b=0.7" + newline + "x'=-a*x+b" + newline ...
+                + "init x=1" + newline + "done" + newline);
+            r = testCase.verifyWarningFree(@() testCase.fitOf(n, 1, struct(a = 1, b = 0.3), t, ...
+                Y / S, ["a" "b"], "Observe", "x", "Rtol", 1e-9, "Atol", 1e-12));
+            testCase.verifyEqual(r.Estimate, [1.2; 0.7], "RelTol", 1e-6);
+        end
+
+        function rightFitsOfStatesOfDifferentSizeStaySilent(testCase)
+            m = testCase.model(testCase.Two);
+            t = (0.1:0.1:3).';
+            for x0 = [1 1; 1 1e-3; 1e4 1; 1e6 1e-6; 1e-6 1e-6].'
+                Y = x0.' .* exp(-t * [1 2]);
+                for method = {{"Dt", 0.01}, {"Rtol", 1e-9, "Atol", 1e-12 * min(x0)}}
+                    how = method{1};
+                    r = testCase.verifyWarningFree(@() testCase.fitOf(m, x0, struct(a = 1, c = 2), ...
+                        t, Y, ["a" "c"], "Observe", ["x" "y"], how{:}), ...
+                        mat2str(x0) + " " + how{1});
+                    testCase.verifyEqual(r.Estimate, [1; 2], "RelTol", 1e-6);
+                end
+            end
+        end
+
+        function theFitTabSaysThatTheEstimatesMayBeFar(testCase)
+            t = (0.1:0.1:3).';
+            m = testCase.model("par a=1.5" + newline + "x'=-x+a*heav(t-1)*heav(1.001-t)" + ...
+                newline + "init x=1" + newline + "done" + newline);
+            st = phasecont.app.Studio("Visible", "off", "Model", m);
+            testCase.addTeardown(@() delete(st));
+            assignin("base", "pcPulseData", ...
+                [t exp(-t) + 2 * (exp(-max(t - 1.001, 0)) - exp(-max(t - 1, 0)))]);
+            testCase.addTeardown(@() evalin("base", "clear pcPulseData"));
+            f = st.Fitter;
+            f.setData("pcPulseData");
+            f.setFit("a");
+            f.setObserve("x");
+            f.setX0(1);
+            f.setOptions("T0 = 0, Rtol = 1e-10, Atol = 1e-13, FdStep = 1e-7, FdScale = 1, " ...
+                + "Tau = 1e-3, GradTol = 1e-10, StepTol = 1e-10, MaxIter = 100");
+            testCase.quiet("phasecont:fit:inaccurate");
+            f.run();
+            testCase.verifySubstring(st.Status, "The estimates may be far from the best ones");
+            testCase.verifySubstring(st.Status, "press Use estimates and then Fit");
         end
 
         function everyStartHasTheWarningsOfAFitFromItAlone(testCase)
