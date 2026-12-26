@@ -591,7 +591,7 @@ classdef ModelEditor < handle
             % Keep the size and the time of FILE, which was just read.
             app.FileSeen = [];
             d = dir(file);
-            if numel(d) == 1
+            if isscalar(d)
                 app.FileSeen = struct("File", string(fullfile(d.folder, d.name)), ...
                     "Time", d.datenum, "Bytes", d.bytes, "Gone", false);
             end
@@ -607,7 +607,7 @@ classdef ModelEditor < handle
             [~, name, ext] = fileparts(seen.File);
             d = dir(seen.File);
             hint = "";
-            if numel(d) ~= 1
+            if ~isscalar(d)
                 if ~seen.Gone
                     hint = "The file " + name + ext + " is no longer on disk.";
                     app.FileSeen.Gone = true;
@@ -1115,23 +1115,24 @@ classdef ModelEditor < handle
             end
 
             g = uigridlayout(ui.Tabs.Equations, [4 2]);
-            g.ColumnWidth = {"1.5x", "1x"};
-            % Tight, so the Parameters and Initial boxes keep a line in the
+            g.ColumnWidth = {"1x", "1x"};
+            % The equations take the whole width, with Parameters and Initial
+            % side by side under them. Tight, so those two keep a line in the
             % smallest window.
-            g.RowHeight = {16, "1x", 16, "1x"};
+            g.RowHeight = {16, "2x", 16, "1x"};
             g.RowSpacing = 2;
             g.ColumnSpacing = 6;
             g.Padding = [4 2 4 2];
             place(uilabel(g, Text = "Equations", ...
-                Tooltip = "One equation per line: x' = ... or dx/dt = ...; a map is x(t+1) = ..."), 1, 1);
+                Tooltip = "One equation per line: x' = ... or dx/dt = ...; a map is x(t+1) = ..."), 1, [1 2]);
             ui.Eq = uitextarea(g, Tag = "pc-editor-eq", ...
                 ValueChangedFcn = @(~, ~) app.onTextEdited());
-            place(ui.Eq, [2 4], 1);
+            place(ui.Eq, 2, [1 2]);
             place(uilabel(g, Text = "Parameters", ...
-                Tooltip = "name = value per line or per entry; 1/3 and 2*pi work"), 1, 2);
+                Tooltip = "name = value per line or per entry; 1/3 and 2*pi work"), 3, 1);
             ui.Par = uitextarea(g, Tag = "pc-editor-par", ...
                 ValueChangedFcn = @(~, ~) app.onTextEdited());
-            place(ui.Par, 2, 2);
+            place(ui.Par, 4, 1);
             place(uilabel(g, Text = "Initial", ...
                 Tooltip = "Initial values, name = value per line or per entry; x(0) = 1 and 1/3 work"), 3, 2);
             ui.Ini = uitextarea(g, Tag = "pc-editor-ini", ...
