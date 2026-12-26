@@ -2158,6 +2158,8 @@ classdef Studio < handle
             app.Ui.DiagramGrid = g;
             app.Ui.DiagramAxes = app.emptyAxes(g, "parameter", "state", "Bifurcation diagram");
             app.Ui.DiagramAxes.Layout.Row = 2;
+            % A tool of MATLAB left on would take the clicks of the diagram.
+            app.Ui.DiagramAxes.Toolbar.Visible = "off";
             % The key sits in a grid of its own behind three empty columns:
             % the older tests find a label of the plane controls by (row,
             % column) over the whole window.

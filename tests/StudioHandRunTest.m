@@ -1,0 +1,147 @@
+classdef StudioHandRunTest < matlab.unittest.TestCase
+    % What testers found by hand in the diagram, the Run tab, the LaTeX tab
+    % and with sessions. The windows are hidden unless a test is about a
+    % question, which only a shown window asks.
+
+    properties (Constant)
+        % A Hopf point at mu = 0.
+        Hopf = "par mu=-0.5" + newline + "x'=mu*x-y-x*(x^2+y^2)" + newline + ...
+            "y'=x+mu*y-y*(x^2+y^2)" + newline + "init x=0.1,y=0" + newline + "done" + newline
+        % Side branches x = +-sqrt(r) from the branch point at r = 0.
+        Pitchfork = "par r=-1" + newline + "x'=r*x-x^3" + newline + "init x=0" + ...
+            newline + "done" + newline
+        % A fold and a Hopf point at one place, c = 0.4.
+        Rossler = "par a=0.2,b=0.2,c=1" + newline + "x'=-y-z" + newline + ...
+            "y'=x+a*y" + newline + "z'=b+z*(x-c)" + newline + ...
+            "init x=0,y=0,z=0" + newline + "done" + newline
+        DelayLogistic = "par r=1.8" + newline + "x'=r*x*(1-delay(x,1))" + newline + ...
+            "init x=0.5" + newline + "done" + newline
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "toolbox")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue(isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+        end
+    end
+
+    methods (Test)
+        function theDiagramOffersNoToolThatTakesItsClicks(testCase)
+            st = testCase.hopfDiagram();
+            ax = testCase.diagramAxes(st);
+            testCase.verifyEqual(string(ax.Toolbar.Visible), "off");
+            st.Runner.clearDiagram();
+            testCase.diagram(st);
+            testCase.verifyEqual(string(ax.Toolbar.Visible), "off");
+        end
+
+        function theWheelZoomsTheDiagramOfTheNarrowLayout(testCase)
+            st = testCase.hopfDiagram();
+            st.Figure.Position(3:4) = [1100 700];
+            st.applyLayout();
+            testCase.assertEqual(st.LayoutMode, "narrow");
+            st.show("Diagram");
+            testCase.assertNotEmpty(st.Figure.WindowScrollWheelFcn);
+            ax = testCase.diagramAxes(st);
+            box = getpixelposition(ax, true);
+            xl = ax.XLim;
+            st.Plane.wheelAt(-1, box(1:2) + box(3:4) / 2);
+            testCase.verifyEqual(diff(ax.XLim), diff(xl) / 1.2, RelTol = 1e-9);
+            % The wide layout shows the plane again, here its Time tab, which
+            % keeps the zoom of MATLAB.
+            tabs = testCase.one(st, "pc-plane-tabs");
+            old = tabs.SelectedTab;
+            tabs.SelectedTab = tabs.Children(string({tabs.Children.Title}) == "Time");
+            tabs.SelectionChangedFcn(tabs, struct("NewValue", tabs.SelectedTab, "OldValue", old));
+            st.Figure.Position(3:4) = [1600 900];
+            st.applyLayout();
+            testCase.assertEqual(st.LayoutMode, "wide");
+            testCase.verifyEmpty(st.Figure.WindowScrollWheelFcn);
+        end
+
+        function theRightAndTheMiddleButtonMoveTheDiagram(testCase)
+            st = testCase.hopfDiagram();
+            ax = testCase.diagramAxes(st);
+            window = st.Plane.Window;
+            for how = ["alt" "extend"]
+                xl = ax.XLim;
+                yl = ax.YLim;
+                st.Figure.SelectionType = how;
+                ax.ButtonDownFcn(ax, struct());
+                testCase.assertNotEmpty(st.Figure.WindowButtonMotionFcn, how);
+                st.Plane.panTo([40 20]);
+                testCase.verifyLessThan(ax.XLim(1), xl(1), how);
+                testCase.verifyLessThan(ax.YLim(1), yl(1), how);
+                testCase.verifyEqual(diff(ax.XLim), diff(xl), RelTol = 1e-12);
+                testCase.verifyEqual(diff(ax.YLim), diff(yl), RelTol = 1e-12);
+                st.Figure.WindowButtonUpFcn(st.Figure, struct());
+                testCase.verifyEmpty(st.Figure.WindowButtonMotionFcn);
+                testCase.verifyEmpty(st.Figure.WindowButtonUpFcn);
+            end
+            % The window of the plane is as before.
+            testCase.verifyEqual(st.Plane.Window, window);
+            % A double click gives the whole diagram back.
+            moved = ax.XLim;
+            st.Figure.SelectionType = 'open';
+            ax.ButtonDownFcn(ax, struct());
+            testCase.verifyNotEqual(ax.XLim, moved);
+        end
+    end
+
+    methods
+        function st = open(testCase, text, visible)
+            if nargin < 3
+                visible = "off";
+            end
+            m = phasecont.Model.fromSource(text);
+            testCase.addTeardown(@() delete(m));
+            st = phasecont.app.Studio(Visible = visible, Model = m);
+            testCase.addTeardown(@() delete(st));
+        end
+
+        function h = one(testCase, st, tag)
+            h = findobj(st.Figure, "Tag", tag);
+            testCase.assertNumElements(h, 1, "one control " + tag);
+        end
+
+        function ax = diagramAxes(testCase, st)
+            ax = findobj(testCase.one(st, "pc-panel-Diagram"), "Type", "axes");
+            testCase.assertNumElements(ax, 1);
+        end
+
+        function runNow(testCase, st)
+            st.Runner.start();
+            testCase.assertTrue(st.Runner.waitRun(90));
+        end
+
+        function diagram(testCase, st)
+            b = testCase.one(st, "pc-slider-diagram-1");
+            b.ButtonPushedFcn(b, struct());
+            testCase.assertTrue(st.Runner.waitRun(90));
+        end
+
+        function st = hopfDiagram(testCase)
+            st = testCase.open(testCase.Hopf);
+            testCase.diagram(st);
+            testCase.assertNumElements(st.Runner.Branches, 2);
+        end
+
+        function [b, j] = special(testCase, r, label)
+            for b = 1:numel(r.Branches)
+                j = find(string({r.Branches{b}.Specials.Label}) == label, 1);
+                if ~isempty(j)
+                    return
+                end
+            end
+            testCase.assertFail("no " + label + " point");
+        end
+
+        function list = trajectories(~, p)
+            list = p.Items(cellfun(@(c) isa(c, "phasecont.Trajectory"), p.Items));
+        end
+    end
+end

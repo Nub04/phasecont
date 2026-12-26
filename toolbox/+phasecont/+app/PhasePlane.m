@@ -1950,13 +1950,16 @@ classdef PhasePlane < handle
             end
             % The delay view draws nothing, so its 2D plot has no zoom of
             % MATLAB to lose, and the diagram of the model needs the callback.
-            if app.wheelZooms() || (app.View == "delay" && app.Ui.Tabs.SelectedTab ~= app.Ui.TimeTab)
+            if app.wheelZooms() || app.diagramAlone() ...
+                    || (app.View == "delay" && app.Ui.Tabs.SelectedTab ~= app.Ui.TimeTab)
                 app.Figure.WindowScrollWheelFcn = @(~, ev) app.onWheel(ev);
             else
                 % A figure callback stops the wheel zoom that MATLAB gives every
                 % axes of the window, so onWheel zooms the plane and the diagram
-                % itself. It is set only while the 2D plot shows: the Time tab
-                % keeps the zoom of MATLAB.
+                % itself. It is set while the 2D plot shows, and while the
+                % diagram shows without the plane, since MATLAB gives an axes
+                % with a ButtonDownFcn no zoom: the Time tab keeps the zoom of
+                % MATLAB.
                 app.Figure.WindowScrollWheelFcn = '';
             end
             app.Ui.ColorLine.Tooltip = char(tip);
@@ -1975,6 +1978,23 @@ classdef PhasePlane < handle
             while tf && ~isempty(tab)
                 tf = isequal(tab.Parent.SelectedTab, tab);
                 tab = ancestor(tab.Parent, "uitab");
+            end
+        end
+
+        function tf = diagramAlone(app)
+            % True while the narrow layout of Studio shows the diagram, which
+            % hides the plane.
+            tf = ~isempty(app.Studio) && isvalid(app.Studio) ...
+                && app.Studio.LayoutMode == "narrow" && isfield(app.Studio.Panels, "Diagram");
+            if ~tf
+                return
+            end
+            h = app.Studio.Panels.Diagram;
+            while tf && ~isa(h, "matlab.ui.Figure")
+                if isa(h, "matlab.ui.container.Tab")
+                    tf = isequal(h.Parent.SelectedTab, h);
+                end
+                h = h.Parent;
             end
         end
 
@@ -7203,8 +7223,19 @@ classdef PhasePlane < handle
             end
             shift = (pixel - app.Pan.Pixel) .* app.Pan.Scale;
             w = app.Pan.Window;
-            app.Axes.XLim = w(1:2) - shift(1);
-            app.Axes.YLim = w(3:4) - shift(2);
+            app.Pan.Axes.XLim = w(1:2) - shift(1);
+            app.Pan.Axes.YLim = w(3:4) - shift(2);
+        end
+
+        function panAxes(app, ax)
+            % panAxes(APP, AX) moves the limits of AX, the axes of the diagram
+            % of Studio, with the pointer until the release, as the right
+            % button does in the plane. panAxes(APP, []) ends a move whose
+            % release has not come.
+            app.endPan();
+            if ~isempty(ax)
+                app.startPan(ax);
+            end
         end
 
         function color = runColor(app, tr)
@@ -7639,28 +7670,32 @@ classdef PhasePlane < handle
             end
         end
 
-        function startPan(app)
-            % Move the window with the pointer until the release.
+        function startPan(app, ax)
+            % Move the window with the pointer until the release; or the
+            % limits of AX, another axes, which changes no window.
             if app.jobBusy()
                 return
             end
-            ax = app.Axes;
+            if nargin < 2
+                ax = app.Axes;
+            end
+            plane = isequal(ax, app.Axes);
             ip = ax.InnerPosition;
             if any(ip(3:4) < 50)
                 ip(3:4) = [400 400];
             end
             window = [ax.XLim ax.YLim];
             scale = [window(2) - window(1), window(4) - window(3)] ./ ip(3:4);
-            if app.AspectSet
+            if plane && app.AspectSet
                 % Equal scales on both axes.
                 scale(:) = max(scale);
             end
-            if app.View == "line"
+            if plane && app.View == "line"
                 % The phase line sets its own y range.
                 scale(2) = 0;
             end
             fig = app.Figure;
-            app.Pan = struct("Pixel", app.pointerPixel(), "Window", window, ...
+            app.Pan = struct("Axes", ax, "Pixel", app.pointerPixel(), "Window", window, ...
                 "Scale", scale, "Motion", {fig.WindowButtonMotionFcn}, ...
                 "Up", {fig.WindowButtonUpFcn});
             fig.WindowButtonMotionFcn = @(~, ~) app.panTo(app.pointerPixel());
@@ -7673,8 +7708,11 @@ classdef PhasePlane < handle
             end
             app.Figure.WindowButtonMotionFcn = app.Pan.Motion;
             app.Figure.WindowButtonUpFcn = app.Pan.Up;
+            plane = isequal(app.Pan.Axes, app.Axes);
             app.Pan = [];
-            app.takeAxes();
+            if plane
+                app.takeAxes();
+            end
         end
 
         function dropMouse(app)

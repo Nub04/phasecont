@@ -78,8 +78,12 @@ classdef StudioPlaneCheckTest < matlab.unittest.TestCase
             [st, p] = testCase.open(["x'=y" "y'=-x-0.2*y" "init x=1,y=0"]);
             testCase.assertNotEmpty(p.Figure.WindowScrollWheelFcn);
             % A wheel callback of the window stops the zoom of every axes.
-            st.show("Diagram");
+            st.show("LaTeX");
             testCase.verifyEmpty(p.Figure.WindowScrollWheelFcn);
+            % The narrow layout shows the diagram alone, and MATLAB gives its
+            % axes no zoom: the callback is there for it.
+            st.show("Diagram");
+            testCase.verifyNotEmpty(p.Figure.WindowScrollWheelFcn);
             views = findobj(st.Figure, "Tag", "pc-view-tabs");
             views.SelectedTab = findobj(views, "Tag", "pc-view-workspace");
             testCase.verifyNotEmpty(p.Figure.WindowScrollWheelFcn);

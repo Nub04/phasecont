@@ -75,10 +75,11 @@ classdef RunPanel < handle
     %   reports (BT, CP, ZH, GH, HH, LPPD, R1 to R4, and so on) and the
     %   special points of the other branches appear as marks. A run that
     %   ends shows its own view.
-    %   Only a plain left click picks: a drag or a right click does
-    %   nothing, a double click picks once and draws the whole diagram again
-    %   after a zoom, and a click on a label is a
-    %   click on its point.
+    %   Only a plain left click picks, and a click on a label is a click on
+    %   its point. The wheel zooms the diagram about the pointer while the 2D
+    %   plot shows beside it and in the narrow layout (not in the wide layout
+    %   with the Time or 3D tab). A drag with the right or middle button
+    %   moves the diagram, and a double click shows all of it.
     %   Clicking a point sets every parameter in the plane to its values at
     %   that point (the free ones and the others of the branch; the status
     %   names the others that changed), sets the slice to its state and marks
@@ -2332,6 +2333,8 @@ classdef RunPanel < handle
             ui.Hint.Tooltip = 'Click a point to move the plane there.';
             ui.Axes.ButtonDownFcn = @(~, ev) obj.guard(@() obj.onAxesClick(ev));
             ui.Axes.HitTest = "on";
+            % No tool of MATLAB here: one left on takes the clicks away.
+            ui.Axes.Toolbar.Visible = "off";
             xlabel(ui.Axes, obj.Free, Interpreter = "none");
             ylabel(ui.Axes, obj.Model.Variables(1), Interpreter = "none");
             title(ui.Axes, "Bifurcation diagram");
@@ -3553,12 +3556,18 @@ classdef RunPanel < handle
 
         function onAxesClick(obj, ev)
             % A plain left press; releaseDiagram decides whether it was a
-            % click. A right or middle click does nothing, and a double click
-            % draws the whole diagram again after a zoom.
+            % click. A drag with the right or middle button moves the
+            % diagram, and a double click draws the whole diagram.
             fig = ancestor(obj.Ui.Axes, "figure");
-            if string(fig.SelectionType) ~= "normal"
-                if string(fig.SelectionType) == "open" && ~obj.Busy
+            plane = obj.Studio.Plane;
+            % A move whose release has not come yet ends here.
+            plane.panAxes([]);
+            how = string(fig.SelectionType);
+            if how ~= "normal"
+                if how == "open" && ~obj.Busy
                     obj.drawAll();
+                elseif any(how == ["alt" "extend"])
+                    plane.panAxes(obj.Ui.Axes);
                 end
                 return
             end
