@@ -206,6 +206,17 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
             testCase.verifyEqual(count(st.Status, "Equilibrium search failed"), 1, st.Status);
         end
 
+        function aChosenZAxisKeepsTheWindow(testCase)
+            % A window opened again in x and y does not hold the run in z.
+            st = testCase.window();
+            testCase.typeBox(st, "e", ["x' = 10*(y - x)"; "y' = x*(28 - z) - y"; "z' = x*y - 8*z/3"]);
+            st.Plane.setZAxis("z");
+            w = st.Plane.Window;
+            testCase.typeBox(st, "i", ["x = 8"; "y = 9"; "z = 25"]);
+            testCase.verifyEqual(st.Plane.Window, w);
+            testCase.verifySubstring(st.Status, "outside the window");
+        end
+
         % ---- 2: the sentence fits the window of the end ----
 
         function theSentenceFitsTheWindowAtTheEndOfTheOpening(testCase)

@@ -6390,11 +6390,11 @@ classdef PhasePlane < handle
             end
             % A first opening that could not make its run had less to fit
             % its window to than the model now gives. A delay model opens
-            % without one. A window, axes or coordinates that the user set
-            % are not those of the opening.
+            % without one. A window, axes, a z axis or coordinates that the
+            % user set are not those of the opening.
             unrun = s.Portrait && isempty(s.Items) && (m.IsDelay || bitand(app.Marks, ...
                 bitor(app.PendingBit, app.DroppedBit)) == app.PendingBit);
-            untouched = sameAxes && isequal(s.Window, s.Opened) ...
+            untouched = sameAxes && s.ZIndex == 0 && isequal(s.Window, s.Opened) ...
                 && isequal([s.XIndex s.YIndex], s.OpenedPair) && s.Coordinates == s.OpenedCoordinates;
             ran = false;
             if bitand(app.Marks, app.PendingBit) ~= 0 ...
