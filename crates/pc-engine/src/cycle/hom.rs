@@ -930,8 +930,8 @@ pub fn continue_hom_curve(
         for (i, label) in HOM_CURVE_LABELS.iter().enumerate() {
             if zero & (1 << i) != 0 && i != IFS && i != IFU {
                 branch.warnings.push(format!(
-                    "{label} is zero to rounding at every point of this curve, so no {label} \
-                     point can be placed on it"
+                    "{label} cannot be told from rounding at any point of this curve, so no \
+                     {label} point can be placed on it"
                 ));
             }
         }

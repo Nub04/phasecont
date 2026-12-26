@@ -1110,12 +1110,22 @@ impl Condenser {
     /// -C_R^-1 C_L, where C_L and C_R are the condensed columns of u_{jm} and u_{jm+m}.
     /// `BadShape` before one, and `Singular` when some C_R is singular.
     pub fn monodromy(&self) -> Result<Vec<f64>, LinalgError> {
+        self.product(None)
+    }
+
+    /// [`Condenser::monodromy`], which also leaves the factorization of C_R of every
+    /// interval in `keep`, in order, for [`Condenser::carry`].
+    pub fn monodromy_keeping(&self, keep: &mut Vec<Lu>) -> Result<Vec<f64>, LinalgError> {
+        keep.clear();
+        self.product(Some(keep))
+    }
+
+    fn product(&self, mut keep: Option<&mut Vec<Lu>>) -> Result<Vec<f64>, LinalgError> {
         if !self.valid {
             return Err(LinalgError::BadShape);
         }
         let s = self.shape;
         let n = s.n;
-        let (nm, ni) = (s.block_rows(), s.ni());
         let mut mono = vec![0.0; n * n];
         for i in 0..n {
             mono[i + n * i] = 1.0;
@@ -1124,25 +1134,7 @@ impl Condenser {
         let mut cr = vec![0.0; n * n];
         let mut next = vec![0.0; n * n];
         for (j, slot) in self.store.chunks(s.stride()).enumerate() {
-            let y = &slot[nm * ni..];
-            for q in 0..n {
-                for i in 0..n {
-                    cl[i + n * q] = y[ni + i + nm * q];
-                    cr[i + n * q] = y[ni + i + nm * (n + q)];
-                }
-            }
-            // The blocks of a scaled system act on the unknowns times their column
-            // scales, which the transfer of one interval takes out.
-            if let Some(sc) = &self.scale {
-                let at = |jj: usize| &sc.col[jj * s.m * n..][..n];
-                for (part, e) in [(&mut cl, at(j)), (&mut cr, at(j + 1))] {
-                    for (column, &e) in part.chunks_mut(n).zip(e) {
-                        for v in column {
-                            *v = times_pow2(*v, e);
-                        }
-                    }
-                }
-            }
+            self.interval_columns(j, slot, &mut cl, &mut cr);
             let lu = Lu::new(&cr, n)?;
             matmul(
                 MatMut::from_column_major_slice_mut(&mut next, n, n),
@@ -1155,12 +1147,135 @@ impl Condenser {
             for col in next.chunks_mut(n) {
                 lu.solve(col)?;
             }
+            if let Some(keep) = keep.as_deref_mut() {
+                keep.push(lu);
+            }
             std::mem::swap(&mut mono, &mut next);
         }
         if mono.iter().any(|v| !v.is_finite()) {
             return Err(LinalgError::NotFinite);
         }
         Ok(mono)
+    }
+
+    /// The matrices -C_R^-1 C_L of the intervals, n by n column-major one after another,
+    /// whose product is [`Condenser::monodromy`], for a caller that must not multiply them.
+    /// `BadShape` before a solve, `Singular` when some C_R is singular.
+    pub fn interval_transfers(&self) -> Result<Vec<f64>, LinalgError> {
+        if !self.valid {
+            return Err(LinalgError::BadShape);
+        }
+        let s = self.shape;
+        let n = s.n;
+        let mut out = Vec::new();
+        out.try_reserve_exact(s.nint * n * n)
+            .map_err(|_| LinalgError::OutOfMemory)?;
+        let mut cl = vec![0.0; n * n];
+        let mut cr = vec![0.0; n * n];
+        for (j, slot) in self.store.chunks(s.stride()).enumerate() {
+            self.interval_columns(j, slot, &mut cl, &mut cr);
+            let lu = Lu::new(&cr, n)?;
+            for col in cl.chunks_mut(n) {
+                col.iter_mut().for_each(|v| *v = -*v);
+                lu.solve(col)?;
+            }
+            out.extend_from_slice(&cl);
+        }
+        Ok(out)
+    }
+
+    /// The condensed columns C_L and C_R of u_{jm} and u_{jm+m} of interval j, n by n
+    /// column-major, from its slot of the store.
+    fn interval_columns(&self, j: usize, slot: &[f64], cl: &mut [f64], cr: &mut [f64]) {
+        let s = self.shape;
+        let n = s.n;
+        let (nm, ni) = (s.block_rows(), s.ni());
+        let y = &slot[nm * ni..];
+        for q in 0..n {
+            for i in 0..n {
+                cl[i + n * q] = y[ni + i + nm * q];
+                cr[i + n * q] = y[ni + i + nm * (n + q)];
+            }
+        }
+        // The blocks of a scaled system act on the unknowns times their column scales,
+        // which the transfer of one interval takes out.
+        if let Some(sc) = &self.scale {
+            let at = |jj: usize| &sc.col[jj * s.m * n..][..n];
+            for (part, e) in [(cl, at(j)), (cr, at(j + 1))] {
+                for (column, &e) in part.chunks_mut(n).zip(e) {
+                    for v in column {
+                        *v = times_pow2(*v, e);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The columns `left` of u_{jm}, n by k column-major, carried over interval j by the
+    /// variational equation: `right` = -C_R^-1 C_L `left` at u_{jm+m}, and `inner`, n(m-1)
+    /// by k, the values at the base points between. `lu` is the factorization of C_R that
+    /// [`Condenser::monodromy_keeping`] left for this interval. `BadShape` when a length
+    /// does not fit, `Singular` when the interior block is.
+    pub fn carry(
+        &self,
+        j: usize,
+        lu: &Lu,
+        left: &[f64],
+        right: &mut [f64],
+        inner: &mut [f64],
+    ) -> Result<(), LinalgError> {
+        let s = self.shape;
+        let (n, m) = (s.n, s.m);
+        let (nm, ni) = (s.block_rows(), s.ni());
+        let k = left.len() / n;
+        if !self.valid || j >= s.nint || left.len() != n * k {
+            return Err(LinalgError::BadShape);
+        }
+        if right.len() != n * k || inner.len() != ni * k {
+            return Err(LinalgError::BadShape);
+        }
+        let slot = &self.store[j * s.stride()..(j + 1) * s.stride()];
+        let (interior, y) = slot.split_at(nm * ni);
+        let mut cl = vec![0.0; n * n];
+        let mut cr = vec![0.0; n * n];
+        self.interval_columns(j, slot, &mut cl, &mut cr);
+        for (to, from) in right.chunks_mut(n).zip(left.chunks(n)) {
+            to.fill(0.0);
+            for (column, &v) in cl.chunks(n).zip(from) {
+                to.iter_mut().zip(column).for_each(|(a, &c)| *a -= c * v);
+            }
+            lu.solve(to)?;
+        }
+        // U z = -Y1 (u_{jm}, u_{jm+m}), in the unknowns of a scaled system where there is
+        // one (see `back_substitute`).
+        let exponents = |at: usize, len: usize| self.scale.as_ref().map(|sc| &sc.col[at..][..len]);
+        let ends = [exponents(j * m * n, n), exponents((j + 1) * m * n, n)];
+        let between = exponents(j * m * n + n, ni);
+        for (k, z) in inner.chunks_mut(ni.max(1)).enumerate() {
+            z.fill(0.0);
+            for (end, values) in [left, &*right].into_iter().enumerate() {
+                for i in 0..n {
+                    let mut w = values[i + n * k];
+                    if let Some(e) = ends[end] {
+                        w = times_pow2(w, e[i]);
+                    }
+                    let column = &y[nm * (end * n + i)..][..ni];
+                    z.iter_mut().zip(column).for_each(|(a, &c)| *a -= c * w);
+                }
+            }
+            let u = MatRef::from_column_major_slice(interior, nm, ni).submatrix(0, 0, ni, ni);
+            solve_upper_triangular_in_place(
+                u,
+                MatMut::from_column_major_slice_mut(z, ni, 1),
+                Par::Seq,
+            );
+            if let Some(e) = between {
+                z.iter_mut()
+                    .zip(e)
+                    .for_each(|(a, &e)| *a = times_pow2(*a, -e));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1505,6 +1620,34 @@ mod tests {
             mono = next;
         }
         mono
+    }
+
+    #[test]
+    fn the_interval_transfers_multiply_to_the_monodromy() {
+        let mut rng = Rng(6);
+        for (n, m, nint, k) in SHAPES {
+            let s = CondenseShape::new(n, m, nint, k).unwrap();
+            let sys = Sys::random(&s, &mut rng);
+            let mut c = Condenser::new(s).unwrap();
+            assert_eq!(c.interval_transfers(), Err(LinalgError::BadShape));
+            let mut x = vec![0.0; s.dim()];
+            c.solve(&sys.view(), &sys.rhs, &mut x, false).unwrap();
+            let t = c.interval_transfers().unwrap();
+            assert_eq!(t.len(), nint * n * n);
+            let mut prod = t[..n * n].to_vec();
+            for a in t.chunks_exact(n * n).skip(1) {
+                prod = (0..n * n)
+                    .map(|e| {
+                        (0..n)
+                            .map(|l| a[e % n + n * l] * prod[l + n * (e / n)])
+                            .sum()
+                    })
+                    .collect();
+            }
+            let mono = c.monodromy().unwrap();
+            let err = max_diff(&mono, &prod);
+            assert!(err <= 1e-9 * max_abs(&mono), "{n} {m} {nint} {k}: {err}");
+        }
     }
 
     #[test]

@@ -22,15 +22,20 @@
 
 use super::basis::{CollocationBasis, NCOL_RANGE};
 use super::codim2::{cycle_branch_scaled, nearest_pair_is_complex, nontrivial, pair_product};
+use super::fast::Orbit;
 use super::mesh;
-use super::normal::{CycleBifurcation, normal_form};
+use super::normal::{CycleBifurcation, GOLDEN, normal_form, weyl};
 use crate::branch::Options;
 use crate::ep::pd_test;
 use crate::error::EngineError;
 use crate::model::ModelEval;
 use crate::problem::Problem;
 use pc_ir::{EntryKind, Slot};
-use pc_linalg::{BlockSystem, CondenseShape, Condenser, LinalgError, eigenvalues, eigvec};
+use pc_linalg::{
+    BlockSystem, CondenseShape, Condenser, LinalgError, Lu, balanced, eigenvalues, eigvec,
+    product_eigenvalues,
+};
+use std::f64::consts::SQRT_2;
 
 /// Where and along which parameter a periodic orbit is computed.
 #[derive(Clone, Debug)]
@@ -165,8 +170,18 @@ pub struct CycleProblem<'a> {
     /// The orbit of the last accepted point on the present mesh. Empty before the first
     /// accept and without `ENDS_AT_ZERO`.
     last: Vec<f64>,
-    /// The (alpha, T) bits of the points whose multipliers `GATE` replaced or left out.
-    pub(super) gated: std::collections::HashSet<(u64, u64)>,
+    /// The (alpha, T) bits of the points whose multipliers `GATE` replaced or left out, and
+    /// whether it was the spread of the multipliers that failed there, not the mesh.
+    pub(super) gated: std::collections::HashMap<(u64, u64), bool>,
+    /// The points, by their (alpha, T) bits, where `GATE` found a multiplier in doubt
+    /// (the module `fast`), with the first such one. Their multipliers are kept.
+    pub(super) doubted: std::collections::HashMap<(u64, u64), (f64, f64)>,
+    /// The factorizations that the last monodromy matrix kept for that check, empty when
+    /// there is nothing to check.
+    transfers: Vec<Lu>,
+    /// The eigenvalues that the last `state_jacobian` found for its matrix, where they are not
+    /// those of the matrix itself, for `refine_eigenvalues`.
+    refined: Option<Vec<(f64, f64)>>,
     /// Set by `crossing_ok` for `noise_bracket`: the larger of the LPC tests at the two ends
     /// of the step.
     lpc_size: std::cell::Cell<f64>,
@@ -196,6 +211,50 @@ pub(super) const MULTIPLIER_TOL: f64 = 0.1;
 /// How far the trivial multiplier of a planar cycle may be off 1 before 1 and D, both
 /// accurate there, are reported instead.
 pub(super) const PLANAR_TOL: f64 = 0.01;
+
+/// The largest entry of a monodromy matrix from which its eigenvalues are taken from the
+/// intervals instead, 2^26: the rounding of the matrix is then 2^-27 beside the multiplier 1.
+/// PhaseCont value.
+const LARGE_ENTRY: f64 = 67_108_864.0;
+
+/// The values of the product are kept where each agrees with one of the intervals to 2^-26
+/// of its size, or of 1 over the largest modulus for one below that, so that no product
+/// mu_i mu_j moves by more than 2^-26 of 1. PhaseCont value.
+const AGREE: f64 = 1.0 / 67_108_864.0;
+
+/// How far from -1 the multiplier and from antiperiodic the eigenfunction of a PD start may
+/// be before a large matrix sends them to `antiperiodic`.
+const PD_END: f64 = 1e-3;
+
+pub(super) fn large_entry(mono: &[f64]) -> bool {
+    mono.iter().any(|v| v.abs() >= LARGE_ENTRY)
+}
+
+/// `mono` in the units that belong to it (`balanced`), where the eigenvalues of the two differ
+/// by more than [`AGREE`]: a state in other units must not cost the product its digits.
+/// `None` anywhere else, so that such a run keeps its numbers.
+fn own_units(mono: &[f64], n: usize) -> Option<Vec<f64>> {
+    let own = balanced(mono, n);
+    if own == mono {
+        return None;
+    }
+    let (as_is, new) = (eigenvalues(mono, n).ok()?, eigenvalues(&own, n).ok()?);
+    (!agrees(&as_is, &new)).then_some(own)
+}
+
+/// Whether `product` has every value of `intervals`, each to [`AGREE`].
+pub(super) fn agrees(product: &[(f64, f64)], intervals: &[(f64, f64)]) -> bool {
+    let size = |z: &(f64, f64)| z.0.hypot(z.1);
+    let floor = 1.0 / intervals.iter().map(size).fold(1.0, f64::max);
+    let mut left = product.to_vec();
+    intervals.len() == left.len()
+        && intervals.iter().all(|want| {
+            let tol = AGREE * size(want).max(floor);
+            let dist = |z: &(f64, f64)| (z.0 - want.0).hypot(z.1 - want.1);
+            let found = left.iter().position(|z| dist(z) <= tol);
+            found.map(|at| left.swap_remove(at)).is_some()
+        })
+}
 
 /// A sign change of the LPC test whose two ends are both at most this may be rounding
 /// noise. The test is the alpha component of the unit tangent; on the flat part of the
@@ -510,7 +569,10 @@ impl<'a> CycleProblem<'a> {
             periodic: true,
             modes: 0,
             last: Vec::new(),
-            gated: std::collections::HashSet::new(),
+            gated: std::collections::HashMap::new(),
+            doubted: std::collections::HashMap::new(),
+            transfers: Vec::new(),
+            refined: None,
             lpc_size: std::cell::Cell::new(0.0),
             far_dropped: std::cell::Cell::new(false),
             largest: 0.0,
@@ -787,6 +849,12 @@ impl<'a> CycleProblem<'a> {
 
     /// The monodromy matrix at x, n by n, from the condensed collocation blocks.
     pub(super) fn monodromy(&mut self, x: &[f64]) -> Result<Vec<f64>, EngineError> {
+        self.condense(x)?;
+        Ok(self.condenser.monodromy()?)
+    }
+
+    /// The collocation blocks at x, condensed.
+    fn condense(&mut self, x: &[f64]) -> Result<(), EngineError> {
         self.assemble(x)?;
         let sys = BlockSystem {
             blocks: &self.blocks,
@@ -801,7 +869,7 @@ impl<'a> CycleProblem<'a> {
             self.condenser.condense_intervals(&sys, self.parallel)?;
             self.condensed = true;
         }
-        Ok(self.condenser.monodromy()?)
+        Ok(())
     }
 
     /// Adds to `out`, of length dim, the gradient over x of w · (A_u q + A_T q_t), where
@@ -980,44 +1048,154 @@ impl<'a> CycleProblem<'a> {
     }
 
     /// The multipliers that a point of a cycle branch gets (SPEC §7): the monodromy matrix
-    /// `mono` as it is when they can be trusted, diag(1, D) for a planar cycle where they
-    /// cannot, with D of `trace_det`, and `None` otherwise.
+    /// `mono`, or the same in its own units (`own_units`), when they can be trusted,
+    /// diag(1, D) for a planar cycle where they cannot, with D of `trace_det`, and `None`
+    /// otherwise. Only the eigenvalues of the matrix returned are read. Where the eigenvalues of `mono`
+    /// cannot be trusted and those of the intervals one by one can, the latter are left in
+    /// `refined`.
     pub(super) fn gate(
         &mut self,
         x: &[f64],
         mono: Vec<f64>,
     ) -> Result<Option<Vec<f64>>, EngineError> {
+        self.refined = None;
         let n = self.model.n();
-        let Ok(eigs) = eigenvalues(&mono, n) else {
+        let own = own_units(&mono, n);
+        let Ok(product) = eigenvalues(own.as_deref().unwrap_or(&mono), n) else {
             return Ok(Some(mono));
         };
-        let dist = |z: &(f64, f64)| (z.0 - 1.0).hypot(z.1);
-        let Some(near) = (0..eigs.len()).min_by(|&a, &b| dist(&eigs[a]).total_cmp(&dist(&eigs[b])))
-        else {
-            return Ok(Some(mono));
-        };
-        let off = self.trivial_bound();
-        let trusted = dist(&eigs[near]) <= off;
-        let det = if n == 2 { self.trace_det(x)? } else { f64::NAN };
-        // A determinant past the largest number stands for a multiplier that no product of
-        // blocks holds.
-        let trusted = trusted
-            && (n != 2
-                || det.is_finite() && {
-                    let mu = eigs[1 - near];
-                    let off = (mu.0 - det).hypot(mu.1);
-                    off <= MULTIPLIER_TOL * det.abs().max(1.0)
-                });
-        if trusted {
+        if product.is_empty() {
             return Ok(Some(mono));
         }
+        let off = self.trivial_bound();
+        let det = if n == 2 { self.trace_det(x)? } else { f64::NAN };
+        let passes = |eigs: &[(f64, f64)]| {
+            let dist = |z: &(f64, f64)| (z.0 - 1.0).hypot(z.1);
+            let near = (0..eigs.len()).min_by(|&a, &b| dist(&eigs[a]).total_cmp(&dist(&eigs[b])));
+            near.is_some_and(|near| {
+                // A determinant past the largest number stands for a multiplier that no
+                // product of blocks holds.
+                dist(&eigs[near]) <= off
+                    && (n != 2
+                        || det.is_finite() && {
+                            let mu = eigs[1 - near];
+                            (mu.0 - det).hypot(mu.1) <= MULTIPLIER_TOL * det.abs().max(1.0)
+                        })
+            })
+        };
+        let by_product = passes(&product);
+        // The product is in doubt where its rounding is large beside 1, and, with three or
+        // more states, where it has lost the multiplier 1. A planar cycle that fails has the
+        // two values above, so there the intervals only tell what failed.
+        let large = large_entry(&mono);
+        let asked = large || (n > 2 && !by_product);
+        let mut intervals = if asked {
+            self.interval_multipliers()
+        } else {
+            None
+        };
+        let spread = (n == 2 && !by_product && intervals.as_deref().is_some_and(passes))
+            || (large && intervals.is_none());
+        if n == 2 && !by_product {
+            intervals = None;
+        }
+        let eigs = intervals.as_deref().unwrap_or(&product);
         let k = self.profile_len();
-        self.gated
-            .insert((x[x.len() - 1].to_bits(), x[k].to_bits()));
+        let key = (x[x.len() - 1].to_bits(), x[k].to_bits());
+        if passes(eigs) {
+            if !self.transfers.is_empty()
+                && let Some(mu) = self.doubtful(x, &mono, eigs, large)
+            {
+                self.doubted.insert(key, mu);
+            }
+            self.refined = intervals.filter(|v| !agrees(&product, v));
+            return Ok(Some(own.unwrap_or(mono)));
+        }
+        self.gated.insert(key, spread);
         if det.is_finite() {
             return Ok(Some(vec![1.0, 0.0, 0.0, det]));
         }
         Ok(None)
+    }
+
+    /// The eigenvalues of the monodromy matrix from the matrices of the intervals, which are
+    /// not multiplied (`product_eigenvalues`), or `None` where that fails. The condenser
+    /// holds the intervals of the x of the matrix.
+    fn interval_multipliers(&self) -> Option<Vec<(f64, f64)>> {
+        let transfers = self.condenser.interval_transfers().ok()?;
+        product_eigenvalues(&transfers, self.model.n()).ok()
+    }
+
+    /// The multipliers from the intervals where `mono` is too large to hold them and its own
+    /// eigenvalues differ. `mono` is the last matrix of `monodromy`.
+    pub(super) fn replacement(&self, mono: &[f64]) -> Option<Vec<(f64, f64)>> {
+        let n = self.model.n();
+        let own = own_units(mono, n);
+        let large = large_entry(mono);
+        if !large && own.is_none() {
+            return None;
+        }
+        let product = eigenvalues(own.as_deref().unwrap_or(mono), n).ok()?;
+        if !large {
+            return Some(product);
+        }
+        let intervals = self.interval_multipliers()?;
+        if !agrees(&product, &intervals) {
+            Some(intervals)
+        } else {
+            own.is_some().then_some(product)
+        }
+    }
+
+    /// The orbit on its mesh, with the Jacobians of the last `fill_evals`.
+    fn orbit(&self, period: f64) -> Orbit<'_> {
+        Orbit {
+            n: self.model.n(),
+            basis: &self.basis,
+            mesh: &self.mesh,
+            ntst: self.ntst,
+            period,
+            jac_u: &self.evals.jac_u,
+            large: false,
+        }
+    }
+
+    /// The first multiplier of `eigs`, the eigenvalues of `mono`, that is in doubt (the
+    /// module `fast`). `jac_u` and `transfers` belong to the x of `mono`.
+    fn doubtful(
+        &mut self,
+        x: &[f64],
+        mono: &[f64],
+        eigs: &[(f64, f64)],
+        large: bool,
+    ) -> Option<(f64, f64)> {
+        let (n, m) = (self.model.n(), self.basis.m());
+        let period = self.read_extras(x);
+        // u'(0) of the collocation polynomial of the first interval.
+        let mut slopes = vec![0.0; m + 1];
+        self.basis.derivatives(0.0, &mut slopes);
+        let tangent: Vec<f64> = (0..n)
+            .map(|r| {
+                slopes
+                    .iter()
+                    .enumerate()
+                    .map(|(l, d)| d * x[l * n + r])
+                    .sum()
+            })
+            .collect();
+        let bound = self.trivial_bound();
+        let orbit = Orbit {
+            large,
+            ..self.orbit(period)
+        };
+        orbit.doubted(
+            &self.condenser,
+            &self.transfers,
+            mono,
+            eigs,
+            &tangent,
+            bound,
+        )
     }
 
     /// The determinant of the monodromy matrix of a planar cycle by Liouville's formula,
@@ -1121,10 +1299,40 @@ impl<'a> CycleProblem<'a> {
     /// multiplier. It solves the linearized collocation equations with T and the extras held,
     /// from the eigenvector w of the monodromy matrix with 2-norm 1 at tau = 0, so it ends
     /// at mu w. `BadProblem` when that multiplier is not real.
+    ///
+    /// A matrix with a large entry holds neither mu nor w, and a solve from tau = 0 lets their
+    /// errors grow along the cycle. So mu comes from the intervals then, and where the
+    /// eigenfunction of the above is not antiperiodic it comes from `antiperiodic`.
     pub(crate) fn pd_eigenfunction(&mut self, x: &[f64]) -> Result<(Vec<f64>, f64), EngineError> {
         let n = self.model.n();
         let mono = self.monodromy(x)?;
-        let eigs = eigenvalues(&mono, n)?;
+        if !large_entry(&mono) {
+            return self.eigenfunction_from_start(&mono);
+        }
+        // Read before the solve below factors the blocks anew.
+        let intervals = self.interval_multipliers();
+        let found = self.eigenfunction_from_start(&mono);
+        let holds = found.as_ref().is_ok_and(|(psi, mu)| {
+            let end = &psi[psi.len() - n..];
+            let off = |(a, b): (&f64, &f64)| (a - mu * b).abs() <= PD_END;
+            (mu + 1.0).abs() <= PD_END && end.iter().zip(psi).all(off)
+        });
+        let dist = |z: &(f64, f64)| (z.0 + 1.0).hypot(z.1);
+        let mu = intervals.and_then(|v| v.into_iter().min_by(|a, b| dist(a).total_cmp(&dist(b))));
+        match mu {
+            // The product is off by the rounding of its largest entry, in mu as well.
+            Some((re, 0.0)) => match found {
+                Ok((psi, _)) if holds => Ok((psi, re)),
+                found => self.antiperiodic().map(|psi| (psi, re)).or(found),
+            },
+            _ => found,
+        }
+    }
+
+    /// `pd_eigenfunction` for the matrix `mono` of the blocks, run from tau = 0.
+    fn eigenfunction_from_start(&mut self, mono: &[f64]) -> Result<(Vec<f64>, f64), EngineError> {
+        let n = self.model.n();
+        let eigs = eigenvalues(mono, n)?;
         let dist = |z: &(f64, f64)| (z.0 + 1.0).hypot(z.1);
         let Some(&(re, im)) = eigs.iter().min_by(|a, b| dist(a).total_cmp(&dist(b))) else {
             return Err(EngineError::BadProblem("the model has no variables".into()));
@@ -1135,7 +1343,7 @@ impl<'a> CycleProblem<'a> {
                  from a PD point"
             )));
         }
-        let (w, _) = eigvec(&mono, n, (re, 0.0))?;
+        let (w, _) = eigvec(mono, n, (re, 0.0))?;
         let (dim, k, ext) = (self.dim(), self.k(), self.profile_len());
         let mut bc = try_zeros(boundary_len(n, k))?;
         for c in 0..n {
@@ -1158,6 +1366,45 @@ impl<'a> CycleProblem<'a> {
         self.condenser.solve(&sys, &rhs, &mut sol, self.parallel)?;
         sol.truncate(ext);
         Ok((sol, re))
+    }
+
+    /// The solution of the linearized collocation equations with T and the extras held and
+    /// v(1) = -v(0), for a multiplier -1 of the blocks: the bordered problem with a generic
+    /// column in the periodicity rows and a generic row, as in `normal`. Unlike a solve from
+    /// tau = 0 it does not amplify along a large multiplier.
+    fn antiperiodic(&mut self) -> Result<Vec<f64>, EngineError> {
+        let (n, m, k) = (self.model.n(), self.basis.m(), self.k());
+        let shape = CondenseShape::new(n, m, self.ntst, 1)?;
+        let ext = self.profile_len();
+        // Each interval block without its columns of the extras but one column of zeros.
+        let kept = n * m * (n * (m + 1));
+        let wide = kept + n * m * k;
+        let mut blocks = try_zeros(self.ntst.checked_mul(kept + n * m))?;
+        for (to, from) in blocks
+            .chunks_exact_mut(kept + n * m)
+            .zip(self.blocks.chunks_exact(wide))
+        {
+            to[..kept].copy_from_slice(&from[..kept]);
+        }
+        let mut bc = try_zeros(boundary_len(n, 1))?;
+        for c in 0..n {
+            bc[c + n * c] = 1.0;
+            bc[c + n * (n + c)] = 1.0;
+        }
+        bc[2 * n * n..].copy_from_slice(&weyl(n, SQRT_2));
+        let mut border = weyl(ext, GOLDEN);
+        border.push(0.0);
+        let mut rhs = try_zeros(Some(ext + 1))?;
+        rhs[ext] = 1.0;
+        let mut sol = try_zeros(Some(ext + 1))?;
+        let sys = BlockSystem {
+            blocks: &blocks,
+            bc: &bc,
+            border: &border,
+        };
+        Condenser::new(shape)?.solve(&sys, &rhs, &mut sol, self.parallel)?;
+        sol.truncate(ext);
+        Ok(sol)
     }
 }
 
@@ -1225,11 +1472,41 @@ impl Problem for CycleProblem<'_> {
     }
 
     fn state_jacobian(&mut self, x: &[f64]) -> Result<Option<Vec<f64>>, EngineError> {
-        let mono = self.monodromy(x)?;
+        self.refined = None;
         if self.modes & GATE == 0 {
+            // A curve of cycles, which checks no multiplier.
+            let mono = self.monodromy(x)?;
+            self.refined = self.replacement(&mono);
             return Ok(Some(mono));
         }
+        self.condense(x)?;
+        // A planar cycle has its determinant checked in `gate`, and the Gauss rule says
+        // nothing across a jump or a kink.
+        let check = self.model.n() > 2 && self.modes & ROUGH == 0 && {
+            let period = self.read_extras(x);
+            self.fill_evals(x, HAVE_J)?;
+            self.orbit(period).can_be_fast()
+        };
+        let mono = if check {
+            self.condenser.monodromy_keeping(&mut self.transfers)?
+        } else {
+            self.transfers.clear();
+            self.condenser.monodromy()?
+        };
         self.gate(x, mono)
+    }
+
+    fn refine_eigenvalues(
+        &mut self,
+        _x: &[f64],
+        eigs: &mut [(f64, f64)],
+    ) -> Result<(), EngineError> {
+        if let Some(values) = self.refined.take()
+            && values.len() == eigs.len()
+        {
+            eigs.copy_from_slice(&values);
+        }
+        Ok(())
     }
 
     fn ep_tests(&self) -> bool {

@@ -9,14 +9,16 @@ mod dense;
 mod eig;
 mod invariant;
 mod null;
+mod periodic;
 mod scale;
 
 pub use block::solve_shifted;
 pub use condense::{BlockSystem, CondenseShape, Condenser, PARALLEL_WORK};
 pub use dense::{LinalgError, Lu, room};
-pub use eig::{eigenvalues, eigvec};
+pub use eig::{EigenVector, eigenvalues, eigvec, eigvecs};
 pub use invariant::{
     BasisOf, BasisPair, BasisTracker, SIGN_MAX_STEPS, SIGN_TOL, invariant_bases, rotate_basis,
     sign_function,
 };
 pub use null::{SvdNull, null_left, null_right, singular_values, svd_null};
+pub use periodic::{balanced, product_eigenvalues};

@@ -494,6 +494,29 @@ pub fn eigvec(
     }
 }
 
+/// The real and imaginary parts of an eigenvector.
+pub type EigenVector = (Vec<f64>, Vec<f64>);
+
+/// [`eigvec`] of every target. A matrix that is not [`balanced`] is decomposed only once.
+pub fn eigvecs(
+    a: &[f64],
+    n: usize,
+    targets: &[(f64, f64)],
+) -> Result<Vec<EigenVector>, LinalgError> {
+    check(a, n, n)?;
+    if n == 0 {
+        return Err(LinalgError::BadShape);
+    }
+    if balanced(a, n).is_some() {
+        return targets.iter().map(|&t| eigvec(a, n, t)).collect();
+    }
+    let evd = decompose(a, n)?;
+    targets
+        .iter()
+        .map(|&t| Ok(closest(&evd, n, t, None)?.1))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

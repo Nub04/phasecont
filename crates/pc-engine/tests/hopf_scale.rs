@@ -171,3 +171,51 @@ fn a_near_orbit_of_the_size_of_the_states_is_taken() {
         );
     }
 }
+
+/// The same beside a mixed pair of states with the rates 6 and -0.01: the multiplier
+/// exp(6 T) = 2.4e16 is more than the monodromy matrix can hold beside exp(-0.01 T), so
+/// the count needs the values from the intervals.
+#[test]
+fn a_near_orbit_is_taken_beside_a_multiplier_that_fills_the_matrix() {
+    let src = "par mu=0, c=1e4, s=1e4\nU=(x-c)/s\nV=(y-c)/s\n\
+               x'=s*(mu*U-V-U*(U^2+V^2))\ny'=s*(U+mu*V-V*(U^2+V^2))\n\
+               z'=2.995*(z-c)+3.005*(w-c)\nw'=3.005*(z-c)+2.995*(w-c)\ndone\n";
+    let mut map = SourceMap::new();
+    let top = map.add("nf.ode", src.to_string());
+    let l = load(top, &mut map, &mut MapLoader::new());
+    let mut m = build(&l.expanded, &l.info, Evaluator::Jit).expect("builds");
+    let start = CycleStart::Hopf(HopfStart {
+        free: 0,
+        params: vec![0.0, 1e4, 1e4],
+        u0: vec![1e4; 4],
+        ntst: 20,
+        ncol: 4,
+    });
+    let opts = Options {
+        bounds: (-1.0, 1.0),
+        max_steps: 5,
+        ..Options::default()
+    };
+    let b = continue_cycle(
+        m.as_mut(),
+        &start,
+        &opts,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let first = &b.points[0];
+    assert!(
+        first.alpha > 0.0 && first.alpha < 1e-2,
+        "mu = {}",
+        first.alpha
+    );
+    assert!(
+        first
+            .eigenvalues
+            .iter()
+            .any(|m| (m.0 - pc_ir::hostmath::exp(-0.01 * std::f64::consts::TAU)).hypot(m.1) < 1e-6),
+        "{:?}",
+        first.eigenvalues
+    );
+}

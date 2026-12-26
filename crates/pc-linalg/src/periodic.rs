@@ -1,0 +1,795 @@
+//! The eigenvalues of a product of square matrices, taken from the factors.
+//!
+//! `M = F_{N-1} ... F_1 F_0` loses the eigenvalues that are small beside the largest one
+//! once it is formed: its rounding is about eps times its largest entry. The periodic QR
+//! algorithm works on the factors alone, by orthogonal similarities
+//! `F_j <- Q_{j+1}^T F_j Q_j` (indices mod N), and reads each eigenvalue off the diagonal
+//! blocks of the factors (Bojanczyk, Golub and Van Dooren 1992, as Ding and Cvitanovic,
+//! "Periodic eigendecomposition and its application to Kuramoto-Sivashinsky system",
+//! Section 4.1, describe it): `F_{N-1}` is brought to Hessenberg and the other factors to
+//! triangular form, then Francis steps with two shifts run until the Hessenberg factor
+//! splits into blocks of order 1 and 2. The shifts are the eigenvalues of the trailing 2 by
+//! 2 block of the product, so the first column of a step is `(P^2 - tr P + det) e_1` with
+//! the trace and determinant of that block.
+
+use std::ops::Range;
+
+use crate::dense::{LinalgError, check};
+use crate::scale::times_pow2;
+
+/// Francis steps without a split before the run is given up: 30 for each of 10 rows. A
+/// factor can leave convergence linear, so far more than the two or three of a plain matrix.
+const STEPS: usize = 300;
+
+/// Every such step takes other shifts, sized by the last two entries under the diagonal of
+/// the product (the exceptional shifts of EISPACK's hqr, `s = |h_{p,p-1}| + |h_{p-1,p-2}|`
+/// at `h_pp + 3s/4` with the product of the two -7s^2/16), which ends the cycle that equal
+/// moduli can hold the shifts in. They are still shifts of the product, so a split that is
+/// nearly reached stays.
+const EXCEPTIONAL_EVERY: usize = 10;
+
+/// Where no row has split after twice `EXCEPTIONAL_EVERY` steps, an entry under the diagonal
+/// counts as 0 up to n eps times the largest entry that the Hessenberg factor started with,
+/// and that much again for every further `EXCEPTIONAL_EVERY` steps.
+/// A multiplier that is there more than once leaves its block a multiple of the identity up
+/// to rounding of that size, which no step splits, and the reduction of the factor has
+/// rounded it by as much already.
+const STALLED_AFTER: usize = 2 * EXCEPTIONAL_EVERY;
+
+/// Balancing is applied where its scales differ by this many powers of 2 or more.
+const UNBALANCED: i32 = 8;
+
+/// Scales every factor of `a` by one diagonal D of powers of 2, to `D^-1 F D`, so that the
+/// states come to units in which the rows and columns of the factors have like sizes. The
+/// orthogonal steps keep a factor to eps of its norm, so a state in small units would take
+/// the digits of the others. The rule is the one of EISPACK's balanc (Parlett and Reinsch
+/// 1969) with radix 2, on the largest modulus of each entry over the factors (ported from
+/// netlib, see THIRD_PARTY_NOTICES.md). The product
+/// has the same eigenvalues.
+fn balance(a: &mut [f64], n: usize, w: &mut Vec<f64>, d: &mut Vec<i32>) {
+    w.clear();
+    w.resize(n * n, 0.0);
+    d.clear();
+    d.resize(n, 0);
+    for f in a.chunks_exact(n * n) {
+        for (m, v) in w.iter_mut().zip(f) {
+            *m = m.max(v.abs());
+        }
+    }
+    let mut again = true;
+    while again {
+        again = false;
+        for i in 0..n {
+            let (mut c, mut r) = (0.0, 0.0);
+            for j in (0..n).filter(|&j| j != i) {
+                c += w[i * n + j];
+                r += w[j * n + i];
+            }
+            if c == 0.0 || r == 0.0 || !(c + r).is_finite() {
+                continue;
+            }
+            let (sum, mut e) = (c + r, 0);
+            while c < r / 2.0 {
+                (c, e) = (c * 4.0, e + 1);
+            }
+            while c >= r * 2.0 {
+                (c, e) = (c / 4.0, e - 1);
+            }
+            if times_pow2(c + r, -e) < 0.95 * sum {
+                d[i] += e;
+                again = true;
+                for j in (0..n).filter(|&j| j != i) {
+                    w[i * n + j] = times_pow2(w[i * n + j], e);
+                    w[j * n + i] = times_pow2(w[j * n + i], -e);
+                }
+            }
+        }
+    }
+    let (low, high) = d.iter().fold((0, 0), |(l, h), &e| (e.min(l), e.max(h)));
+    if high - low < UNBALANCED {
+        return;
+    }
+    for f in a.chunks_exact_mut(n * n) {
+        for (column, &dc) in f.chunks_exact_mut(n).zip(d.iter()) {
+            for (v, &dr) in column.iter_mut().zip(d.iter()) {
+                *v = times_pow2(*v, dc - dr);
+            }
+        }
+    }
+}
+
+/// `a`, n by n, column-major, in the units that belong to it: `D^-1 a D` with a diagonal D of
+/// powers of 2 by the rule of EISPACK's balanc, or `a` as it is where those powers differ by
+/// less than 2^8. The eigenvalues are the same, and an eigen solver keeps the small ones
+/// better when no state is in units far from those of the others.
+pub fn balanced(a: &[f64], n: usize) -> Vec<f64> {
+    let mut out = a.to_vec();
+    if n > 0 && out.len() == n * n {
+        balance(&mut out, n, &mut Vec::new(), &mut Vec::new());
+    }
+    out
+}
+
+/// The eigenvalues of `F_{N-1} ... F_0` as (re, im), sorted by re descending and then im
+/// descending, complex pairs as exact conjugates. `factors` holds the n by n column-major
+/// matrices F_0, F_1, ... one after another. `NotFinite` when a factor or an eigenvalue is
+/// no finite number, `NoConvergence` when the steps do not end.
+pub fn product_eigenvalues(factors: &[f64], n: usize) -> Result<Vec<(f64, f64)>, LinalgError> {
+    if n == 0 {
+        check(factors, 0, 0)?;
+        return Ok(Vec::new());
+    }
+    let count = factors.len() / (n * n);
+    if count == 0 || factors.len() != count * n * n {
+        return Err(LinalgError::BadShape);
+    }
+    check(factors, factors.len(), 1)?;
+    let mut a = Vec::new();
+    a.try_reserve_exact(factors.len())
+        .map_err(|_| LinalgError::OutOfMemory)?;
+    a.extend_from_slice(factors);
+    balance(&mut a, n, &mut Vec::new(), &mut Vec::new());
+    let mut p = Periodic {
+        a,
+        n,
+        count,
+        v: vec![0.0; n],
+        w: vec![0.0; n],
+    };
+    p.hessenberg();
+    let mut out = p.iterate()?;
+    if out.iter().any(|e| !e.0.is_finite() || !e.1.is_finite()) {
+        return Err(LinalgError::NotFinite);
+    }
+    out.sort_by(|p, q| q.0.total_cmp(&p.0).then(q.1.total_cmp(&p.1)));
+    Ok(out)
+}
+
+/// Divides `x` by the power of two of its largest entry and adds that power to `e`.
+fn normalize(x: &mut [f64], e: &mut i64) {
+    let top = x.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    if top > 0.0 && top.is_finite() {
+        let k = ((top.to_bits() >> 52) & 0x7ff) as i32 - 1023;
+        x.iter_mut().for_each(|v| *v = times_pow2(*v, -k));
+        *e += i64::from(k);
+    }
+}
+
+/// `m * 2^e`, where e may be far past the range of one `f64`.
+fn value(m: f64, e: i64) -> f64 {
+    times_pow2(m, e.clamp(-2100, 2100) as i32)
+}
+
+/// Makes x the vector v of the reflector I - beta v v^T that takes the old x to a multiple
+/// of e_1, and returns beta: 0, the identity, for x = 0.
+fn reflector(x: &mut [f64]) -> f64 {
+    let top = x.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    if top == 0.0 {
+        return 0.0;
+    }
+    x.iter_mut().for_each(|v| *v /= top);
+    let norm = x.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let head = x[0].abs();
+    x[0] += norm.copysign(x[0]);
+    1.0 / (norm * (norm + head))
+}
+
+/// The product of the factors, in the middle of its reduction.
+struct Periodic {
+    a: Vec<f64>,
+    n: usize,
+    count: usize,
+    v: Vec<f64>,
+    w: Vec<f64>,
+}
+
+impl Periodic {
+    fn at(&self, j: usize, row: usize, col: usize) -> f64 {
+        self.a[(j * self.n + col) * self.n + row]
+    }
+
+    /// The reflector of the `len` values in `v` on the rows from `p` of factor j, over the
+    /// columns `cols`.
+    fn rows(&mut self, j: usize, p: usize, len: usize, beta: f64, cols: Range<usize>) {
+        let n = self.n;
+        let f = &mut self.a[j * n * n..][..n * n];
+        let v = &self.v[..len];
+        for col in f[cols.start * n..cols.end * n].chunks_exact_mut(n) {
+            let part = &mut col[p..p + len];
+            let s = beta * part.iter().zip(v).map(|(a, b)| a * b).sum::<f64>();
+            part.iter_mut().zip(v).for_each(|(a, b)| *a -= s * b);
+        }
+    }
+
+    /// The same reflector on the columns from `p` of factor j, over the rows `rows`.
+    fn cols(&mut self, j: usize, p: usize, len: usize, beta: f64, rows: Range<usize>) {
+        let n = self.n;
+        let f = &mut self.a[j * n * n..][..n * n];
+        let (v, w) = (&self.v[..len], &mut self.w[rows.clone()]);
+        w.fill(0.0);
+        for (col, &vk) in f[p * n..].chunks_exact(n).zip(v) {
+            w.iter_mut()
+                .zip(&col[rows.clone()])
+                .for_each(|(s, a)| *s += vk * a);
+        }
+        for (col, &vk) in f[p * n..].chunks_exact_mut(n).zip(v) {
+            let vk = beta * vk;
+            col[rows.clone()]
+                .iter_mut()
+                .zip(w.iter())
+                .for_each(|(a, s)| *a -= vk * s);
+        }
+    }
+
+    /// Zeroes column c of factor j below row p, rows p to p + len - 1: the reflector goes
+    /// on factor j from the left and on the next factor of the cycle from the right, which
+    /// leaves the eigenvalues of the product. `block` is the part that is worked on.
+    fn annihilate(&mut self, j: usize, c: usize, p: usize, len: usize, block: Range<usize>) {
+        let n = self.n;
+        let below = (j * n + c) * n + p;
+        self.v[..len].copy_from_slice(&self.a[below..below + len]);
+        let beta = reflector(&mut self.v[..len]);
+        if beta == 0.0 {
+            return;
+        }
+        self.rows(j, p, len, beta, c..block.end);
+        self.a[below + 1..below + len].fill(0.0);
+        self.cols((j + 1) % self.count, p, len, beta, block);
+    }
+
+    /// The last factor to Hessenberg form and the others to triangular form.
+    fn hessenberg(&mut self) {
+        let (n, last) = (self.n, self.count - 1);
+        for k in 0..n.saturating_sub(1) {
+            for j in 0..last {
+                self.annihilate(j, k, k, n - k, 0..n);
+            }
+            if k + 2 < n {
+                self.annihilate(last, k, k + 1, n - k - 1, 0..n);
+            }
+        }
+    }
+
+    /// The product of the diagonal blocks of order `s` from row p of the triangular
+    /// factors, as a 3 by 3 column-major matrix times 2^e.
+    fn triangle(&self, p: usize, s: usize) -> ([f64; 9], i64) {
+        let mut acc = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let mut e = 0;
+        for j in 0..self.count - 1 {
+            let mut next = [0.0; 9];
+            for c in 0..s {
+                for r in 0..=c {
+                    next[r + 3 * c] = (r..=c)
+                        .map(|k| self.at(j, p + r, p + k) * acc[k + 3 * c])
+                        .sum();
+                }
+            }
+            acc = next;
+            normalize(&mut acc, &mut e);
+        }
+        (acc, e)
+    }
+
+    /// The first column of the step on the rows `lo..hi`, hi - lo >= 3: three values, with
+    /// the exceptional shifts of `EXCEPTIONAL_EVERY` when `exceptional`.
+    fn shifted_column(&self, lo: usize, hi: usize, exceptional: bool) -> [f64; 3] {
+        let last = self.count - 1;
+        let h = |r: usize, c: usize| self.at(last, r, c);
+        // The top left of the product, and its trailing 2 by 2 block.
+        let (t, lead) = self.triangle(lo, 2);
+        let p00 = h(lo, lo) * t[0];
+        let p10 = h(lo + 1, lo) * t[0];
+        let p01 = h(lo, lo) * t[3] + h(lo, lo + 1) * t[4];
+        let p11 = h(lo + 1, lo) * t[3] + h(lo + 1, lo + 1) * t[4];
+        let p21 = h(lo + 2, lo + 1) * t[4];
+        let (u, trail) = self.triangle(hi - 3, 3);
+        let p =
+            |r: usize, c: usize| -> f64 { (0..=c).map(|k| h(r, hi - 3 + k) * u[k + 3 * c]).sum() };
+        let (a, b, c, d) = (p(hi - 2, 1), p(hi - 2, 2), p(hi - 1, 1), p(hi - 1, 2));
+        let top = lead.max(trail);
+        let (s, w) = (value(1.0, lead - top), value(1.0, trail - top));
+        let (tr, det) = if exceptional {
+            // c and p(hi - 2, 0) are the entries under the diagonal, a and d on it.
+            let size = c.abs() + p(hi - 2, 0).abs();
+            let at = (d + 0.75 * size) * w;
+            (2.0 * at, at * at + 0.4375 * (size * w) * (size * w))
+        } else {
+            ((a + d) * w, (a * d - b * c) * w * w)
+        };
+        let (p00, p10, p01, p11, p21) = (p00 * s, p10 * s, p01 * s, p11 * s, p21 * s);
+        [
+            p00 * p00 + p01 * p10 - tr * p00 + det,
+            p10 * (p00 + p11 - tr),
+            p10 * p21,
+        ]
+    }
+
+    /// The first column of a step with both shifts 0, up to the factor t00: `H T H e_1`.
+    /// The product's own `P^2 e_1` is t00 times it, so it stands where t00 is as good as 0.
+    fn unshifted_column(&self, lo: usize) -> [f64; 3] {
+        let last = self.count - 1;
+        let h = |r: usize, c: usize| self.at(last, lo + r, lo + c);
+        let (t, _) = self.triangle(lo, 2);
+        let (y0, y1) = (t[0] * h(0, 0) + t[3] * h(1, 0), t[4] * h(1, 0));
+        [
+            h(0, 0) * y0 + h(0, 1) * y1,
+            h(1, 0) * y0 + h(1, 1) * y1,
+            h(2, 1) * y1,
+        ]
+    }
+
+    /// One Francis step on the rows `lo..hi`, hi - lo >= 3.
+    fn step(&mut self, lo: usize, hi: usize, exceptional: bool) {
+        let last = self.count - 1;
+        let mut x = self.shifted_column(lo, hi, exceptional);
+        // A column along e_1 makes the step the identity: the row of an eigenvalue near 0
+        // stands at the top of the block then, and zero shifts take it down.
+        if x[1].abs().max(x[2].abs()) <= f64::EPSILON * x[0].abs() {
+            x = self.unshifted_column(lo);
+        }
+        if x.iter().any(|v| !v.is_finite()) || x == [0.0; 3] {
+            x = [1.0, 0.5, 0.25];
+        }
+        self.v[..3].copy_from_slice(&x);
+        let beta = reflector(&mut self.v[..3]);
+        self.rows(last, lo, 3, beta, lo..hi);
+        self.cols(0, lo, 3, beta, lo..hi);
+        self.restore(lo, 3, lo..hi);
+        // The bulge of the last factor goes down and out of the block.
+        for p in lo + 1..hi - 1 {
+            let len = 3.min(hi - p);
+            self.annihilate(last, p - 1, p, len, lo..hi);
+            self.restore(p, len, lo..hi);
+        }
+    }
+
+    /// Makes the other factors triangular again in their block of order `len` from row p.
+    fn restore(&mut self, p: usize, len: usize, block: Range<usize>) {
+        for j in 0..self.count - 1 {
+            for c in 0..len - 1 {
+                self.annihilate(j, p + c, p + c, len - c, block.clone());
+            }
+        }
+    }
+
+    /// The eigenvalues of the block of order 1 or 2 from row p.
+    fn block(&self, p: usize, s: usize, out: &mut Vec<(f64, f64)>) {
+        if s == 1 {
+            let (mut m, mut e) = ([1.0], 0);
+            for j in 0..self.count {
+                m[0] *= self.at(j, p, p);
+                normalize(&mut m, &mut e);
+            }
+            out.push((value(m[0], e), 0.0));
+            return;
+        }
+        // The product of the 2 by 2 blocks, and its determinant from theirs: the smaller
+        // eigenvalue of a real pair comes from the determinant, without cancellation.
+        let (mut acc, mut e) = ([1.0, 0.0, 0.0, 1.0], 0);
+        let (mut det, mut de) = ([1.0], 0);
+        for j in 0..self.count {
+            let (r, c) = (p, p + 1);
+            let mut f = [
+                self.at(j, r, r),
+                self.at(j, c, r),
+                self.at(j, r, c),
+                self.at(j, c, c),
+            ];
+            let mut ef = 0;
+            normalize(&mut f, &mut ef);
+            acc = [
+                f[0] * acc[0] + f[2] * acc[1],
+                f[1] * acc[0] + f[3] * acc[1],
+                f[0] * acc[2] + f[2] * acc[3],
+                f[1] * acc[2] + f[3] * acc[3],
+            ];
+            e += ef;
+            normalize(&mut acc, &mut e);
+            det[0] *= f[0] * f[3] - f[2] * f[1];
+            de += 2 * ef;
+            normalize(&mut det, &mut de);
+        }
+        let mean = 0.5 * (acc[0] + acc[3]);
+        let half = 0.5 * (acc[0] - acc[3]);
+        let square = half * half + acc[2] * acc[1];
+        if square >= 0.0 {
+            let big = mean + square.sqrt().copysign(mean);
+            if big == 0.0 {
+                out.extend([(0.0, 0.0); 2]);
+            } else {
+                out.push((value(big, e), 0.0));
+                out.push((value(det[0] / big, de - e), 0.0));
+            }
+        } else {
+            let (re, im) = (value(mean, e), value((-square).sqrt(), e));
+            out.extend([(re, im), (re, -im)]);
+        }
+    }
+
+    /// Steps until the Hessenberg factor has split, and the eigenvalues of its blocks.
+    fn iterate(&mut self) -> Result<Vec<(f64, f64)>, LinalgError> {
+        let (n, last) = (self.n, self.count - 1);
+        let h = &self.a[last * n * n..];
+        let size = h.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        let mut out = Vec::with_capacity(n);
+        let (mut hi, mut steps) = (n, 0);
+        while hi > 0 {
+            let stalled = if steps >= STALLED_AFTER {
+                (n * (steps / EXCEPTIONAL_EVERY - 1)) as f64 * f64::EPSILON * size
+            } else {
+                0.0
+            };
+            let mut lo = hi - 1;
+            while lo > 0 {
+                let beside = self.at(last, lo - 1, lo - 1).abs() + self.at(last, lo, lo).abs();
+                let beside = if beside > 0.0 { beside } else { size };
+                if self.at(last, lo, lo - 1).abs() <= (f64::EPSILON * beside).max(stalled) {
+                    self.a[(last * n + lo - 1) * n + lo] = 0.0;
+                    break;
+                }
+                lo -= 1;
+            }
+            if hi - lo <= 2 {
+                self.block(lo, hi - lo, &mut out);
+                (hi, steps) = (lo, 0);
+                continue;
+            }
+            steps += 1;
+            if steps > STEPS {
+                return Err(LinalgError::NoConvergence);
+            }
+            self.step(lo, hi, steps % EXCEPTIONAL_EVERY == 0);
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dense::Lu;
+    use crate::dense::testutil::Rng;
+    use crate::eig::eigenvalues;
+
+    const HALVINGS: u32 = 5;
+    const NINT: usize = 1 << HALVINGS;
+
+    /// One multiplier of the product a test builds: a real one, the pair `r exp(+-i t)`,
+    /// or the double multiplier 1 with a Jordan block.
+    #[derive(Clone, Copy, Debug)]
+    enum Mu {
+        Real(f64),
+        Pair(f64, f64),
+        DoubleOne,
+    }
+
+    fn values(mus: &[Mu]) -> Vec<(f64, f64)> {
+        let mut out = Vec::new();
+        for &mu in mus {
+            match mu {
+                Mu::Real(v) => out.push((v, 0.0)),
+                Mu::Pair(r, t) => {
+                    out.extend([(r * t.cos(), r * t.sin()), (r * t.cos(), -r * t.sin())])
+                }
+                Mu::DoubleOne => out.extend([(1.0, 0.0), (1.0, 0.0)]),
+            }
+        }
+        out
+    }
+
+    /// The block diagonal factor j of NINT whose product has the multipliers `mus`.
+    fn diagonal(mus: &[Mu], n: usize, j: usize) -> Vec<f64> {
+        let part = |v: f64| (0..HALVINGS).fold(v.abs(), |r, _| r.sqrt());
+        let mut d = vec![0.0; n * n];
+        let mut at = 0;
+        for &mu in mus {
+            match mu {
+                Mu::Real(v) => {
+                    d[at + n * at] = if j == 0 && v < 0.0 { -part(v) } else { part(v) };
+                    at += 1;
+                }
+                Mu::Pair(r, t) => {
+                    let (c, s) = ((t / NINT as f64).cos(), (t / NINT as f64).sin());
+                    let r = part(r);
+                    d[at + n * at] = r * c;
+                    d[at + 1 + n * at] = r * s;
+                    d[at + n * (at + 1)] = -r * s;
+                    d[at + 1 + n * (at + 1)] = r * c;
+                    at += 2;
+                }
+                Mu::DoubleOne => {
+                    d[at + n * at] = 1.0;
+                    d[at + 1 + n * (at + 1)] = 1.0;
+                    if j == 0 {
+                        d[at + n * (at + 1)] = 1.0;
+                    }
+                    at += 2;
+                }
+            }
+        }
+        d
+    }
+
+    fn mul(a: &[f64], b: &[f64], n: usize) -> Vec<f64> {
+        let mut c = vec![0.0; n * n];
+        for j in 0..n {
+            for k in 0..n {
+                for i in 0..n {
+                    c[i + n * j] += a[i + n * k] * b[k + n * j];
+                }
+            }
+        }
+        c
+    }
+
+    /// The factors F_j = S_{j+1} D_j S_j^-1, indices mod NINT. `spread` is how far S is
+    /// from orthogonal: 0 gives orthogonal matrices.
+    fn factors(mus: &[Mu], spread: f64, seed: u64) -> (Vec<f64>, usize) {
+        let n = values(mus).len();
+        let mut rng = Rng(seed);
+        let bases: Vec<Vec<f64>> = (0..NINT)
+            .map(|_| {
+                let mut q: Vec<f64> = (0..n * n).map(|_| rng.unit()).collect();
+                for c in 0..n {
+                    for _ in 0..2 {
+                        for p in 0..c {
+                            let dot: f64 = (0..n).map(|i| q[i + n * p] * q[i + n * c]).sum();
+                            for i in 0..n {
+                                q[i + n * c] -= dot * q[i + n * p];
+                            }
+                        }
+                        let norm = (0..n).map(|i| q[i + n * c].powi(2)).sum::<f64>().sqrt();
+                        (0..n).for_each(|i| q[i + n * c] /= norm);
+                    }
+                }
+                let shear: Vec<f64> = (0..n * n)
+                    .map(|e| {
+                        let (i, j) = (e % n, e / n);
+                        if i == j {
+                            1.0
+                        } else if i < j {
+                            spread * rng.unit()
+                        } else {
+                            0.0
+                        }
+                    })
+                    .collect();
+                mul(&q, &shear, n)
+            })
+            .collect();
+        let mut out = Vec::new();
+        for j in 0..NINT {
+            let left = mul(&bases[(j + 1) % NINT], &diagonal(mus, n, j), n);
+            let lu = Lu::new(&bases[j], n).unwrap();
+            // F S_j = left, row by row: S_j^T f = row of left.
+            let mut f = vec![0.0; n * n];
+            for i in 0..n {
+                let mut row: Vec<f64> = (0..n).map(|k| left[i + n * k]).collect();
+                lu.solve_transpose(&mut row).unwrap();
+                (0..n).for_each(|k| f[i + n * k] = row[k]);
+            }
+            out.extend(f);
+        }
+        (out, n)
+    }
+
+    /// Every multiplier is found, to `tol` of its own size.
+    fn finds(mus: &[Mu], spread: f64, tol: f64) {
+        for seed in [1, 2, 3] {
+            let (f, n) = factors(mus, spread, seed);
+            let got = product_eigenvalues(&f, n).unwrap();
+            let mut left = got.clone();
+            for want in values(mus) {
+                let size = want.0.hypot(want.1);
+                let dist = |g: &(f64, f64)| (g.0 - want.0).hypot(g.1 - want.1) / size;
+                let k = (0..left.len())
+                    .min_by(|&a, &b| dist(&left[a]).total_cmp(&dist(&left[b])))
+                    .unwrap();
+                assert!(
+                    dist(&left[k]) <= tol,
+                    "{mus:?} spread {spread} seed {seed}: {want:?} is missing in {got:?}"
+                );
+                left.remove(k);
+            }
+        }
+    }
+
+    #[test]
+    fn a_large_multiplier_leaves_the_others_right() {
+        use Mu::*;
+        let b = [
+            Real(4.4e13),
+            Real(1.0),
+            Real(0.94),
+            Real(-0.11),
+            Real(-0.39),
+        ];
+        let c = [
+            Real(3e81),
+            Real(1.0),
+            Real(0.2846),
+            Real(-0.051),
+            Real(-0.847),
+        ];
+        for spread in [0.0, 1.0] {
+            finds(&b, spread, 1e-9);
+            finds(&c, spread, 1e-9);
+        }
+    }
+
+    #[test]
+    fn multipliers_of_any_size_side_by_side() {
+        use Mu::*;
+        finds(&[Real(1e40), Real(1e20), Real(1.0), Real(-0.5)], 0.0, 1e-9);
+        // A factor holds its smallest direction to eps of its largest: here 1e4 per factor.
+        finds(&[Real(1e60), Real(1.0), Real(1e-60)], 0.0, 1e-9);
+        finds(&[Real(1e300), Real(1e290), Real(1e280)], 0.0, 1e-9);
+        finds(
+            &[Pair(1e20, 1.0), Pair(1.0, 2.0), Real(1.0), Pair(1e-10, 0.5)],
+            0.0,
+            1e-9,
+        );
+        finds(
+            &[Pair(1e30, 3.0), Real(-1e12), Real(1.0), Real(-1.0)],
+            0.5,
+            1e-8,
+        );
+    }
+
+    #[test]
+    fn multipliers_on_the_unit_circle_beside_a_large_one() {
+        use Mu::*;
+        // The double 1 of a fold of cycles with a Jordan block is good to about the square
+        // root of the rounding.
+        finds(&[Real(4.4e13), DoubleOne, Real(-1.0), Real(0.5)], 0.0, 1e-6);
+        finds(
+            &[Real(4.4e13), Real(1.0), Real(-1.0), Pair(1.0, 0.7)],
+            0.0,
+            1e-9,
+        );
+        finds(
+            &[Real(1.0), Real(1.0), Real(-1.0), Real(-1.0), Real(1e15)],
+            0.0,
+            1e-9,
+        );
+        finds(&[Pair(1.0, 0.7), Pair(1.0, 0.7), Real(1.0)], 0.0, 1e-9);
+    }
+
+    /// A multiplier that is there three times beside larger ones: its block is a multiple
+    /// of the identity up to rounding, which no step splits.
+    #[test]
+    fn a_state_in_small_units_keeps_its_multipliers() {
+        // 30 factors D H diag(1.1, 1, 0.5) H D^-1 with H a reflector and D the units of
+        // the states, so that the entries of one factor lie 18 orders of magnitude apart.
+        let v = [1.0_f64, 2.0, -1.5];
+        let vv: f64 = v.iter().map(|x| x * x).sum();
+        let h = |i: usize, j: usize| f64::from(u8::from(i == j)) - 2.0 * v[i] * v[j] / vv;
+        let units = [1e-9, 1.0, 1e3];
+        let mut f = Vec::new();
+        for j in 0..3 {
+            for i in 0..3 {
+                let s: f64 = [1.1, 1.0, 0.5]
+                    .iter()
+                    .enumerate()
+                    .map(|(k, l)| h(i, k) * l * h(k, j))
+                    .sum();
+                f.push(units[i] * s / units[j]);
+            }
+        }
+        let factors = f.repeat(30);
+        let found = product_eigenvalues(&factors, 3).unwrap();
+        for (e, want) in found.iter().zip([1.1_f64.powi(30), 1.0, 0.5_f64.powi(30)]) {
+            assert!((e.0 / want - 1.0).abs() < 1e-9 && e.1 == 0.0, "{found:?}");
+        }
+    }
+
+    #[test]
+    fn equal_multipliers_end() {
+        use Mu::*;
+        let small = Real(5e-28);
+        for spread in [0.0, 0.5, 1.0] {
+            finds(
+                &[Real(4e163), Real(1.0), Real(0.99), small, small, small],
+                spread,
+                1e-9,
+            );
+            finds(
+                &[small, small, small, small, Real(1e13), Real(1.0)],
+                spread,
+                1e-9,
+            );
+            finds(
+                &[Real(-1.0), Real(-1.0), Real(-1.0), Real(1e20), Real(1.0)],
+                spread,
+                1e-9,
+            );
+        }
+    }
+
+    /// The row with the multiplier 0 stands at the top: the product has no coupling below it,
+    /// so a shifted step starts with e_1 and does nothing, however often.
+    #[test]
+    fn a_multiplier_of_nearly_zero_at_the_top_ends() {
+        // 40 factors diag(1e-8, 1, 1, 1), then an upper Hessenberg one. The product is
+        // [[h11 t, H12], [H21 t, H22]] with t = 1e-320: 0 and the eigenvalues of H22.
+        let h = [
+            [1.12, 0.66, -3.93, 0.3],
+            [-0.43, -0.26, 0.76, 0.2],
+            [0.0, -0.5, -1.99, 0.1],
+            [0.0, 0.0, 0.7, 0.5],
+        ];
+        let mut f = Vec::new();
+        for _ in 0..40 {
+            f.extend((0..16).map(|e| match (e % 4, e / 4) {
+                (0, 0) => 1e-8,
+                (r, c) if r == c => 1.0,
+                _ => 0.0,
+            }));
+        }
+        f.extend((0..16).map(|e| h[e % 4][e / 4]));
+        let low: Vec<f64> = (0..9).map(|e| h[1 + e % 3][1 + e / 3]).collect();
+        let got = product_eigenvalues(&f, 4).unwrap();
+        for want in eigenvalues(&low, 3)
+            .unwrap()
+            .into_iter()
+            .chain([(0.0, 0.0)])
+        {
+            let near = got
+                .iter()
+                .map(|g| (g.0 - want.0).hypot(g.1 - want.1))
+                .fold(f64::INFINITY, f64::min);
+            assert!(near <= 1e-12, "{want:?} in {got:?}");
+        }
+    }
+
+    #[test]
+    fn it_agrees_with_the_product_where_that_is_well_conditioned() {
+        let mut rng = Rng(5);
+        for n in 1..=8 {
+            for count in [1, 2, 3, 7] {
+                let f: Vec<f64> = (0..count * n * n).map(|_| rng.unit()).collect();
+                let mut prod = f[..n * n].to_vec();
+                for a in f.chunks_exact(n * n).skip(1) {
+                    prod = mul(a, &prod, n);
+                }
+                let want = eigenvalues(&prod, n).unwrap();
+                let got = product_eigenvalues(&f, n).unwrap();
+                let scale = want.iter().map(|e| e.0.hypot(e.1)).fold(1.0_f64, f64::max);
+                for w in &want {
+                    let d = got
+                        .iter()
+                        .map(|g| (g.0 - w.0).hypot(g.1 - w.1))
+                        .fold(f64::INFINITY, f64::min);
+                    assert!(d <= 1e-8 * scale, "n={n} count={count}: {w:?} in {got:?}");
+                }
+                for e in got.iter().filter(|e| e.1 > 0.0) {
+                    assert!(got.contains(&(e.0, -e.1)), "{got:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shapes_and_values_that_are_no_numbers() {
+        assert_eq!(product_eigenvalues(&[], 0), Ok(Vec::new()));
+        assert_eq!(product_eigenvalues(&[], 2), Err(LinalgError::BadShape));
+        assert_eq!(
+            product_eigenvalues(&[1.0; 6], 2),
+            Err(LinalgError::BadShape)
+        );
+        assert_eq!(
+            product_eigenvalues(&[f64::NAN], 1),
+            Err(LinalgError::NotFinite)
+        );
+        // A product past the largest number is an error, not an infinite multiplier.
+        assert_eq!(
+            product_eigenvalues(&[1e200, 1e200], 1),
+            Err(LinalgError::NotFinite)
+        );
+        assert_eq!(
+            product_eigenvalues(&[1e-200, 1e-200], 1),
+            Ok(vec![(0.0, 0.0)])
+        );
+        assert_eq!(product_eigenvalues(&[0.0; 9], 3), Ok(vec![(0.0, 0.0); 3]));
+    }
+}
