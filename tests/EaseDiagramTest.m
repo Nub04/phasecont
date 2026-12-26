@@ -11,8 +11,8 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
         Decay = "par a=1" + newline + "x'=-a*x" + newline + "y'=-y" + newline ...
             + "init x=1, y=1" + newline + "done" + newline
         % The branch point at r = 0 and the side branches x = +-sqrt(r).
-        Pitchfork = "par r=1" + newline + "x'=r*x-x^3" + newline + "init x=0.5" ...
-            + newline + "done" + newline
+        Pitchfork = "par r=1" + newline + "x'=r*x-x^3" + newline + "y'=-y" + newline ...
+            + "init x=0.5, y=0" + newline + "done" + newline
     end
 
     methods (TestClassSetup)
@@ -97,6 +97,7 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
     methods (Test)
         function onePressFollowsEveryEquilibriumAndBranchPointOnce(testCase)
             st = testCase.open(EaseDiagramTest.Pitchfork);
+            st.Plane.setWindow([-2 2 -1 1]);
             testCase.assertNumElements(st.Plane.AutoEquilibria, 3);
             testCase.range(st, -1, 2);
             testCase.press(st);
@@ -119,6 +120,7 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
 
         function theBranchFromABranchPointIsFollowedBothWays(testCase)
             st = testCase.open(EaseDiagramTest.Pitchfork);
+            st.Plane.setWindow([-2 2 -1 1]);
             st.Plane.setParameter("r", -1);
             testCase.assertNumElements(st.Plane.AutoEquilibria, 1);
             testCase.range(st, -2, 2);
@@ -143,6 +145,7 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
 
         function aPickedEquilibriumIsFollowedAlone(testCase)
             st = testCase.open(EaseDiagramTest.Pitchfork);
+            st.Plane.setWindow([-2 2 -1 1]);
             testCase.range(st, -1, 2);
             x = arrayfun(@(p) p.U(1), st.Plane.AutoEquilibria);
             st.Plane.selectPoint(find(x > 0.5));
@@ -153,6 +156,7 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
 
         function cancelStopsTheWholePress(testCase)
             st = testCase.open(EaseDiagramTest.Pitchfork);
+            st.Plane.setWindow([-2 2 -1 1]);
             testCase.range(st, -1, 2);
             b = testCase.one(st, "pc-slider-diagram-1");
             b.ButtonPushedFcn(b, struct());
@@ -164,6 +168,7 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
 
         function theButtonDeletesTheBranchThatWasClicked(testCase)
             st = testCase.open(EaseDiagramTest.Pitchfork);
+            st.Plane.setWindow([-2 2 -1 1]);
             testCase.range(st, -1, 2);
             x = arrayfun(@(p) p.U(1), st.Plane.AutoEquilibria);
             st.Plane.selectPoint(find(x > 0.5));
@@ -192,6 +197,7 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
 
         function theScriptStillGivesTheBranchesAfterADelete(testCase)
             st = testCase.open(EaseDiagramTest.Pitchfork);
+            st.Plane.setWindow([-2 2 -1 1]);
             st.Plane.setParameter("r", -1);
             testCase.range(st, -2, 2);
             testCase.press(st);
@@ -271,7 +277,8 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             r.start();
             testCase.assertTrue(r.waitRun(90));
             text = string(get(findobj(testCase.diagramAxes(st), "Tag", "pc-diagram-label"), "String"));
-            testCase.verifyTrue(any(contains(text, "LP H (ZH)")), strjoin(text, "; "));
+            testCase.verifyTrue(any(contains(text, "LP H (ZH)")), ...
+                strjoin([text(:); r.Branches{1}.Warnings(:)], "; "));
         end
 
         function warningsThatDifferInNumbersAreOneLine(testCase)
@@ -317,9 +324,11 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, sprintf("Frequency %.6g", 1 / lc.Period(5)));
             file = fullfile(testCase.applyFixture( ...
                 matlab.unittest.fixtures.TemporaryFolderFixture).Folder, "ease.tex");
-            err = testCase.verifyError(@() st.exportLatex(file, Branch = 2, Digits = 4), ...
+            testCase.verifyError(@() st.exportLatex(file, Branch = 2, Digits = 4), ...
                 "phasecont:app:badOption");
-            if ~isempty(err)
+            try
+                st.exportLatex(file, Branch = 2, Digits = 4);
+            catch err
                 testCase.verifySubstring(err.message, "(x, y)");
             end
             % A run of equilibria goes back to a variable.
@@ -343,7 +352,7 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             box = testCase.one(st, "pc-run-marks");
             box.Value = '1.5 2 7';
             box.ValueChangedFcn(box, struct());
-            testCase.verifySubstring(st.Status, "Marked a = 1.5, 2 on the diagram");
+            testCase.verifySubstring(st.Status, "Marked a = 1.5, 2; click a mark");
             testCase.verifySubstring(st.Status, "No branch passes a = 7.");
             marks = findobj(testCase.diagramAxes(st), "Tag", "pc-diagram-mark");
             testCase.assertNumElements(marks, 2);

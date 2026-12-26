@@ -1382,7 +1382,7 @@ classdef RunPanel < handle
             end
         end
 
-        function follow(obj, pt, name, bounds)
+        function follow(obj, pt, name, bounds, all)
             % follow(OBJ, PT, NAME, [LO HI]) runs the equilibrium branch
             % from the Point PT in the parameter NAME between the bounds,
             % with Direction +1 and then -1 (the button Diagram of a slider
@@ -3762,7 +3762,8 @@ classdef RunPanel < handle
                         end
                     end
                     h = obj.longerStep(br(k), call);
-                    if h > 0 && isempty(obj.Queue) && obj.Earlier == ""
+                    if h > 0 && isempty(obj.Queue) && obj.Earlier == "" ...
+                            && obj.stoodStill(br(k), call) == ""
                         hint = sprintf("its steps are small beside the states of this " ...
                             + "model: type Hmax = %.2g under More and click Start", h);
                     end
@@ -3860,11 +3861,15 @@ classdef RunPanel < handle
             end
             if max(a) - min(a) <= 10 * tol * (1 + abs(a(1)))
                 name = br.Free(1);
+                value = round(a(1), 6, "significant");
+                if abs(value) <= 10 * tol * (1 + abs(a(1)))
+                    value = 0;
+                end
                 text = sprintf("%s stayed at %.6g along the whole branch: all these cycles " ...
                     + "exist at that one value of %s (a conservative model, or a Hopf point " ...
                     + "with first Lyapunov coefficient 0), and their size and period change " ...
                     + "along it. For another %s, set it and start an orbit in the plane.", ...
-                    name, round(a(1), 6, "significant") + 0, name, name);
+                    name, value, name, name);
             end
         end
 
