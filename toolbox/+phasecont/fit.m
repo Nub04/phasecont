@@ -557,7 +557,8 @@ function yes = sizesApart(ctx)
 % Whether the observed variables differ much in size.
 apart = 1e3;    % the largest over the smallest size of an observed variable
 sizes = max(abs(ctx.Y), [], 1);
-yes = max(sizes) > apart * min(sizes);
+sizes = sizes(sizes > 0);      % data that are all zero have no size
+yes = any(sizes > apart * min(sizes));
 end
 
 function move = gaussNewton(J, f)
