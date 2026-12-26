@@ -1097,6 +1097,9 @@ classdef RunPanel < handle
                 obj.dropPending();
             elseif ~isempty(obj.Pending) && obj.Pending.Branch > k
                 obj.Pending.Branch = obj.Pending.Branch - 1;
+                if ~isempty(obj.Pending.Reach)
+                    obj.Pending.Reach.Branch = obj.Pending.Branch;
+                end
             end
             if obj.SeedBranch == k || clicked
                 obj.clearStart();

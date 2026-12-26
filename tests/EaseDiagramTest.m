@@ -481,6 +481,28 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "A mark: the fixed point computed at that value.");
         end
 
+        function deletingABranchRenumbersAWaitingSwitch(testCase)
+            st = testCase.open("par r=-1" + newline + "x'=r*x-x^3" + newline ...
+                + "y'=(x^2-0.5)*y-y^3" + newline + "done" + newline);
+            r = st.Runner;
+            r.setState([0 0]);
+            r.setFree("r");
+            r.setBounds([-1 2]);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            r.pickSpecial(1, find([r.Branches{1}.Specials.Label] == "BP", 1));
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            testCase.assertNumElements(r.Branches, 3);
+            % The BP of the switched branch waits for a run from a point of
+            % that branch.
+            r.pickSpecial(3, find([r.Branches{3}.Specials.Label] == "BP", 1));
+            seed = testCase.one(st, "pc-run-seed");
+            testCase.assertSubstring(seed.Text, "branch 3");
+            r.deleteBranch(2);
+            testCase.verifySubstring(seed.Text, "branch 2");
+        end
+
         function theDeleteButtonSaysWhyItIsGreyWhileARunGoes(testCase)
             st = testCase.open(EaseDiagramTest.Brusselator);
             st.Plane.selectPoint(1);
