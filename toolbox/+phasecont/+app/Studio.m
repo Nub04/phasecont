@@ -613,60 +613,6 @@ classdef Studio < handle
             app.sayTooSmall(pos(3) < app.SmallestSize(1) || pos(4) < app.SmallestSize(2));
         end
 
-        function placeColumns(app, narrow, fold)
-            % Each column stands beside the plane or, in a window too narrow
-            % for it, in a tab of its own: the Model column and the side
-            % column by the bits of FOLD, the diagram and runs with NARROW.
-            ui = app.Ui;
-            cols = {ui.LeftCol, ui.SideCol, ui.RightCol};
-            tabs = [ui.ModelViewTab, ui.PointsTab, ui.DiagTab];
-            homes = {ui.Main, ui.MidCol, ui.Main};
-            out = [bitand(fold, app.LeftFold) > 0, ...
-                bitand(fold, app.SideFold) > 0, narrow];
-            if isequal(out, [cols{1}.Parent == tabs(1), ...
-                    cols{2}.Parent == tabs(2), cols{3}.Parent == tabs(3)])
-                return
-            end
-            selected = ui.ViewTabs.SelectedTab;
-            if any(selected == tabs(~out))
-                % The tab that goes must not hand the view to another one.
-                selected = ui.WorkTab;
-                ui.ViewTabs.SelectedTab = selected;
-            end
-            for k = 1:3
-                if out(k) && cols{k}.Parent ~= tabs(k)
-                    tabs(k).Parent = ui.ViewTabs;
-                    cols{k}.Parent = tabs(k);
-                elseif ~out(k) && cols{k}.Parent == tabs(k)
-                    cols{k}.Parent = homes{k};
-                    cols{k}.Layout.Column = k;
-                    tabs(k).Parent = [];
-                end
-            end
-            order = [ui.WorkTab, tabs(out), app.Panels.LaTeX];
-            ui.ViewTabs.Children = order(:);
-            if selected ~= ui.WorkTab
-                % MATLAB moves the selection at its next drawnow after the
-                % tabs are reordered.
-                drawnow;
-                if isvalid(app) && isvalid(app.Figure)
-                    ui.ViewTabs.SelectedTab = selected;
-                end
-            end
-        end
-
-        function sayTooSmall(app, small)
-            % The status line says it while the window is below what can be
-            % laid out, and then says again what it said before.
-            said = "The window is too small to show all of Studio. Make it larger.";
-            if small && app.Status ~= said
-                app.StatusBefore = app.Status;
-                app.setStatus(said);
-            elseif ~small && app.Status == said
-                app.setStatus(app.StatusBefore);
-            end
-        end
-
         function settleLayout(app, rightItem)
             % settleLayout(app, ITEM) waits until the grid layout of the
             % window has placed the right column. The layout of a uifigure
@@ -1564,6 +1510,60 @@ classdef Studio < handle
     end
 
     methods (Access = private)
+        function placeColumns(app, narrow, fold)
+            % Each column stands beside the plane or, in a window too narrow
+            % for it, in a tab of its own: the Model column and the side
+            % column by the bits of FOLD, the diagram and runs with NARROW.
+            ui = app.Ui;
+            cols = {ui.LeftCol, ui.SideCol, ui.RightCol};
+            tabs = [ui.ModelViewTab, ui.PointsTab, ui.DiagTab];
+            homes = {ui.Main, ui.MidCol, ui.Main};
+            out = [bitand(fold, app.LeftFold) > 0, ...
+                bitand(fold, app.SideFold) > 0, narrow];
+            if isequal(out, [cols{1}.Parent == tabs(1), ...
+                    cols{2}.Parent == tabs(2), cols{3}.Parent == tabs(3)])
+                return
+            end
+            selected = ui.ViewTabs.SelectedTab;
+            if any(selected == tabs(~out))
+                % The tab that goes must not hand the view to another one.
+                selected = ui.WorkTab;
+                ui.ViewTabs.SelectedTab = selected;
+            end
+            for k = 1:3
+                if out(k) && cols{k}.Parent ~= tabs(k)
+                    tabs(k).Parent = ui.ViewTabs;
+                    cols{k}.Parent = tabs(k);
+                elseif ~out(k) && cols{k}.Parent == tabs(k)
+                    cols{k}.Parent = homes{k};
+                    cols{k}.Layout.Column = k;
+                    tabs(k).Parent = [];
+                end
+            end
+            order = [ui.WorkTab, tabs(out), app.Panels.LaTeX];
+            ui.ViewTabs.Children = order(:);
+            if selected ~= ui.WorkTab
+                % MATLAB moves the selection at its next drawnow after the
+                % tabs are reordered.
+                drawnow;
+                if isvalid(app) && isvalid(app.Figure)
+                    ui.ViewTabs.SelectedTab = selected;
+                end
+            end
+        end
+
+        function sayTooSmall(app, small)
+            % The status line says it while the window is below what can be
+            % laid out, and then says again what it said before.
+            said = "The window is too small to show all of Studio. Make it larger.";
+            if small && app.Status ~= said
+                app.StatusBefore = app.Status;
+                app.setStatus(said);
+            elseif ~small && app.Status == said
+                app.setStatus(app.StatusBefore);
+            end
+        end
+
         function [pp, removed] = replacePlane(app, m)
             % Delete the plane, make M the model of the window and open the
             % plane on it. REMOVED is the number of runs of the user that
