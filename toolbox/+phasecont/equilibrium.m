@@ -19,7 +19,8 @@ function pt = equilibrium(m, x0, options)
 %              only the fields it names (default M.ParameterValues)
 %     MaxIter  most Newton iterations (default 50)
 %     Tol      tolerance on the step and the residual (default 1e-10),
-%              both absolute: for states far below 1 give a smaller Tol
+%              both absolute. A root whose states are all far below 1
+%              still keeps its digits.
 %     Iterate  for a map, the iterate K of F to solve for, a whole number
 %              from 1 to 1e6 (default 1); an ODE or delay model refuses it
 %              with phasecont:model:badOption

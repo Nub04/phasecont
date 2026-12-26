@@ -531,14 +531,25 @@ classdef Studio < handle
             end
             app.LayoutMode = mode;
             app.Side = side;
+            app.fitToolbar(w);
             if mode == "narrow"
                 if ui.RightCol.Parent ~= ui.DiagTab
+                    latex = ui.ViewTabs.SelectedTab == app.Panels.LaTeX;
                     ui.DiagTab.Parent = ui.ViewTabs;
                     ui.ViewTabs.Children = ui.ViewTabs.Children( ...
                         [find(ui.ViewTabs.Children == ui.WorkTab), ...
                         find(ui.ViewTabs.Children == ui.DiagTab), ...
                         find(ui.ViewTabs.Children == app.Panels.LaTeX)]);
                     ui.RightCol.Parent = ui.DiagTab;
+                    if latex
+                        % MATLAB moves the selection at its next drawnow
+                        % after the tabs are reordered.
+                        drawnow;
+                        if ~isvalid(app) || ~isvalid(app.Figure)
+                            return
+                        end
+                        ui.ViewTabs.SelectedTab = app.Panels.LaTeX;
+                    end
                 end
             elseif ui.RightCol.Parent ~= ui.Main
                 % The diagram stands beside the plane again; the tab that
@@ -757,7 +768,7 @@ classdef Studio < handle
             app.requireWindow();
             app.requireIdle();
             old = app.Plane;
-            if ~fresh && ~isempty(old) && isvalid(old) && old.sameKind(m)
+            if ~fresh && ~isempty(old) && isvalid(old) && isvalid(old.Model) && old.sameKind(m)
                 state = old.editState();
                 % The boxes of the Ensemble and Fit tabs go to the new ones.
                 panels = {app.Ensembler, app.Fitter};
@@ -995,6 +1006,7 @@ classdef Studio < handle
             app.Model = m;
             [~, nm, ext] = fileparts(m.File);
             app.Ui.ModelLabel.Text = char("Model: " + nm + ext);
+            app.Ui.ModelLabel.Tooltip = char(nm + ext);
             if ~isempty(app.Editor) && isvalid(app.Editor)
                 app.Editor.showModel(m);
             end
@@ -1185,6 +1197,9 @@ classdef Studio < handle
 
         function onFigureTheme(app)
             % Fired by the figure when its theme changes.
+            if app.modelGone()
+                return
+            end
             if ~isempty(app.Plane) && isvalid(app.Plane)
                 app.Plane.refreshTheme();
             end
@@ -1550,6 +1565,21 @@ classdef Studio < handle
                 " of the old model." + note;
         end
 
+        function fitToolbar(app, w)
+            % The row of the buttons needs 750 pixels and some room for the
+            % name of the model. In a narrower window the buttons are
+            % narrower and the word beside the Theme menu goes into its
+            % tooltip, so that the menu stays in the window.
+            bar = app.Ui.Bar;
+            if w < 880
+                bar.ColumnSpacing = 6;
+                bar.ColumnWidth = {50, 92, 56, 92, 104, "1x", 0, 72};
+            else
+                bar.ColumnSpacing = 10;
+                bar.ColumnWidth = {80, 120, 80, 110, 120, "1x", 60, 110};
+            end
+        end
+
         function updateToolbar(app)
             if ~isfield(app.Ui, "OpenSession")
                 return
@@ -1577,7 +1607,19 @@ classdef Studio < handle
             end
         end
 
+        function gone = modelGone(app)
+            % True when the model of the window was deleted, which the
+            % status line then says.
+            gone = ~isempty(app.Model) && ~isvalid(app.Model);
+            if gone
+                app.setStatus("The model of this window was deleted. Open a model to go on.");
+            end
+        end
+
         function onCopyScript(app)
+            if app.modelGone()
+                return
+            end
             try
                 app.copyScript();
             catch err
@@ -1607,6 +1649,9 @@ classdef Studio < handle
         end
 
         function onExportLatex(app)
+            if app.modelGone()
+                return
+            end
             try
                 if ~app.readyToExport()
                     return
@@ -1628,6 +1673,9 @@ classdef Studio < handle
         end
 
         function onSaveSession(app)
+            if app.modelGone()
+                return
+            end
             [f, d] = uiputfile("*.json", "Save session", "session.pcsession.json");
             figure(app.Figure);
             if isequal(f, 0)
@@ -1700,7 +1748,7 @@ classdef Studio < handle
             % the model in the plane, at least 150 and at most 0.35 of the
             % window, so that the model above keeps its lines.
             h = 150;
-            if ~isempty(app.Model) && ~isempty(app.Plane) && isvalid(app.Plane)
+            if ~isempty(app.Model) && isvalid(app.Model) && ~isempty(app.Plane) && isvalid(app.Plane)
                 % The title, the paddings and the header take 61 px.
                 h = max(150, min(61 + 23 * numel(app.Model.Parameters), ...
                     round(0.35 * app.Figure.Position(4))));
@@ -1816,6 +1864,7 @@ classdef Studio < handle
             bar.Layout.Row = 1;
             bar.ColumnWidth = {80, 120, 80, 110, 120, "1x", 60, 110};
             bar.Padding = [0 0 0 0];
+            app.Ui.Bar = bar;
             tips = ["Open a session file (runs and branches)" ...
                 "Save the runs of the plane and the branches of the diagram as a session" ...
                 "Run the runs of a session file again and compare" "Export the diagram as LaTeX" ...
@@ -1851,6 +1900,7 @@ classdef Studio < handle
             lbl.Layout.Column = 7;
             app.Ui.ThemeBox = uidropdown(bar, Items = {'Auto', 'Light', 'Dark'}, ...
                 Value = 'Auto', Tag = "pc-theme", ...
+                Tooltip = "Theme of the window", ...
                 ValueChangedFcn = @(src, ~) app.onTheme(src));
             app.Ui.ThemeBox.Layout.Column = 8;
         end
@@ -2000,7 +2050,7 @@ classdef Studio < handle
             % A case of the bar was picked: its parameters are set in one go
             % and what is on screen is computed once.
             p = app.Plane;
-            if isempty(p) || ~isvalid(p)
+            if isempty(p) || ~isvalid(p) || app.modelGone()
                 return
             end
             try
@@ -2015,7 +2065,7 @@ classdef Studio < handle
 
         function caseStatus(app, text)
             % The status line of the plane, or of the window without one.
-            if isempty(app.Figure) || ~isvalid(app.Figure)
+            if isempty(app.Figure) || ~isvalid(app.Figure) || app.modelGone()
                 return
             end
             if ~isempty(app.Plane) && isvalid(app.Plane)

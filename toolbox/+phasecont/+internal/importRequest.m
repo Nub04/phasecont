@@ -1,6 +1,6 @@
-function [text, optsJson, skipped] = importRequest(source, init, params, stateNames, title, capturedAsParams)
+function [text, optsJson, skipped, taken] = importRequest(source, init, params, stateNames, title, capturedAsParams)
 %IMPORTREQUEST Text and options JSON for the MATLAB importer.
-%   [TEXT, OPTS, SKIPPED] = phasecont.internal.importRequest(SOURCE, INIT,
+%   [TEXT, OPTS, SKIPPED, TAKEN] = phasecont.internal.importRequest(SOURCE, INIT,
 %   PARAMS, STATENAMES, TITLE, CAPTUREDASPARAMS) prepares one call of
 %   pckern("import", "matlab", TEXT, OPTS).
 %
@@ -31,6 +31,9 @@ function [text, optsJson, skipped] = importRequest(source, init, params, stateNa
 %   SKIPPED lists captured variables that could not be passed on (matrices,
 %   text, structs, integer and single values, non-finite values), each with
 %   its reason, so an `undeclared` error from the importer can name them.
+%   TAKEN holds one message for each of them that has the name of a MATLAB
+%   function: a model that the importer builds would call that function in
+%   its place, so phasecont.internal.importText refuses it.
 arguments
     source
     init (:,1) double = zeros(0, 1)
@@ -42,18 +45,20 @@ end
 
 caps = emptyCaptures();
 skipped = strings(0, 1);
+taken = strings(0, 1);
 entry = "";
 fns = emptyFunctions();
 available = strings(0, 1);
 if isa(source, "function_handle")
     [text, ws, folder, entry] = handleText(source);
-    [caps, skipped, handles] = sortCaptures(ws);
+    [caps, skipped, handles, taken] = sortCaptures(ws);
     available = [string({caps.name}).'; skippedNames(skipped); string({handles.name}).'];
     exclude = [available; handleFormals(text)];
     fns = phasecont.internal.resolveCalls(text, folder, exclude, fns);
     for k = 1:numel(handles)
-        [fns, more, bad] = addHandle(fns, handles(k).name, handles(k).value, folder);
+        [fns, more, bad, hidden] = addHandle(fns, handles(k).name, handles(k).value, folder);
         available = [available; more]; %#ok<AGROW>
+        taken = [taken; hidden]; %#ok<AGROW>
         if bad ~= ""
             skipped(end+1, 1) = bad; %#ok<AGROW>
         end
@@ -242,11 +247,12 @@ else
 end
 end
 
-function [caps, skipped, handles] = sortCaptures(ws)
+function [caps, skipped, handles, taken] = sortCaptures(ws)
 % Split a captured workspace into the values the importer can take, the
 % ones it cannot (with the reason) and the function handles.
 caps = emptyCaptures();
 skipped = strings(0, 1);
+taken = strings(0, 1);
 handles = struct("name", {}, "value", {});
 for nm = string(fieldnames(ws)).'
     v = ws.(nm);
@@ -275,6 +281,7 @@ for nm = string(fieldnames(ws)).'
         reason = class(v);
     end
     if reason ~= ""
+        taken = [taken; matlabName(nm, reason)]; %#ok<AGROW>
         skipped(end+1, 1) = nm + " (" + reason + ")"; %#ok<AGROW>
         continue
     end
@@ -298,11 +305,12 @@ for nm = string(fieldnames(ws)).'
 end
 end
 
-function [fns, available, bad] = addHandle(fns, name, h, folder)
+function [fns, available, bad, taken] = addHandle(fns, name, h, folder)
 % Add a captured function handle: an anonymous one with its own captures,
 % or a simple one as an alias to the function file it points to.
 available = strings(0, 1);
 bad = "";
+taken = strings(0, 1);
 if any(name == string({fns.name}))
     error("phasecont:import:unsupported", ...
         "Two of your functions are called %s; rename one.", name);
@@ -317,7 +325,7 @@ switch string(info.type)
                 ws.(f{1}) = w.(f{1});
             end
         end
-        [caps, skipped, handles] = sortCaptures(ws);
+        [caps, skipped, handles, taken] = sortCaptures(ws);
         own = [string({caps.name}).'; skippedNames(skipped); string({handles.name}).'];
         available = name + "_" + own;
         text = string(func2str(h));
@@ -326,8 +334,9 @@ switch string(info.type)
         fns = phasecont.internal.resolveCalls(text, folder, ...
             [own; handleFormals(text)], fns);
         for k = 1:numel(handles)
-            [fns, more] = addHandle(fns, handles(k).name, handles(k).value, folder);
+            [fns, more, ~, hidden] = addHandle(fns, handles(k).name, handles(k).value, folder);
             available = [available; more]; %#ok<AGROW>
+            taken = [taken; hidden]; %#ok<AGROW>
         end
     case {"simple", "classsimple"}
         target = string(func2str(h));
@@ -335,7 +344,20 @@ switch string(info.type)
         fns = phasecont.internal.resolveCalls("@" + target, folder, ...
             strings(0, 1), fns);
     otherwise
+        taken = matlabName(name, "a handle to a " + string(info.type) + " function");
         bad = name + " (a handle to a " + string(info.type) + " function)";
+end
+end
+
+function text = matlabName(name, what)
+% The refusal of a value that is not passed on and has the name of a MATLAB
+% function, which a model that is built would call in its place; else empty.
+text = strings(0, 1);
+file = which(name);
+if exist(name, "builtin") == 5 || startsWith(file, matlabroot)
+    text = "The captured variable " + name + " (" + what + ") cannot be passed on, " ...
+        + "and " + name + " is also the name of a MATLAB function, which the model " ...
+        + "would use instead. Rename the variable.";
 end
 end
 

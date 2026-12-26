@@ -47,6 +47,8 @@ classdef SliderStrip < handle
         State (1,1) uint8 = 0
         % The row whose thumb the mouse holds, 0 when none.
         Grip (1,1) double = 0
+        % True where the narrow row has room for longer limit boxes.
+        LongBoxes (1,1) logical = false
     end
 
     properties (SetAccess = private, Hidden)
@@ -61,6 +63,9 @@ classdef SliderStrip < handle
         RowHeight = 26
         % A plot column narrower than this many pixels takes the narrow row.
         NarrowWidth = 440
+        % A narrow row in a column of at least this many pixels has room
+        % for longer limit boxes and a slider of 60 pixels.
+        LongWidth = 370
         RowSpacing = 2
     end
 
@@ -89,10 +94,12 @@ classdef SliderStrip < handle
             % Narrow boxes in a plot column of WIDTH pixels, so that the
             % slider keeps a length that can be dragged.
             narrow = width < obj.NarrowWidth;
-            if narrow == obj.Narrow
+            long = width >= obj.LongWidth;
+            if narrow == obj.Narrow && long == obj.LongBoxes
                 return
             end
             obj.Narrow = narrow;
+            obj.LongBoxes = long;
             for row = reshape(obj.Grid.Children, 1, [])
                 obj.setColumns(row);
             end
@@ -281,10 +288,14 @@ classdef SliderStrip < handle
 
         function setColumns(obj, row)
             if obj.Narrow
-                row.ColumnWidth = {64, 38, "1x", 38, 48, 56, 20};
+                box = 38;
+                if obj.LongBoxes
+                    box = 54;
+                end
+                row.ColumnWidth = {64, box, "1x", box, 48, 56, 20};
                 row.ColumnSpacing = 2;
             else
-                row.ColumnWidth = {72, 46, "1x", 46, 60, 58, 22};
+                row.ColumnWidth = {72, 56, "1x", 56, 60, 58, 22};
                 row.ColumnSpacing = 4;
             end
         end
@@ -305,33 +316,33 @@ classdef SliderStrip < handle
                 obj.setColumns(row);
                 ui(k).Target = uidropdown(row, Items = cellstr(labels), ItemsData = cellstr(codes), ...
                     Value = char(obj.Codes(k)), Tag = "pc-slider-target-" + k, ...
-                    ValueChangedFcn = @(src, ~) obj.pickTarget(k, string(src.Value)));
+                    ValueChangedFcn = @(src, ~) obj.live(@() obj.pickTarget(k, string(src.Value))));
                 ui(k).From = uieditfield(row, "numeric", AllowEmpty = "on", Value = [], ...
                     Tag = "pc-slider-from-" + k, ...
                     Tooltip = "Lower end of the slider, and the lower bound of Diagram.", ...
-                    ValueChangedFcn = @(~, ~) obj.rangeEdited(k));
+                    ValueChangedFcn = @(~, ~) obj.live(@() obj.rangeEdited(k)));
                 ui(k).Slider = uislider(row, Tag = "pc-slider-" + k, ...
                     MajorTicks = [], MinorTicks = [], ...
-                    ValueChangingFcn = @(~, ev) obj.move(k, ev.Value, false), ...
-                    ValueChangedFcn = @(~, ev) obj.move(k, ev.Value, true));
+                    ValueChangingFcn = @(~, ev) obj.live(@() obj.move(k, ev.Value, false)), ...
+                    ValueChangedFcn = @(~, ev) obj.live(@() obj.move(k, ev.Value, true)));
                 ui(k).To = uieditfield(row, "numeric", AllowEmpty = "on", Value = [], ...
                     Tag = "pc-slider-to-" + k, ...
                     Tooltip = "Upper end of the slider, and the upper bound of Diagram.", ...
-                    ValueChangedFcn = @(~, ~) obj.rangeEdited(k));
+                    ValueChangedFcn = @(~, ~) obj.live(@() obj.rangeEdited(k)));
                 ui(k).Value = uieditfield(row, "numeric", AllowEmpty = "on", Value = [], ...
                     Tag = "pc-slider-value-" + k, Tooltip = "The value now. Type one to set it.", ...
-                    ValueChangedFcn = @(src, ~) obj.typed(k, src.Value));
+                    ValueChangedFcn = @(src, ~) obj.live(@() obj.typed(k, src.Value)));
                 ui(k).Value.FontWeight = "bold";
                 ui(k).Diagram = uibutton(row, Text = "Diagram", Tag = "pc-slider-diagram-" + k, ...
-                    ButtonPushedFcn = @(~, ~) obj.diagram(k));
+                    ButtonPushedFcn = @(~, ~) obj.live(@() obj.diagram(k)));
                 if k == 1
                     ui(k).Edit = uibutton(row, Text = "+", Tag = "pc-slider-add", ...
                         Tooltip = "Add a slider (up to three).", ...
-                        ButtonPushedFcn = @(~, ~) obj.addRow());
+                        ButtonPushedFcn = @(~, ~) obj.live(@() obj.addRow()));
                 else
                     ui(k).Edit = uibutton(row, Text = "-", Tag = "pc-slider-remove-" + k, ...
                         Tooltip = "Remove this slider.", ...
-                        ButtonPushedFcn = @(~, ~) obj.removeRow(k));
+                        ButtonPushedFcn = @(~, ~) obj.live(@() obj.removeRow(k)));
                 end
             end
             obj.Ui = ui;
@@ -353,6 +364,11 @@ classdef SliderStrip < handle
             if ranged
                 ui.From.Value = r(1);
                 ui.To.Value = r(2);
+                % A box can cut a long number: the tip says it whole.
+                ui.From.Tooltip = char("Lower end of the slider, and the lower bound of Diagram. Now " ...
+                    + sprintf("%.15g", r(1)) + ".");
+                ui.To.Tooltip = char("Upper end of the slider, and the upper bound of Diagram. Now " ...
+                    + sprintf("%.15g", r(2)) + ".");
                 % The thumb belongs to the mouse until it is let go. A value
                 % written before that reaches the window after newer places
                 % of the mouse, and the thumb would go back there and stay.
@@ -368,6 +384,8 @@ classdef SliderStrip < handle
             else
                 ui.From.Value = [];
                 ui.To.Value = [];
+                ui.From.Tooltip = 'Lower end of the slider, and the lower bound of Diagram.';
+                ui.To.Tooltip = 'Upper end of the slider, and the upper bound of Diagram.';
             end
             if isnan(v)
                 ui.Value.Value = [];
@@ -597,6 +615,17 @@ classdef SliderStrip < handle
             code = obj.Codes(k);
             r = obj.Ranges(k, :);
             obj.guard(@() obj.Plane.diagramFrom(extractAfter(code, 2), r));
+        end
+
+        function live(obj, action)
+            % Run a callback of a row, unless the model of the plane was
+            % deleted: then the status line says so.
+            m = obj.Plane.Model;
+            if ~isempty(m) && ~isvalid(m)
+                obj.Plane.say("The model of this window was deleted. Open a model to go on.");
+                return
+            end
+            action();
         end
 
         function guard(obj, action)

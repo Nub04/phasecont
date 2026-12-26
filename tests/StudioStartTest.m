@@ -624,8 +624,10 @@ classdef StudioStartTest < matlab.unittest.TestCase
             p.setT(5);
             tr = p.clickAt(2, 0);
             p.fitWindow();
-            d = 0.05 * (max(tr.X) - min(tr.X));
-            testCase.verifyEqual(p.Window(1:2), [min(tr.X) - d, max(tr.X) + d], AbsTol = 1e-12);
+            % The equilibrium at 0 counts too, as it does from the window the
+            % model opens with: Fit gives the same window from every zoom.
+            d = 0.05 * max(tr.X);
+            testCase.verifyEqual(p.Window(1:2), [-d, max(tr.X) + d], AbsTol = 1e-12);
             g = findobj(p.Axes, "Tag", "pc-line-graph");
             testCase.verifyLessThanOrEqual(p.Window(3), min(g.YData));
             testCase.verifyGreaterThanOrEqual(p.Window(4), max(0, max(g.YData)));
