@@ -406,13 +406,27 @@ fn exp_parts(x: f64) -> (f64, i64) {
     )
 }
 
+/// Whether no entry of [`delta`] can overflow, from the norms alone: a bound that costs one
+/// exponential for each delay. A zero matrix whose exponential overflows makes it false, as
+/// their product is not a number.
+fn surely_finite(p: &LinearDde, norms: &(f64, Vec<f64>), lam: C) -> bool {
+    let bound = p
+        .delays
+        .iter()
+        .zip(&norms.1)
+        .fold(lam.abs() + norms.0, |s, ((tau, _), nj)| {
+            s + pc_ir::hostmath::exp(-lam.re * tau) * (nj * tau.max(1.0))
+        });
+    bound <= f64::MAX / 16.0
+}
+
 /// [`delta`], and where an entry of it or of its derivative overflows, both with row `i` times
 /// `2^-shift[i]`, which brings its largest term near 1; `shift` is empty else. A scaling of the
 /// rows leaves the null vectors, the Newton step, `arg det Delta` and `Delta^-1 Delta'` as
 /// they are.
-fn delta_rows(p: &LinearDde, lam: C) -> (Vec<C>, Vec<C>, Vec<i64>) {
+fn delta_rows(p: &LinearDde, norms: &(f64, Vec<f64>), lam: C) -> (Vec<C>, Vec<C>, Vec<i64>) {
     let (dl, dp) = delta(p, lam);
-    if dl.iter().chain(&dp).all(|z| z.is_finite()) {
+    if surely_finite(p, norms, lam) || dl.iter().chain(&dp).all(|z| z.is_finite()) {
         return (dl, dp, Vec::new());
     }
     let d = p.dim;
@@ -554,7 +568,7 @@ fn newton(
     let floor = tolerance_floor(norms);
     // Start vector: two steps of inverse iteration at a shifted eigenvalue.
     let shifted = C::new(start.re + SHIFT * (floor + start.abs()), start.im);
-    let factor = Factor::new(&embed(&delta_rows(p, shifted).0, d), 2 * d)?;
+    let factor = Factor::new(&embed(&delta_rows(p, norms, shifted).0, d), 2 * d)?;
     let mut v: Vec<C> = (0..d)
         .map(|i| C::new(1.0 + i as f64 / (d as f64 + 1.0), 0.0))
         .collect();
@@ -578,7 +592,7 @@ fn newton(
     let k = d + 1;
     let mut settled = false;
     for _ in 0..NEWTON_STEPS {
-        let (dl, dp, shift) = delta_rows(p, lam);
+        let (dl, dp, shift) = delta_rows(p, norms, lam);
         let dv = mat_vec(&dl, &v, d);
         let dpv = mat_vec(&dp, &v, d);
         let rho = scaled_residual(p, norms, lam, &dv, &v, &shift);
@@ -626,7 +640,7 @@ fn newton(
             break;
         }
     }
-    let (dl, _, shift) = delta_rows(p, lam);
+    let (dl, _, shift) = delta_rows(p, norms, lam);
     let rho = scaled_residual(p, norms, lam, &mat_vec(&dl, &v, d), &v, &shift);
     Some((lam, rho, settled))
 }
@@ -1037,9 +1051,10 @@ impl Echelon {
         for ((row, size), &p) in self.rows.iter().zip(&self.pivot) {
             let f = v[p];
             if f != 0.0 {
-                for k in 0..self.d {
-                    v[k] -= f * row[k];
-                    s[k] += f.abs() * size[k];
+                let entries = v.iter_mut().zip(&mut s);
+                for ((x, t), (&r, &m)) in entries.zip(row.iter().zip(size)) {
+                    *x -= f * r;
+                    *t += f.abs() * m;
                 }
                 v[p] = 0.0;
             }
@@ -1066,11 +1081,12 @@ impl Echelon {
         for (row, size) in &mut self.rows {
             let f = row[p];
             if f != 0.0 {
-                for k in 0..self.d {
-                    row[k] -= f * v[k];
-                    size[k] += f.abs() * s[k];
-                    if is_rounding(row[k], size[k]) {
-                        row[k] = 0.0;
+                let entries = row.iter_mut().zip(size);
+                for ((x, t), (&r, &m)) in entries.zip(v.iter().zip(&s)) {
+                    *x -= f * r;
+                    *t += f.abs() * m;
+                    if is_rounding(*x, *t) {
+                        *x = 0.0;
                     }
                 }
                 row[p] = 0.0;
@@ -1108,9 +1124,9 @@ fn read_rows(p: &LinearDde) -> Option<Echelon> {
         let (row, size) = &found.rows[next];
         for (l, line) in p.a0.chunks(d).enumerate() {
             if row[l] != 0.0 || size[l] != 0.0 {
-                for k in 0..d {
-                    v[k] += row[l] * line[k];
-                    s[k] += size[l] * line[k].abs();
+                for ((x, t), &a) in v.iter_mut().zip(&mut s).zip(line) {
+                    *x += row[l] * a;
+                    *t += size[l] * a.abs();
                 }
             }
         }
