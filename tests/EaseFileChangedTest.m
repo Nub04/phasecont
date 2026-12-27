@@ -85,6 +85,14 @@ classdef EaseFileChangedTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Editor.Status, "no longer on disk"));
         end
 
+        function savingOverTheOpenedFileIsNoChangeOnDisk(testCase)
+            [st, file] = testCase.opened();
+            st.Editor.saveOde(file);
+            testCase.check(st);
+            testCase.verifyFalse(contains(st.Editor.Status, "on disk"));
+            testCase.verifyFalse(contains(st.Status, "on disk"));
+        end
+
         function anotherModelClearsIt(testCase)
             [st, file] = testCase.opened();
             writelines(["x'=-2*x"; "done"], file);

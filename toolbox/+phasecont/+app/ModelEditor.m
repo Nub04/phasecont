@@ -52,8 +52,8 @@ classdef ModelEditor < handle
     % In the Studio, Check and Open in plane give the plane its opening
     % picture; after an edit that keeps the variables and the kind they
     % compute the runs again. A file read by Open file is a new model. When
-    % that file changes on disk, or goes, a Check or a change of tab says so
-    % once; Open file reads it again.
+    % that file changes on disk, a Check or a change of tab says so until
+    % Open file reads it again; a file that is gone is named once.
     %
     % After a good Check with an empty Initial box the status line names each
     % line of the Equations tab that is a formula, such as y = -4*x, since it
@@ -366,6 +366,12 @@ classdef ModelEditor < handle
             closer = onCleanup(@() fclose(fid));
             fprintf(fid, "%s", char(app.Source));
             clear closer
+            % The file that was opened now holds what was saved.
+            d = dir(file);
+            if ~isempty(app.FileSeen) && isscalar(d) ...
+                    && string(fullfile(d.folder, d.name)) == app.FileSeen.File
+                app.seeFile(file);
+            end
             status = "Saved " + file;
             open = app.Model.Variables(isnan(app.Model.Init));
             if ~isempty(open)
