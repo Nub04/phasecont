@@ -278,5 +278,27 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             testCase.assertEqual(p.Window(1), 0);
             testCase.verifyEqual(1 / p.Window(1), Inf);
         end
+
+        function theRangeBoxesLeaveRoomForTheirNumbers(testCase)
+            [st, p] = testCase.open(testCase.OneRun);
+            st.Figure.Position = [50 50 1100 700];
+            st.applyLayout();
+            more = testCase.one(st, "pc-more");
+            more.Value = true;
+            more.ValueChangedFcn(more, struct());
+            p.setWindow([-0.047423 2 -2 2]);
+            drawnow;
+            % The field in the row of a label "x from" that holds the value.
+            field = gobjects(0, 1);
+            for label = reshape(findobj(st.Figure, "Type", "uilabel", "Text", "x from"), 1, [])
+                row = findobj(label.Parent.Children, "flat", "Type", "uigridlayout");
+                row = row(arrayfun(@(g) isequal(g.Layout.Row, label.Layout.Row), row));
+                field = [field; findobj(row, "Type", "uinumericeditfield", "Value", -0.047423)]; %#ok<AGROW>
+            end
+            testCase.assertNumElements(field, 1);
+            place = getpixelposition(field, true);
+            % -0.04742 was cut in a box of 52.5 pixels.
+            testCase.verifyGreaterThanOrEqual(place(3), 57);
+        end
     end
 end

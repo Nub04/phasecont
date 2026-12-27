@@ -5972,9 +5972,9 @@ classdef PhasePlane < handle
                 "y", 7, "YLo", "YHi", "pc-y-range"};
             for k = 1:2
                 row = uigridlayout(left, [1 3]);
-                row.ColumnWidth = {"1x", 22, "1x"};
+                row.ColumnWidth = {"1x", 14, "1x"};
                 row.Padding = [0 0 0 0];
-                row.ColumnSpacing = 2;
+                row.ColumnSpacing = 1;
                 place(row, ranges{k, 2}, 2);
                 place(uilabel(left, Text = ranges{k, 1} + " from"), ranges{k, 2}, 1);
                 ui.(ranges{k, 3}) = uieditfield(row, "numeric", ...
@@ -5989,9 +5989,9 @@ classdef PhasePlane < handle
             place(ui.ZLab, 8, 1);
             place(ui.ZDrop, 8, 2);
             zrow = uigridlayout(left, [1 3]);
-            zrow.ColumnWidth = {"1x", 22, "1x"};
+            zrow.ColumnWidth = {"1x", 14, "1x"};
             zrow.Padding = [0 0 0 0];
-            zrow.ColumnSpacing = 2;
+            zrow.ColumnSpacing = 1;
             place(zrow, 9, 2);
             place(uilabel(left, Text = "z from"), 9, 1);
             ui.ZLo = uieditfield(zrow, "numeric", Tag = "pc-z-from", ...
