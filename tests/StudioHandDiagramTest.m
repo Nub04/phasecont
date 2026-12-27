@@ -271,6 +271,21 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "larger T"), st.Status);
         end
 
+        function theRunIsSaidAgainWhenShowIsSetBack(testCase)
+            st = testCase.open(testCase.Bistable);
+            e = st.Ensembler;
+            e.setGrid(4);
+            e.setT(5);
+            e.start();
+            testCase.assertTrue(e.waitRun(120));
+            said = st.Status;
+            e.setShow("Trajectories");
+            testCase.verifySubstring(st.Status, "No paths");
+            e.setShow("End states");
+            testCase.verifyFalse(contains(st.Status, "No paths"), st.Status);
+            testCase.verifyEqual(st.Status, said);
+        end
+
         function diagramSaysThatItFollowedTheEquilibriaOfTheWindow(testCase)
             st = testCase.open(testCase.Spiral);
             testCase.press(st);

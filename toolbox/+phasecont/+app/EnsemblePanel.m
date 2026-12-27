@@ -125,6 +125,9 @@ classdef EnsemblePanel < handle
         DevicesText (1,1) string = ""
         % What More set in place of a filled box, for the end of the run.
         MoreNote (1,1) string = ""
+        % What the status said of the run of Result, for a Show that has no
+        % text of its own.
+        RunSaid (1,1) string = ""
         % The boxes that still hold a value the panel filled in: the bits
         % TBit, PrecisionBit, RtolBit and AtolBit.
         Filled (1,1) uint8 = 0
@@ -955,6 +958,10 @@ classdef EnsemblePanel < handle
             if obj.noPaths()
                 obj.setStatus(obj.noPathsText());
             end
+            if ~obj.basins() && ~obj.noPaths() && ~isempty(obj.Result)
+                % A note about the view before this one does not stay.
+                obj.setStatus(obj.RunSaid);
+            end
         end
 
         function text = said(~, err)
@@ -1066,17 +1073,23 @@ classdef EnsemblePanel < handle
             if lab.SinglePrecision
                 text = text + " Single precision is for screening: refine in double precision before continuation.";
             end
-            if obj.noPaths()
-                text = text + " " + obj.noPathsText();
-            end
+            after = "";
             if obj.showLine()
-                text = text + " The marks are on the phase line.";
+                after = " The marks are on the phase line.";
             end
             if obj.Studio.LayoutMode == "narrow"
                 % The plane is behind the other tab of the window.
-                text = text + " See the plane in the Workspace tab.";
+                after = after + " See the plane in the Workspace tab.";
             end
-            obj.setStatus(text);
+            obj.RunSaid = text + after;
+            if obj.basins()
+                % Basins has its own text in front, which another view drops.
+                obj.RunSaid = extractAfter(obj.RunSaid, strlength(strip(obj.basinText()) + " "));
+            end
+            if obj.noPaths()
+                text = text + " " + obj.noPathsText();
+            end
+            obj.setStatus(text + after);
         end
 
         function fail(obj, err)
