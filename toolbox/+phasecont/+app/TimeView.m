@@ -104,7 +104,7 @@ classdef TimeView < handle
             src = obj.Ui.Axes;
             window = obj.Plane.Figure;
             fig = figure(Name = "PhaseCont time plot (copy)", Tag = "pc-pop-out-figure", ...
-                Visible = window.Visible, WindowStyle = "normal");
+                Visible = obj.Plane.popVisibility(), WindowStyle = "normal");
             if isprop(fig, "Theme") && isprop(window, "Theme")
                 fig.Theme = window.Theme.BaseColorStyle;
             end

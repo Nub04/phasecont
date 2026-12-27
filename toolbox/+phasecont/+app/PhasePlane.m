@@ -440,6 +440,8 @@ classdef PhasePlane < handle
         % The 3D view that was left last, as struct(Name, Range, View), for
         % the 3D tab to bring back; empty when there is none.
         Last3D = []
+        % True while a copy of the plot is made only to be saved as a file.
+        Exporting (1,1) logical = false
         % The widgets of the side column: a phasecont.app.TraceDetView and a
         % phasecont.app.OrbitPanel.
         TraceView = []
@@ -1449,7 +1451,7 @@ classdef PhasePlane < handle
             end
             src = app.Axes;
             fig = figure(Name = "PhaseCont phase plane (copy)", Tag = "pc-pop-out-figure", ...
-                Visible = app.Figure.Visible, WindowStyle = "normal");
+                Visible = app.popVisibility(), WindowStyle = "normal");
             if isprop(fig, "Theme") && isprop(app.Figure, "Theme")
                 fig.Theme = app.Figure.Theme.BaseColorStyle;
             end
@@ -5715,9 +5717,21 @@ classdef PhasePlane < handle
             ui.AutoBox = uicheckbox(left, Text = "Find equilibria", Tag = "pc-auto-box", ...
                 ValueChangedFcn = @(~, ~) app.onAutoBox());
             place(ui.AutoBox, 16, [1 2]);
-            ui.ManifoldBtn = uibutton(left, Text = "Manifolds", Tag = "pc-btn-manifolds", ...
+            doing = uigridlayout(left, [1 3], Padding = [0 0 0 0]);
+            doing.ColumnSpacing = 4;
+            doing.RowHeight = {"1x"};
+            place(doing, 17, [1 2]);
+            ui.ManifoldBtn = uibutton(doing, Text = "Manifolds", Tag = "pc-btn-manifolds", ...
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.drawManifolds()));
-            place(ui.ManifoldBtn, 17, [1 2]);
+            place(ui.ManifoldBtn, 1, 1);
+            ui.SaveBtn = uibutton(doing, Text = "Save picture", Tag = "pc-save-picture", ...
+                Tooltip = "Save the plot that is shown (plane or time) as a png, pdf or jpg file.", ...
+                ButtonPushedFcn = @(~, ~) app.guard(@() app.savePicture("plot")));
+            place(ui.SaveBtn, 1, 2);
+            ui.SaveDiagramBtn = uibutton(doing, Text = "Save diagram", Tag = "pc-save-diagram", ...
+                Tooltip = "Save the bifurcation diagram as a png, pdf or jpg file.", ...
+                ButtonPushedFcn = @(~, ~) app.guard(@() app.savePicture("diagram")));
+            place(ui.SaveDiagramBtn, 1, 3);
             left.RowHeight{17} = 22;
             pointsGrid = uigridlayout(host.Points, [1 1], Padding = [4 4 4 4]);
             ui.AutoTable = uitable(pointsGrid, ColumnEditable = false, Tag = "pc-auto-table", ...
@@ -7648,6 +7662,12 @@ classdef PhasePlane < handle
             app.setStatus(app.Status + text);
         end
 
+        function endExport(app)
+            if isvalid(app)
+                app.Exporting = false;
+            end
+        end
+
         function unhold(app)
             if isvalid(app)
                 app.Held = false;
@@ -8331,6 +8351,69 @@ classdef PhasePlane < handle
                 values(end+1) = pt.U(1); %#ok<AGROW>
                 stable(end+1) = yes; %#ok<AGROW>
             end
+        end
+
+        function state = popVisibility(app)
+            % Whether a copy of a plot is shown: as the window is, but not
+            % when the copy is made only to save it.
+            state = app.Figure.Visible;
+            if app.Exporting
+                state = "off";
+            end
+        end
+
+        function savePicture(app, what)
+            % The buttons "Save picture" (WHAT "plot": the plane or the time
+            % plot, whichever is shown) and "Save diagram": ask for a file
+            % and write a png, pdf or jpg picture there.
+            name = "phase plane";
+            file = "phaseplane.png";
+            if what == "diagram"
+                name = "diagram";
+                file = "diagram.png";
+                if isempty(app.diagramBranches())
+                    app.setStatus("The diagram has no branches yet: run a continuation " ...
+                        + "in the Run tab first, then save it.");
+                    return
+                end
+            elseif app.Ui.Tabs.SelectedTab == app.Ui.TimeTab
+                name = "time plot";
+                file = "timeplot.png";
+            end
+            [f, d] = app.Studio.PutFile({'*.png', 'PNG picture (*.png)'; ...
+                '*.pdf', 'PDF (*.pdf)'; '*.jpg', 'JPEG picture (*.jpg)'}, ...
+                'Save picture', char(file));
+            if logical(app.Figure.Visible)
+                figure(app.Figure);
+            end
+            if isequal(f, 0) || ~isvalid(app)
+                return
+            end
+            file = string(fullfile(d, f));
+            [~, ~, ending] = fileparts(file);
+            if ~any(lower(ending) == [".png" ".pdf" ".jpg" ".jpeg"])
+                error("phasecont:app:badValue", ...
+                    "Give the picture a name that ends in .png, .pdf or .jpg.");
+            end
+            if what == "diagram"
+                from = findobj(app.Studio.Panels.Diagram, "-isa", "matlab.ui.control.UIAxes");
+                from = from(1);
+            else
+                app.Exporting = true;
+                shown = onCleanup(@() app.endExport());
+                if name == "time plot"
+                    from = app.Times.popOut();
+                else
+                    from = app.popOut();
+                end
+                closing = onCleanup(@() delete(from));
+            end
+            if lower(ending) == ".pdf"
+                exportgraphics(from, file, ContentType = "vector");
+            else
+                exportgraphics(from, file, Resolution = 150);
+            end
+            app.setStatus("Saved the picture of the " + name + " to " + file + ".");
         end
 
         function runs = ownRuns(app)
