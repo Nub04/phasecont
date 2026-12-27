@@ -5731,7 +5731,9 @@ classdef PhasePlane < handle
             left = uigridlayout(colg, [20 2]);
             left.Layout.Row = 1;
             left.ColumnWidth = {70, "1x"};
-            left.RowHeight = [repmat({22}, 1, 11), {0}, {22}, {22}, {0}, {22}, {0}, {28}, {22}, {22}];
+            % The rows Angle (19) and Section (20) are 20 px high, so that the
+            % text below still fits without a scroll bar at 1100x700.
+            left.RowHeight = [repmat({22}, 1, 11), {0}, {22}, {22}, {0}, {22}, {0}, {28}, {20}, {20}];
             left.Padding = [2 2 2 2];
             left.RowSpacing = 1;
             left.Scrollable = "on";
