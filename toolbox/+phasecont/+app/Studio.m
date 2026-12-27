@@ -400,7 +400,9 @@ classdef Studio < handle
             % article holds the pgfplots figure and the table of special
             % points of branch K of the diagram (the figures of
             % phasecont.latex), and with Model = true the source of the model
-            % in a verbatim block. Branch 0 leaves the branch out. At least
+            % in a verbatim block. Branch 0 leaves the branch out. Branch = [1 3]
+            % draws those branches into one figure, with a table for each; they
+            % must be of one free parameter and show one variable. At least
             % one of the two is needed (phasecont:app:badOption). Digits has
             % no default and a branch needs it (phasecont:latex:missingDigits).
             % Var is the variable of an EP or LC figure; it defaults to the
@@ -411,50 +413,69 @@ classdef Studio < handle
             arguments
                 app (1,1) phasecont.app.Studio
                 file (1,1) string
-                options.Branch (1,1) double {mustBeInteger, mustBeNonnegative} = 0
+                options.Branch (1,:) double {mustBeInteger, mustBeNonnegative} = 0
                 options.Model (1,1) logical = false
                 options.Digits (1,1) double = NaN
                 options.Var = []
             end
             app.requireWindow();
             app.requireIdle();
-            k = options.Branch;
+            % Several numbers give one figure with all of them, a table each.
+            k = unique(options.Branch, "stable");
+            if isempty(k)
+                k = 0;
+            elseif ~isscalar(k) && any(k == 0)
+                error("phasecont:app:badOption", ...
+                    "Branch 0 leaves the branch out; give it alone or give branch numbers from 1.");
+            end
             list = {};
             if ~isempty(app.Runner) && isvalid(app.Runner)
                 list = app.Runner.Branches;
             end
-            if k == 0 && ~options.Model
+            if isequal(k, 0) && ~options.Model
                 error("phasecont:app:badOption", ...
                     "Choose a branch of the diagram or Model = true; there is nothing to export.");
             end
-            if k > numel(list)
+            if any(k > numel(list))
                 noun = "branches";
                 if isscalar(list)
                     noun = "branch";
                 end
                 error("phasecont:app:badOption", ...
-                    "The diagram has %d %s, so branch %d does not exist.", numel(list), noun, k);
+                    "The diagram has %d %s, so branch %d does not exist.", numel(list), noun, ...
+                    k(find(k > numel(list), 1)));
             end
             if options.Model && isempty(app.Model)
                 error("phasecont:app:badOption", "The window has no model to export.");
             end
             lines = phasecont.app.LatexStudio.template();
-            if k > 0
-                br = list{k};
-                var = phasecont.app.LatexStudio.varFor(app, br, options.Var);
-                args = {};
-                if ~isempty(var)
-                    args = {"Var", var};
+            if k(1) > 0
+                figs = cell(1, numel(k));
+                for j = 1:numel(k)
+                    br = list{k(j)};
+                    var = phasecont.app.LatexStudio.varFor(app, br, options.Var);
+                    args = {};
+                    if ~isempty(var)
+                        args = {"Var", var};
+                    end
+                    figs{j} = phasecont.latex.figureFromBranch(br, args{:});
                 end
                 fig = phasecont.latex.pgfplots( ...
-                    phasecont.latex.figureFromBranch(br, args{:}), Digits = options.Digits);
+                    phasecont.internal.joinFigures(figs, k, list(k)), Digits = options.Digits);
                 lines = phasecont.app.LatexStudio.withBlock(lines, fig.Tex);
-                try
-                    tab = phasecont.latex.specialTable(br, Digits = options.Digits);
-                    lines = phasecont.app.LatexStudio.withBlock(lines, tab.Tex);
-                catch err
-                    if err.identifier ~= "phasecont:latex:emptyTable"
-                        rethrow(err);
+                for j = 1:numel(k)
+                    br = list{k(j)};
+                    try
+                        tab = phasecont.latex.specialTable(br, Digits = options.Digits);
+                        if ~isscalar(k)
+                            lines = phasecont.app.LatexStudio.withBlock(lines, ...
+                                phasecont.app.LatexStudio.tableHead(br, k(j)));
+                        end
+                        lines = phasecont.app.LatexStudio.withBlock(lines, tab.Tex);
+                    catch err
+                        if err.identifier ~= "phasecont:latex:emptyTable"
+                            rethrow(err);
+                        end
                     end
                 end
             end
@@ -479,10 +500,11 @@ classdef Studio < handle
 
         function txt = exportLatexTo(app, file)
             % TXT = exportLatexTo(app, FILE) is the export of the toolbar
-            % button: the picked branch of the diagram (the last one when none
-            % is picked) and the model, with the Digits field of the LaTeX
-            % tab, which has no default. Without a branch only the model is
-            % written. The status line names the branch of the figure.
+            % button: every branch of the diagram that goes into one figure
+            % with the picked one (the last one when none is picked), the
+            % model, and the Digits field of the LaTeX tab, which has no
+            % default. Without a branch only the model is written. The status
+            % line names the branches of the figure and those left out.
             arguments
                 app (1,1) phasecont.app.Studio
                 file (1,1) string
@@ -499,13 +521,27 @@ classdef Studio < handle
             if k > 0 && ~isempty(app.Latex) && isvalid(app.Latex)
                 d = app.Latex.digitsValue();
             end
+            left = [];
+            if k > 0
+                [k, left] = phasecont.internal.branchesOfOneFigure(app.Runner.Branches, k);
+            end
             txt = app.exportLatex(file, Branch = k, Model = ~isempty(app.Model), Digits = d);
             if ~isempty(app.Plane) && isvalid(app.Plane)
                 app.setStatus(app.Status + " The phase plane is not in the file.");
             end
             if k > 0
-                app.setStatus(app.Status + sprintf(" The figure is branch %d of %d of the diagram.", ...
-                    k, numel(app.Runner.Branches)));
+                n = numel(app.Runner.Branches);
+                if isscalar(k)
+                    said = sprintf(" The figure is branch %d of %d of the diagram.", k, n);
+                else
+                    said = sprintf(" The figure holds %d of the %d branches of the diagram (%s).", ...
+                        numel(k), n, strjoin(string(k), ", "));
+                end
+                if ~isempty(left)
+                    said = said + sprintf(" Left out, of another parameter or kind: %s.", ...
+                        strjoin(string(left), ", "));
+                end
+                app.setStatus(app.Status + said);
             end
         end
 
