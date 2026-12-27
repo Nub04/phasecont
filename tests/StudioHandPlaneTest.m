@@ -431,5 +431,14 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             p.restoreRemovedRuns();
             testCase.verifyNumElements(testCase.trajectories(p), 2, p.Status);
         end
+
+        % ---- what the status says of one variable ----
+
+        function theStatusOfOneVariableNamesTheSlopeField(testCase)
+            st = testCase.open("par a=1" + newline + "x'=a-x" + newline + "init x=0.5" ...
+                + newline + "done" + newline);
+            testCase.verifyFalse(contains(st.Status, "no direction field"), st.Status);
+            testCase.verifySubstring(st.Status, "The Time tab draws the slope field");
+        end
     end
 end
