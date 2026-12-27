@@ -106,6 +106,27 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function aVerticalCycleBranchIsNotPastTheSliderRange(testCase)
+            st = testCase.open(testCase.Vdp);
+            testCase.press(st);
+            r = st.Runner;
+            hopf = [];
+            for k = 1:numel(r.Branches)
+                j = find(string({r.Branches{k}.Specials.Label}) == "H", 1);
+                if ~isempty(j)
+                    hopf = [k j];
+                end
+            end
+            testCase.assertNotEmpty(hopf);
+            r.pickSpecial(hopf(1), hopf(2));
+            testCase.start(st);
+            testCase.assertEqual(r.Branches{end}.Type, "LC");
+            testCase.verifyFalse(contains(st.Status, "past the slider range"), st.Status);
+            testCase.verifyTrue(startsWith(st.Status, "mu stayed at 0 along the whole branch"), st.Status);
+            testCase.verifyFalse(contains(st.Status, "raise Steps"), st.Status);
+            testCase.verifyFalse(contains(st.Status, "From and To to limit"), st.Status);
+        end
+
         function aCancelledPressLeavesNothingBehindTheNext(testCase)
             n = 120;
             eq = "v" + (2:n) + "'=v" + (1:n-1) + "-v" + (2:n);

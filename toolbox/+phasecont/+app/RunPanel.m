@@ -4136,6 +4136,13 @@ classdef RunPanel < handle
                     parts(end+1) = sprintf("%s: %s, %s, a closed loop that came back " ...
                         + "to its start, so it is complete", what, ...
                         counted(size(br(k).Alpha, 1), "point", "points"), spec); %#ok<AGROW>
+                elseif br(k).Stop == "MaxSteps" && br(k).Type == "LC" ...
+                        && obj.constantParameter(br(k), call)
+                    % A vertical branch: no number of steps moves the
+                    % parameter, so no advice about them.
+                    parts(end+1) = sprintf("%s: %s, %s, stopped after %s", what, ...
+                        counted(size(br(k).Alpha, 1), "point", "points"), spec, ...
+                        counted(size(br(k).Alpha, 1) - 1, "step", "steps")); %#ok<AGROW>
                 elseif br(k).Stop == "MaxSteps"
                     hint = "set From and To to limit the range, or raise Steps to go further";
                     if bounded
@@ -4196,11 +4203,14 @@ classdef RunPanel < handle
             if state ~= "cancelled" && ~isempty(why)
                 text = text + " " + strjoin(why, " ");
             end
+            stills = strings(1, 0);
             for k = 1:numel(br)
-                still = obj.stoodStill(br(k), call);
-                if still ~= ""
-                    text = text + " " + still;
-                end
+                stills(end+1) = obj.stoodStill(br(k), call); %#ok<AGROW>
+            end
+            stills = unique(stills(stills ~= ""), "stable");
+            if ~isempty(stills)
+                % In front: the line is cut where the window ends.
+                text = strjoin(stills, " ") + " " + text;
             end
             obj.Progress = sum(arrayfun(@(b) size(b.Alpha, 1), br));
         end
@@ -4229,32 +4239,40 @@ classdef RunPanel < handle
             end
         end
 
-        function text = stoodStill(~, br, call)
+        function text = stoodStill(obj, br, call)
             % What it means that a branch of cycles kept its parameter, or "".
-            % The measure is that of the engine's warning of a vertical
-            % branch (SPEC, the Run panel).
+            % The engine's own warning of a vertical branch says it too.
             text = "";
-            a = br.Alpha;
-            if br.Type ~= "LC" || size(a, 1) < 3 || size(a, 2) ~= 1 ...
+            if br.Type ~= "LC" || ~obj.constantParameter(br, call) ...
                     || any(contains(br.Warnings, "the parameter does not change"))
                 return
             end
-            tol = 1e-10;
-            given = lastValue(call(3:end), "TolX");
-            if isscalar(given)
-                tol = given;
+            name = br.Free(1);
+            text = sprintf("%s stayed at %.6g along the whole branch: all these cycles " ...
+                + "exist at that one value of %s (a conservative model, or a Hopf point " ...
+                + "with first Lyapunov coefficient 0), and their size and period change " ...
+                + "along it. For another %s, set it and start an orbit in the plane.", ...
+                name, obj.oneValue(br, call), name, name);
+        end
+
+        function tf = constantParameter(~, br, call)
+            % Whether the one free parameter of BR stays the same along the
+            % whole branch, by the measure of the engine's warning of a
+            % vertical branch (SPEC, the Run panel): 10 TolX (1 + |value|).
+            a = br.Alpha;
+            tf = size(a, 1) >= 3 && size(a, 2) == 1;
+            if tf
+                tf = max(a) - min(a) <= 10 * lastTolX(call) * (1 + abs(a(1)));
             end
-            if max(a) - min(a) <= 10 * tol * (1 + abs(a(1)))
-                name = br.Free(1);
-                value = round(a(1), 6, "significant");
-                if abs(value) <= 10 * tol * (1 + abs(a(1)))
-                    value = 0;
-                end
-                text = sprintf("%s stayed at %.6g along the whole branch: all these cycles " ...
-                    + "exist at that one value of %s (a conservative model, or a Hopf point " ...
-                    + "with first Lyapunov coefficient 0), and their size and period change " ...
-                    + "along it. For another %s, set it and start an orbit in the plane.", ...
-                    name, value, name, name);
+        end
+
+        function value = oneValue(~, br, call)
+            % The value of a branch whose parameter stays constant, with 0
+            % for a value that is rounding residue.
+            a = br.Alpha(1);
+            value = round(a, 6, "significant");
+            if abs(value) <= 10 * lastTolX(call) * (1 + abs(a))
+                value = 0;
             end
         end
 
@@ -5130,7 +5148,10 @@ classdef RunPanel < handle
                     return   % a branch of a session file: its bounds are not known
                 end
                 call = obj.BranchCalls{d.Index};
-                out = any(d.X < r(1) | d.X > r(2));
+                % A value that is rounding residue beside an end of the
+                % range is on it, not past it.
+                tx = obj.residueLevels(d.X, d.Y);
+                out = any(d.X < r(1) - tx | d.X > r(2) + tx);
                 if any(strcmpi("Bounds", string(call(3:2:end))))
                     if out
                         return
@@ -5139,8 +5160,8 @@ classdef RunPanel < handle
                     open = true;
                 end
                 beyond = beyond || out;
-                in = d.X >= r(1) & d.X <= r(2);
-                at = d.SX >= r(1) & d.SX <= r(2);
+                in = d.X >= r(1) - tx & d.X <= r(2) + tx;
+                at = d.SX >= r(1) - tx & d.SX <= r(2) + tx;
                 y = [y; d.Y(in); d.Lo(in); d.SY(at)]; %#ok<AGROW>
             end
             y = y(isfinite(y));
@@ -6337,6 +6358,15 @@ text = "";
 k = find(labels == label, 1);
 if ~isempty(k)
     text = label + " is " + words(k) + ".";
+end
+end
+
+function tol = lastTolX(call)
+% The TolX of the call, 1e-10 (the default of continuation) without one.
+tol = 1e-10;
+given = lastValue(call(3:end), "TolX");
+if isscalar(given)
+    tol = given;
 end
 end
 
