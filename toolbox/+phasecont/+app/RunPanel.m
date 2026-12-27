@@ -296,6 +296,8 @@ classdef RunPanel < handle
         RowMore (1,:) cell = cell(1, 0)
         % The run number of the diagram branch the seed was picked from, or 0.
         SeedRun (1,1) double = 0
+        % The run of the plane that a cycle run starts from (From run), or [].
+        FromRun = []
         % The call {m, start, Name, Value, ...} that the next start takes in
         % place of the controls: a run of a press of Diagram, or [].
         Prepared = []
@@ -465,6 +467,10 @@ classdef RunPanel < handle
             end
             obj.Type = type;
             obj.Ui.Type.Value = char(type);
+            if type ~= "LC" && ~isempty(obj.FromRun)
+                obj.FromRun = [];
+                obj.showSeed();
+            end
             obj.refreshControls();
         end
 
@@ -730,7 +736,16 @@ classdef RunPanel < handle
                 reach.Changed = any(obj.boxTexts() ~= obj.Pending.Boxes) ...
                     || string(obj.Ui.More.Value) ~= obj.Pending.More;
             end
+            [oldText, oldId] = lastwarn;
+            lastwarn("");
             run = phasecont.Run.continuation(m, startArg, args{:});
+            [said, id] = lastwarn;
+            if isempty(said)
+                lastwarn(oldText, oldId);
+            end
+            if isa(startArg, "phasecont.Trajectory")
+                obj.Took = fromRunText(startArg, said, id);
+            end
             obj.Reach = reach;
             if any(obj.LastPress.Runs == origin)
                 % Something was started from the last Diagram: it stays.
@@ -1169,6 +1184,11 @@ classdef RunPanel < handle
                 note = "Cleared the switch run picked in the diagram: it belongs to the old values.";
             elseif obj.SeedBranch > 0
                 note = "Cleared the start of the HOM run: it was picked at the old values.";
+            elseif ~isempty(obj.FromRun)
+                if isequal(obj.FromRun.P(:), p)
+                    return
+                end
+                note = "Cleared the start from the last run: that run was made with other parameter values.";
             elseif isempty(obj.Seed) || isequal(obj.Seed.P(:), p)
                 return
             elseif obj.Seed.Label == "EP" && ~obj.Model.IsDelay && obj.Model.Autonomous
@@ -1399,6 +1419,52 @@ classdef RunPanel < handle
             end
         end
 
+        function fromRun(obj)
+            % The button From run: the last forward run of the plane is the
+            % start of the next run, which is a cycle run (Type LC).
+            obj.requireIdle();
+            why = obj.noFromRun();
+            if why ~= ""
+                error("phasecont:app:badSeed", "%s", why);
+            end
+            plane = obj.Studio.Plane;
+            if isempty(plane) || ~isvalid(plane)
+                error("phasecont:app:noPlane", "There is no phase plane.");
+            end
+            runs = plane.Items(cellfun(@(c) isa(c, "phasecont.Trajectory"), plane.Items));
+            if isempty(runs)
+                error("phasecont:app:noSeed", ...
+                    "There is no run yet: click in the plot of the plane first, then press From run.");
+            end
+            forward = cellfun(@(t) numel(t.T) > 1 && t.T(end) > t.T(1), runs);
+            if ~any(forward)
+                error("phasecont:app:noSeed", "A cycle branch starts from a forward run: " ...
+                    + "set Direction to Forward, click in the plot, then press From run.");
+            end
+            tr = runs{find(forward, 1, "last")};
+            if isempty(tr.Model) || tr.Model ~= obj.Model
+                error("phasecont:app:noSeed", ...
+                    "The last run is of an earlier model: click in the plot again, then press From run.");
+            end
+            if ~isequal(tr.P(:), plane.Params(:))
+                error("phasecont:app:noSeed", "The last run was made with other parameter " ...
+                    + "values: click in the plot again, then press From run.");
+            end
+            obj.clearStart();
+            obj.noteParams();
+            obj.SeedAt = double.empty(1, 0);
+            obj.SeedP = double.empty(1, 0);
+            obj.Origin = "";
+            obj.offerTypes([]);
+            obj.setType("LC");
+            obj.FromRun = tr;
+            obj.showSeed();
+            obj.redrawSeed();
+            obj.setStatus(sprintf("The seed is the last forward run, t from %.6g to %.6g. " ...
+                + "Choose Free and press Start: the period is read from the run.", ...
+                tr.T(1), tr.T(end)));
+        end
+
         function follow(obj, pt, name, bounds, all)
             % follow(OBJ, PT, NAME, [LO HI]) runs the equilibrium branch
             % from the Point PT in the parameter NAME between the bounds,
@@ -1585,6 +1651,10 @@ classdef RunPanel < handle
                 % MATLAB lists every option of the function after this.
                 text = "More has no option named " + option(1) ...
                     + ". Check the name; H0, Hmax, MaxNewton and TolF are some of them.";
+                return
+            elseif contains(said, "Pass Period = ") && nargin > 1 && inRunTab
+                % A cycle run from a run of the plane: More takes the period.
+                text = replace(said, "Pass Period", "Under More type Period");
                 return
             elseif contains(said, "delay time, so bounds")
                 text = "The free parameter is a delay time: set From to a number above 0, " ...
@@ -1914,6 +1984,19 @@ classdef RunPanel < handle
     end
 
     methods (Access = private)
+        function why = noFromRun(obj)
+            % Why From run cannot work on this model, or "".
+            why = "";
+            if obj.Model.IsMap
+                why = "From run starts a cycle branch of an ODE, and this model is a map.";
+            elseif obj.Model.IsDelay
+                why = "From run starts a cycle branch of an ODE. A delay model starts its " ...
+                    + "cycles at an H point of the diagram.";
+            elseif obj.noStart() ~= ""
+                why = obj.noStart();
+            end
+        end
+
         function noteParams(obj)
             % Remember the parameter values the plane has now.
             if ~isempty(obj.Studio) && isvalid(obj.Studio) && ~isempty(obj.Studio.Plane) ...
@@ -1946,6 +2029,7 @@ classdef RunPanel < handle
             obj.Seed = phasecont.Point.empty;
             obj.SeedBranch = 0;
             obj.SeedIndex = 0;
+            obj.FromRun = [];
             obj.SeedRun = 0;
             obj.dropPending();
             obj.Ui.State.Value = '';
@@ -1997,6 +2081,7 @@ classdef RunPanel < handle
             obj.Seed = phasecont.Point.empty;
             obj.SeedBranch = 0;
             obj.SeedIndex = 0;
+            obj.FromRun = [];
             obj.dropPending();
             obj.SeedAt = double.empty(1, 0);
             obj.SeedP = double.empty(1, 0);
@@ -2100,6 +2185,10 @@ classdef RunPanel < handle
                         "A HOM run starts at a point of a cycle branch. Click one in the diagram.");
                 end
                 startArg = obj.Branches{obj.SeedBranch};
+                return
+            end
+            if obj.Type == "LC" && ~isempty(obj.FromRun)
+                startArg = obj.FromRun;
                 return
             end
             if isempty(obj.Seed)
@@ -3094,11 +3183,11 @@ classdef RunPanel < handle
 
         function buildRunTab(obj, tab)
             delete(tab.Children);
-            g = uigridlayout(tab, [8 8]);
-            g.Padding = [6 4 6 4];
-            g.RowSpacing = 3;
+            g = uigridlayout(tab, [9 8]);
+            g.Padding = [6 3 6 3];
+            g.RowSpacing = 2;
             g.ColumnSpacing = 4;
-            g.RowHeight = repmat({22}, 1, 8);
+            g.RowHeight = repmat({22}, 1, 9);
             g.ColumnWidth = {0, 0, 44, "1x", 44, "1x", 44, "1x"};
             ui = struct();
             % Cells are placed in columns 1 to 6 and moved two columns right
@@ -3231,6 +3320,10 @@ classdef RunPanel < handle
                 ButtonPushedFcn = @(~, ~) obj.guard(@() obj.askDelete()));
             ui.Delete.Layout.Row = 6;
             ui.Delete.Layout.Column = [5 6];
+            ui.FromRun = uibutton(g, Text = "From run", Tag = "pc-run-from-run", ...
+                ButtonPushedFcn = @(~, ~) obj.guard(@() obj.fromRun()));
+            ui.FromRun.Layout.Row = 9;
+            ui.FromRun.Layout.Column = [1 2];
             for h = g.Children.'
                 h.Layout.Column = h.Layout.Column + 2;
             end
@@ -3298,6 +3391,13 @@ classdef RunPanel < handle
             ui.Cancel.Enable = matlab.lang.OnOffSwitchState(obj.Busy);
             ui.YBox.Enable = matlab.lang.OnOffSwitchState(obj.View == "branches");
             ui.Clear.Enable = on;
+            why = obj.noFromRun();
+            ui.FromRun.Enable = flag(why == "");
+            if why == ""
+                why = "Start a cycle branch from the last forward run of the plane, " ...
+                    + "once the run has settled on the cycle.";
+            end
+            ui.FromRun.Tooltip = char(why);
             picked = obj.PickedBranch >= 1 && obj.PickedBranch <= numel(obj.Branches);
             ui.Delete.Enable = flag(picked);
             tip = "Click a point of a branch in the diagram first";
@@ -3339,6 +3439,8 @@ classdef RunPanel < handle
                 end
             elseif obj.SeedBranch > 0
                 text = sprintf('point %d of cycle branch %d', obj.SeedIndex, obj.SeedBranch);
+            elseif ~isempty(obj.FromRun)
+                text = sprintf('the last run, t from %.6g to %.6g', obj.FromRun.T(1), obj.FromRun.T(end));
             elseif strtrim(string(obj.Ui.State.Value)) ~= ""
                 text = 'the State below';
             elseif isempty(pt)
@@ -3743,7 +3845,9 @@ classdef RunPanel < handle
                     obj.Pressing.Note, counted(points, "point", "points"));
                 return
             end
-            if isempty(obj.Seed)
+            if ~isempty(obj.FromRun)
+                from = "the last run";
+            elseif isempty(obj.Seed)
                 from = "the start state";
             elseif obj.Seed.Label == "EP"
                 from = "the picked equilibrium";
@@ -5403,6 +5507,22 @@ classdef RunPanel < handle
             end
         end
     end
+end
+
+% What the status says of the start from a run: the period that the
+% engine read from it (the warning ID with the text SAID).
+function text = fromRunText(tr, said, id)
+text = "";
+if ~isempty(tr.Thin)
+    text = "The run was thinned, so it was computed again in full. ";
+end
+if string(id) == "phasecont:continuation:detectedPeriod"
+    t = regexp(said, 'period T = ([0-9.eE+-]+):', 'tokens', 'once');
+    if ~isempty(t)
+        text = text + "Period T = " + t{1} + " read from the run (More: Period sets it).";
+    end
+end
+text = strip(text);
 end
 
 function [args, said] = diagramMore(text, stepsTyped)

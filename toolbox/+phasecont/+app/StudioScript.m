@@ -130,14 +130,29 @@ classdef StudioScript
                     end
                 end
                 call = calls{k};
-                try
-                    start = phasecont.app.StudioScript.startText(call{2}, branches, emitted, filled);
-                catch err
-                    if err.identifier ~= "phasecont:app:scriptValue"
-                        rethrow(err);
+                if isa(call{2}, "phasecont.Trajectory")
+                    % A cycle run from a run of the plane: the script makes it
+                    % again, by the same call of simulate.
+                    tr = call{2};
+                    pv = cell2struct(num2cell(tr.P(:)), cellstr(m.Parameters(:)), 1);
+                    start = sprintf("lastRun%d", id);
+                    again = start + " = phasecont.simulate(m, " + val(tr.X0(:).') + ", " ...
+                        + val(tr.TSpan) + ", Params = " + val(pv) ...
+                        + phasecont.app.StudioScript.runOptions(tr, m, plane) + ");";
+                    if cancelled
+                        again = "% " + again;
                     end
-                    L(end+1, 1) = sprintf("%% Branch %d starts at a branch that has no call in this script, so its call is left out.", mine(1)); %#ok<AGROW>
-                    continue
+                    L(end+1, 1) = again; %#ok<AGROW>
+                else
+                    try
+                        start = phasecont.app.StudioScript.startText(call{2}, branches, emitted, filled);
+                    catch err
+                        if err.identifier ~= "phasecont:app:scriptValue"
+                            rethrow(err);
+                        end
+                        L(end+1, 1) = sprintf("%% Branch %d starts at a branch that has no call in this script, so its call is left out.", mine(1)); %#ok<AGROW>
+                        continue
+                    end
                 end
                 args = call(3:end);
                 text = "phasecont.continuation(m, " + start;
