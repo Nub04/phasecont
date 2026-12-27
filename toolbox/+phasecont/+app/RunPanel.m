@@ -2632,6 +2632,87 @@ classdef RunPanel < handle
             end
         end
 
+        function first = firstVisits(obj, br)
+            % For each special point of the equilibrium branch BR the number
+            % of the first one of its name at its place, within SameBranch:
+            % its own number, but for a branch that passes a point again.
+            sp = br.Specials;
+            first = (1:numel(sp)).';
+            if br.Type ~= "EP" || numel(sp) < 2
+                return
+            end
+            label = reshape(string({sp.Label}), [], 1);
+            p = arrayfun(@(s) s.P(br.FreeIndex), sp(:));
+            U = reshape([sp.U], [], numel(sp)).';
+            long = 1;
+            plane = obj.Studio.Plane;
+            if ~isempty(plane) && isvalid(plane)
+                long = arrayfun(@(v) 1e12 * plane.roundingOf(v), reshape(obj.Model.Variables, 1, []));
+            end
+            for k = 2:numel(sp)
+                j = find(first(1:k-1) == (1:k-1).' & label(1:k-1) == label(k) ...
+                    & abs(p(1:k-1) - p(k)) <= obj.SameBranch * max(1, abs(p(k))));
+                near = abs(U(j, :) - U(k, :)) ...
+                    <= obj.SameBranch * max(max(abs(U(j, :)), abs(U(k, :))), long);
+                hit = find(all(near, 2), 1);
+                if ~isempty(hit)
+                    first(k) = j(hit);
+                end
+            end
+        end
+
+        function tf = closedLoop(obj, br)
+            % Whether the equilibrium branch BR went round a closed curve:
+            % it passed a special point of its own, or its start, again, after
+            % its parameter turned back twice or more in between.
+            tf = false;
+            N = size(br.U, 1);
+            if br.Type ~= "EP" || N < 4
+                return
+            end
+            a = br.Alpha(:, 1);
+            sp = br.Specials;
+            first = obj.firstVisits(br);
+            for k = find(first ~= (1:numel(first)).').'
+                i = min(max(sp(first(k)).Index, 1), N);
+                j = min(max(sp(k).Index, 1), N);
+                % Two branches cross at a BP: there the direction must be
+                % the same as well.
+                if turnsBack(a(i:j)) >= 2 && (sp(k).Label ~= "BP" || sameWay(br, i, j))
+                    tf = true;
+                    return
+                end
+            end
+            % A curve with no special point, as with Detect = [] under More.
+            d = a - a(1);
+            u0 = br.U(1, :).';
+            p = br.P;
+            p(br.FreeIndex) = a(1);
+            more = cell(1, 0);
+            if obj.Model.IsMap && br.Iterate > 1
+                more = {"Iterate", br.Iterate};
+            end
+            for i = reshape(find(d(2:end-1) .* d(3:end) <= 0), 1, []) + 1
+                if turnsBack(a(1:i)) < 2 || d(i + 1) == d(i)
+                    continue
+                end
+                step = br.U(i + 1, :).' - br.U(i, :).';
+                x = br.U(i, :).' + d(i) / (d(i) - d(i + 1)) * step;
+                if norm(x - u0) > norm(step) && ~obj.sameState(x, u0)
+                    continue
+                end
+                try
+                    found = phasecont.equilibrium(obj.Model, x, "Params", p, more{:});
+                    x = found.U(:);
+                catch
+                end
+                if obj.sameState(x, u0) && sameWay(br, 1, i)
+                    tf = true;
+                    return
+                end
+            end
+        end
+
         function tf = sameState(obj, x, u)
             % Equal within SameBranch of the larger of the two values and of
             % the length of the axis of the variable.
@@ -2662,6 +2743,7 @@ classdef RunPanel < handle
             advice = strings(1, 0);
             warnings = strings(0, 1);
             limit = 0;
+            loops = 0;
             points = 0;
             for k = mine
                 br = obj.Branches{k};
@@ -2670,7 +2752,13 @@ classdef RunPanel < handle
                 end
                 [advice(end+1), held] = stopAdvice(br); %#ok<AGROW>
                 warnings = [warnings; br.Warnings(~ismember(br.Warnings(:), held))]; %#ok<AGROW>
-                limit = limit + (br.Stop == "MaxSteps");
+                if br.Stop == "MaxSteps"
+                    if obj.closedLoop(br)
+                        loops = loops + 1;
+                    else
+                        limit = limit + 1;
+                    end
+                end
                 points = points + size(br.Alpha, 1);
             end
             text = "Diagram: followed " + counted(c.Followed, one, many) + " in " + press.Free;
@@ -2725,6 +2813,10 @@ classdef RunPanel < handle
             end
             if ~isempty(press.Failed)
                 text = text + " A run failed, " + strjoin(press.Failed, "; ");
+            end
+            if loops > 0
+                text = text + " " + counted(loops, "branch is a closed loop and is complete", ...
+                    "branches are closed loops and are complete") + ".";
             end
             if limit > 0
                 text = text + " " + counted(limit, "branch", "branches") ...
@@ -3990,7 +4082,15 @@ classdef RunPanel < handle
                     kind = " curve in ";
                 end
                 what = br(k).Type + kind + strjoin(br(k).Free, ", ");
-                if br(k).Stop == "MaxSteps"
+                if br(k).Stop == "MaxSteps" && obj.closedLoop(br(k))
+                    once = obj.firstVisits(br(k)) == (1:numel(br(k).Specials)).';
+                    if ~isempty(labels)
+                        spec = strjoin(labels(once), " ");
+                    end
+                    parts(end+1) = sprintf("%s: %s, %s, a closed loop that came back " ...
+                        + "to its start, so it is complete", what, ...
+                        counted(size(br(k).Alpha, 1), "point", "points"), spec); %#ok<AGROW>
+                elseif br(k).Stop == "MaxSteps"
                     hint = "set From and To to limit the range, or raise Steps to go further";
                     if bounded
                         hint = "raise Steps to go further";
@@ -4551,7 +4651,9 @@ classdef RunPanel < handle
                 ry = 1;
             end
             for d = obj.Drawn
-                obj.drawSpecials(obj.Branches{d.Index}.Specials, d.SX, d.SY, rx, ry);
+                br = obj.Branches{d.Index};
+                once = obj.firstVisits(br) == (1:numel(br.Specials)).';
+                obj.drawSpecials(br.Specials(once), d.SX(once), d.SY(once), rx, ry);
             end
             obj.drawSeedMark();
             if drawn > 0
@@ -5018,7 +5120,9 @@ classdef RunPanel < handle
             end
             rx = max(x) - min(x);
             ry = max([hi; lo(~isnan(lo))]) - min([hi; lo(~isnan(lo))]);
-            obj.drawSpecials(sp, px, py, rx, ry);
+            % A point that a closed loop passes again has one ring.
+            once = obj.firstVisits(br) == (1:numel(sp)).';
+            obj.drawSpecials(sp(once), px(once), py(once), rx, ry);
             if ~isempty(obj.Marks)
                 obj.drawMarks(k, br, color);
             end
@@ -5781,6 +5885,25 @@ for piece = phasecont.internal.stabilityPieces(x, y, stable, sp, mx, my).'
     % data the clicks use stay complete.
     phasecont.internal.drawThin(h(end), piece.X, piece.Y, piece.Rows);
 end
+end
+
+function n = turnsBack(a)
+% How often the values A of a parameter along a branch turn back.
+step = sign(diff(a(:)));
+step = step(step ~= 0);
+n = nnz(diff(step));
+end
+
+function tf = sameWay(br, i, j)
+% Whether the branch BR runs the same way at its rows I and J: its directions
+% there, each axis in the range of the branch, differ by less than 26 degrees.
+X = [br.U, br.Alpha(:, 1)];
+long = max(X, [], 1) - min(X, [], 1);
+long(~(long > 0)) = 1;
+N = size(X, 1);
+a = (X(min(i + 1, N), :) - X(max(i - 1, 1), :)) ./ long;
+b = (X(min(j + 1, N), :) - X(max(j - 1, 1), :)) ./ long;
+tf = sum(a .* b) > 0.9 * norm(a) * norm(b);
 end
 
 function tf = sameStart(a, b)
