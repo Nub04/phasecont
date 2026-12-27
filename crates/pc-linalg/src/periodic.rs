@@ -40,10 +40,11 @@ const STALLED_AFTER: usize = 2 * EXCEPTIONAL_EVERY;
 /// Balancing is applied where its scales differ by this many powers of 2 or more.
 const UNBALANCED: i32 = 8;
 
-/// Sweeps over the indices at most. Algorithm 2 ends by itself, after a few hundred sweeps on
-/// most matrices and about 22,000 on a chain of 400 states graded by 1e100 a step, the most
-/// that was met. Near the small end of the range of `f64`, where an entry and its sums are
-/// rounded, its steps can repeat for ever: no matrix is scaled then.
+/// Sweeps over the indices at most. Algorithm 2 ends by itself, mostly after a few hundred
+/// sweeps. Long chains of states graded very steeply need more: about 40,000 for 400 states
+/// graded by 1e300 a step, and past this limit from about 800 states graded by 1e250 a step.
+/// Near the small end of the range of `f64`, where an entry and its sums are rounded, its
+/// steps can repeat for ever. No matrix is scaled at the limit.
 const SWEEPS: usize = 100_000;
 
 /// Scales every factor of `a` by one diagonal D of powers of 2, to `D^-1 F D`, so that the
