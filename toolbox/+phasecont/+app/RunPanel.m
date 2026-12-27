@@ -3419,6 +3419,11 @@ classdef RunPanel < handle
             end
             ui.FromRun.Tooltip = char(why);
             ui.Export.Enable = flag(~isempty(obj.Branches));
+            if isempty(obj.Branches)
+                ui.Export.Tooltip = 'There is no branch yet: press Start or Diagram first';
+            else
+                ui.Export.Tooltip = 'The branches of the diagram as numbers, to a CSV file or the workspace';
+            end
             picked = obj.PickedBranch >= 1 && obj.PickedBranch <= numel(obj.Branches);
             ui.Delete.Enable = flag(picked);
             tip = "Click a point of a branch in the diagram first";

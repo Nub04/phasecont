@@ -63,6 +63,17 @@ classdef EaseExportTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(testCase.one(st, "pc-diagram-export").Enable), "off");
             testCase.branches(st);
             testCase.verifyEqual(string(testCase.one(st, "pc-diagram-export").Enable), "on");
+            d = testCase.one(st, "pc-diagram-export");
+            testCase.verifySubstring(string(d.Tooltip), "as numbers");
+            st.Runner.clearDiagram();
+            testCase.verifySubstring(string(d.Tooltip), "press Start or Diagram first");
+            tabs = testCase.one(st, "pc-plane-tabs");
+            new = tabs.Children(string({tabs.Children.Title}) == "Time");
+            tabs.SelectedTab = new;
+            tabs.SelectionChangedFcn(tabs, struct("NewValue", new, "OldValue", new));
+            t = testCase.one(st, "pc-time-export");
+            testCase.verifyEqual(string(t.Enable), "off");
+            testCase.verifySubstring(string(t.Tooltip), "click in the plot");
         end
 
         function everyBranchGoesIntoOneCsvFile(testCase)

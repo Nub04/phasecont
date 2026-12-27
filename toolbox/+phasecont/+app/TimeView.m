@@ -190,6 +190,11 @@ classdef TimeView < handle
             % style which variable.
             several = numel(runs) > 1;
             obj.Ui.Export.Enable = matlab.lang.OnOffSwitchState(~isempty(runs));
+            if isempty(runs)
+                obj.Ui.Export.Tooltip = 'There is no run yet: click in the plot of the plane first';
+            else
+                obj.Ui.Export.Tooltip = 'The runs as numbers, to a CSV file or the workspace';
+            end
             extra = strings(1, 0);
             if ~isempty(fit) && any(ismember(vars(at), fit.Observe))
                 extra = ["fit" "data"];
