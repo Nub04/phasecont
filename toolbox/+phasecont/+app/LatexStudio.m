@@ -878,8 +878,8 @@ classdef LatexStudio < handle
             bar.Layout.Row = 1;
             uibutton(bar, Text = "New", ...
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.newAsked()));
-            uibutton(bar, Text = "Open", ButtonPushedFcn = @(~, ~) app.onOpen());
-            uibutton(bar, Text = "Save", ButtonPushedFcn = @(~, ~) app.onSave());
+            uibutton(bar, Text = "Open", Tag = "pc-latex-open", ButtonPushedFcn = @(~, ~) app.onOpen());
+            uibutton(bar, Text = "Save", Tag = "pc-latex-save", ButtonPushedFcn = @(~, ~) app.onSave());
             uilabel(bar, Text = "Digits", HorizontalAlignment = "right");
             ui.Digits = uieditfield(bar, "text", Value = '');
             ui.Branch = uidropdown(bar, Items = {'(no Branch in the workspace)'}, ...

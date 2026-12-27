@@ -96,6 +96,24 @@ classdef Studio < handle
     % buttons ask first. A hidden window, a script and a batch run are not
     % asked, and delete and the methods never ask.
     %
+    % Keys and mouse
+    %   Ctrl+S       Save session; on the LaTeX tab, Save of that tab
+    %   Ctrl+O       Open; on the LaTeX tab, Open of that tab
+    %   Ctrl+Enter   Check
+    %   F5           Run, from the start values
+    %   F8           remove the last run
+    %   Shift+F8     bring back what F8 or Clear removed
+    % On a Mac, Cmd takes the place of Ctrl. A key acts as a click on its
+    % button, after it has taken what is typed into a box, and says why when
+    % it cannot work. A dialog or a pop-out figure does not take these keys.
+    %   Phase plane  a click starts a run (or what Click mode says), the
+    %                wheel zooms, a drag with the right or middle button, or
+    %                with Shift or Ctrl held, moves the window; in 3D a drag
+    %                turns the view
+    %   Diagram      a click picks a point, the wheel zooms, a drag with the
+    %                right or middle button moves it, a double click shows
+    %                all of it
+    %
     % Methods: openModel, openSession, saveSession, show, setTheme,
     % setStatus, applyLayout, scriptText, copyScript, exportLatex,
     % replaySession, exportLatexTo, delete. The window
@@ -1670,6 +1688,160 @@ classdef Studio < handle
         end
     end
 
+    properties (Access = private, Transient)
+        % True while the action of a key goes, so a second press waits.
+        Keying (1,1) logical = false
+    end
+
+    methods (Hidden)
+        function onKey(app, ev)
+            % The keys of the window (Keys and mouse in the class help). EV
+            % has Key and Modifier, as the event of WindowKeyPressFcn has.
+            % A key acts as a click on its button: what is typed into a box
+            % is taken first. A key that cannot work now says why.
+            key = lower(string(ev.Key));
+            held = lower(string(ev.Modifier));
+            ctrl = any(held == "control" | held == "command");
+            shift = any(held == "shift");
+            if any(held == "alt")
+                return
+            end
+            if ctrl && ~shift && any(key == ["s" "o" "return"])
+                what = key;
+            elseif ~ctrl && ~shift && key == "f5"
+                what = "f5";
+            elseif ~ctrl && key == "f8"
+                what = "f8";
+                if shift
+                    what = "shift+f8";
+                end
+            else
+                return
+            end
+            if app.Keying || app.Asking || isempty(app.Figure) || ~isvalid(app.Figure)
+                return
+            end
+            app.Keying = true;
+            done = onCleanup(@() app.keyDone());
+            try
+                app.actKey(what);
+            catch err
+                if isvalid(app) && ~isempty(app.Figure) && isvalid(app.Figure)
+                    app.sayError(err);
+                end
+            end
+        end
+    end
+
+    methods (Access = private)
+        function keyDone(app)
+            if isvalid(app)
+                app.Keying = false;
+            end
+        end
+
+        function actKey(app, what)
+            names = struct("s", "Ctrl+S", "o", "Ctrl+O", "return", "Ctrl+Enter", ...
+                "f5", "F5");
+            if app.Busy
+                app.setStatus("A run is going, so the key does nothing. Wait for it " ...
+                    + "to end, or press Cancel.");
+                return
+            end
+            plane = app.Plane;
+            if ~isempty(plane) && ~isvalid(plane)
+                plane = [];
+            end
+            if any(what == ["f8" "shift+f8"])
+                if isempty(plane)
+                    app.setStatus("There is no phase plane yet. Open a model first.");
+                elseif what == "f8"
+                    plane.removeLastRun();
+                else
+                    plane.restoreRemovedRuns();
+                end
+                return
+            end
+            app.takeTyped();
+            if ~isvalid(app) || isempty(app.Figure) || ~isvalid(app.Figure) ...
+                    || app.Asking || app.Busy
+                return
+            end
+            latex = app.Ui.ViewTabs.SelectedTab == app.Panels.LaTeX;
+            name = names.(what);
+            none = "";
+            switch what
+                case "s"
+                    if latex
+                        b = findall(app.Panels.LaTeX, "Tag", "pc-latex-save");
+                    else
+                        b = app.Ui.SaveSession;
+                        none = "there is nothing to save yet. Open a model first.";
+                    end
+                case "o"
+                    if latex
+                        b = findall(app.Panels.LaTeX, "Tag", "pc-latex-open");
+                    else
+                        b = app.Ui.OpenSession;
+                        none = "this window cannot open a file.";
+                    end
+                case "return"
+                    b = findall(app.Panels.Model, "Tag", "pc-editor-check");
+                    none = "this window has no model editor, so there is nothing to check.";
+                    if latex
+                        b = gobjects(0);
+                        none = "Check is on the Workspace tab.";
+                    end
+                case "f5"
+                    b = findall(app.Panels.Plane, "Tag", "pc-run-initial");
+                    none = "there is nothing to run yet. Open a model first.";
+                    if ~isempty(b) && string(b(1).Tooltip) ~= "" && app.Model.IsDelay
+                        none = string(b(1).Tooltip);
+                    end
+                    if latex
+                        b = gobjects(0);
+                        none = "Run is on the Workspace tab.";
+                    end
+            end
+            if isempty(b) || ~isvalid(b(1)) || b(1).Enable == "off"
+                if none == ""
+                    none = "this cannot work now.";
+                end
+                app.setStatus(name + ": " + none);
+                return
+            end
+            press = b(1).ButtonPushedFcn;
+            press(b(1), []);
+        end
+
+        function takeTyped(app)
+            % A box takes what is typed into it when the keyboard leaves it,
+            % and a key of the window comes before that. So the keyboard goes
+            % to the Theme list for the time the text needs, about 0.2 s, and
+            % then back. (The plot and a label cannot take the keyboard.) A
+            % hidden window holds nothing that was typed.
+            fig = app.Figure;
+            if string(fig.Visible) ~= "on"
+                return
+            end
+            box = fig.CurrentObject;
+            if isempty(box) || ~isvalid(box) || isa(box, "matlab.ui.control.Label") ...
+                    || isa(box, "matlab.ui.control.UIAxes") ...
+                    || ~startsWith(string(class(box)), "matlab.ui.control.")
+                return
+            end
+            before = held(box);
+            focus(app.Ui.ThemeBox);
+            wait = tic;
+            while toc(wait) < 0.5 && isvalid(app) && isvalid(box) && isequaln(held(box), before)
+                pause(0.02);
+            end
+            if isvalid(app) && isvalid(box) && box.Visible == "on" && box.Enable == "on"
+                focus(box);
+            end
+        end
+    end
+
     methods (Static, Hidden)
         function savedPicture(fig)
             % A window read from a .fig file has no live app behind it.
@@ -1947,9 +2119,9 @@ classdef Studio < handle
             end
             if ~isempty(app.Editor) && app.planeAutoOpens()
                 app.Ui.OpenSession.Tooltip = ['Open a session file, or a model file ' ...
-                    '(.ode, .xml, .sbml, .m)'];
+                    '(.ode, .xml, .sbml, .m). Key: Ctrl+O.'];
             elseif app.planeAutoOpens()
-                app.Ui.OpenSession.Tooltip = 'Open a session file (runs and branches)';
+                app.Ui.OpenSession.Tooltip = 'Open a session file (runs and branches). Key: Ctrl+O.';
             end
             live = ~isempty(app.Plane) && isvalid(app.Plane);
             app.Ui.OpenSession.Enable = matlab.lang.OnOffSwitchState(app.planeAutoOpens());
@@ -1961,9 +2133,9 @@ classdef Studio < handle
 
         function onOpenSession(app)
             if isempty(app.Editor)
-                [f, d] = uigetfile("*.json", "Open session");
+                [f, d] = app.GetFile("*.json", "Open session");
             else
-                [f, d] = uigetfile({'*.json;*.ode;*.xml;*.sbml;*.m', ...
+                [f, d] = app.GetFile({'*.json;*.ode;*.xml;*.sbml;*.m', ...
                     'Sessions and models (*.json, *.ode, *.xml, *.sbml, *.m)'}, ...
                     'Open session or model');
             end
@@ -2049,7 +2221,7 @@ classdef Studio < handle
             if app.modelGone()
                 return
             end
-            [f, d] = uiputfile("*.json", "Save session", "session.pcsession.json");
+            [f, d] = app.PutFile("*.json", "Save session", "session.pcsession.json");
             figure(app.Figure);
             if isequal(f, 0)
                 return
@@ -2211,6 +2383,7 @@ classdef Studio < handle
             fig.CloseRequestFcn = @(src, ~) app.onClose(src);
             fig.AutoResizeChildren = "off";
             fig.SizeChangedFcn = @(~, ~) app.applyLayout();
+            fig.WindowKeyPressFcn = @(~, ev) app.onKey(ev);
             app.Figure = fig;
             app.AutoTheme = string(fig.Theme.BaseColorStyle);
             if isprop(fig, "ThemeChangedFcn")
@@ -2270,8 +2443,8 @@ classdef Studio < handle
             bar.ColumnWidth = {80, 120, 80, 110, 120, 170, "1x", 60, 110};
             bar.Padding = [0 0 0 0];
             app.Ui.Bar = bar;
-            tips = ["Open a session file (runs and branches)" ...
-                "Save the runs of the plane and the branches of the diagram as a session" ...
+            tips = ["Open a session file (runs and branches). Key: Ctrl+O." ...
+                "Save the runs of the plane and the branches of the diagram as a session. Key: Ctrl+S." ...
                 "Run the runs of a session file again and compare" "Export the diagram as LaTeX" ...
                 "Copy MATLAB code that repeats the plane runs and the branches of the diagram"];
             names = ["Open" "Save session" "Replay" "Export LaTeX" "Copy as script"];
@@ -2902,4 +3075,17 @@ if numel(bytes) >= 3 && isequal(bytes(1:3), uint8([239 187 191]))
 end
 at = find(~ismember(bytes, uint8([9 10 13 32])), 1);
 tf = ~isempty(at) && bytes(at) ~= uint8('{');
+end
+
+function v = held(box)
+% What a box holds, or [] for a thing that holds nothing.
+v = [];
+if isempty(box) || ~isvalid(box)
+    return
+end
+if isprop(box, "Value")
+    v = box.Value;
+elseif isprop(box, "Data")
+    v = box.Data;
+end
 end

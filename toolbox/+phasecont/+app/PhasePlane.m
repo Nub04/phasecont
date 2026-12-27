@@ -1295,6 +1295,7 @@ classdef PhasePlane < handle
             % CLEAR(APP) removes every item the app holds.
             count = numel(app.Items);
             app.Generation = app.Generation + 1;
+            app.stashRuns(1:numel(app.Items));
             app.Items = cell(1, 0);
             app.OpeningRuns = cell(1, 0);
             app.Marks = bitand(app.Marks, bitcmp(bitor(app.PendingBit, app.DroppedBit)));
@@ -1509,6 +1510,112 @@ classdef PhasePlane < handle
             if app.OwnsModel && ~isempty(app.Model) && isvalid(app.Model)
                 delete(app.Model);
             end
+        end
+    end
+
+    properties (Constant, Access = private)
+        % Removals that restoreRemovedRuns can still take back.
+        MostRemovals = 20
+    end
+
+    properties (Access = private, Transient)
+        % What clear and removeLastRun took away, the last removal last.
+        Removed (1,:) cell = cell(1, 0)
+    end
+
+    methods (Hidden)
+        function removeLastRun(app)
+            % Remove the last run; with the run goes the one of the other
+            % time direction from the same start. restoreRemovedRuns brings
+            % it back. Equilibria stay.
+            app.requireStudioIdle();
+            isRun = @(c) isa(c, "phasecont.Trajectory");
+            k = find(cellfun(isRun, app.Items), 1, "last");
+            if isempty(k)
+                app.setStatus("There is no run to remove.");
+                return
+            end
+            last = app.Items{k};
+            take = k;
+            if k > 1 && isRun(app.Items{k-1}) && isequaln(app.Items{k-1}.X0, last.X0) ...
+                    && diff(app.Items{k-1}.TSpan) * diff(last.TSpan) < 0
+                take = [k-1 k];
+            end
+            from = app.coordText(last.X0, "%.4g");
+            app.stashRuns(take);
+            app.Items(take) = [];
+            app.Generation = app.Generation + 1;
+            app.redrawItems();
+            note = app.tellPanels("values");
+            app.setStatus("Removed the last run, from " + from ...
+                + ". Shift+F8 brings it back." + note);
+        end
+
+        function restoreRemovedRuns(app)
+            % Put back what the last clear or removeLastRun took away, with
+            % its colors. Nothing is computed again, so it is only put back
+            % while the model, the parameters and the slice values are those
+            % it was made with.
+            app.requireStudioIdle();
+            if isempty(app.Removed)
+                app.setStatus("There is nothing to bring back.");
+                return
+            end
+            b = app.Removed{end};
+            if ~(isvalid(b.Model) && b.Model == app.Model)
+                app.Removed = cell(1, 0);
+                app.setStatus("Nothing is brought back: what was removed is of another model.");
+                return
+            end
+            if ~(isequal(b.Params, app.Params) && isequaln(b.Slice, app.Slice))
+                app.setStatus("Nothing is brought back: what was removed was made with " ...
+                    + "other parameter or slice values. Set them again first.");
+                return
+            end
+            app.Removed(end) = [];
+            for k = 1:numel(b.Items)
+                it = b.Items{k};
+                if b.Slots(k) > 0 && isempty(runAt(app.ColorRuns, it))
+                    app.ColorRuns{end+1} = it;
+                    app.ColorSlots(end+1) = b.Slots(k);
+                end
+            end
+            app.Items = [app.Items, b.Items];
+            app.OpeningRuns = [app.OpeningRuns, b.Opening];
+            app.InitialRuns = [app.InitialRuns, b.Initial];
+            app.Generation = app.Generation + 1;
+            app.redrawItems();
+            note = app.tellPanels("values");
+            noun = "1 item";
+            if numel(b.Items) > 1
+                noun = numel(b.Items) + " items";
+            end
+            app.setStatus("Brought back " + noun + "." + note);
+        end
+    end
+
+    methods (Access = private)
+        function stashRuns(app, at)
+            % Keep the items AT for restoreRemovedRuns.
+            if isempty(at)
+                return
+            end
+            items = app.Items(at);
+            slots = zeros(1, numel(items));
+            for k = 1:numel(items)
+                i = [];
+                if isa(items{k}, "phasecont.Trajectory")
+                    i = runAt(app.ColorRuns, items{k});
+                end
+                if ~isempty(i)
+                    slots(k) = app.ColorSlots(i);
+                end
+            end
+            listed = @(list) list(cellfun(@(c) ~isempty(runAt(items, c)), list));
+            app.Removed{end+1} = struct("Items", {items}, "Slots", slots, ...
+                "Opening", {listed(app.OpeningRuns)}, "Initial", {listed(app.InitialRuns)}, ...
+                "Model", app.Model, "Params", app.Params, "Slice", app.Slice);
+            app.Removed(1:end - app.MostRemovals) = [];
         end
     end
 
@@ -5982,7 +6089,7 @@ classdef PhasePlane < handle
                 ui.Run.Tooltip = 'A delay model starts runs in the Run tab.';
             else
                 ui.Run.Tooltip = ['Integrate from the start values with T (iterate a map N ' ...
-                    'times). A click in the plot starts from the point you click.'];
+                    'times). A click in the plot starts from the point you click. Key: F5.'];
             end
             ui.FieldBox.Enable = app.View == "ode" && auto && ~m.IsDelay;
             ui.NullBox.Enable = ~app.oneAxis() && auto && app.ZIndex == 0 && ~m.IsDelay;
