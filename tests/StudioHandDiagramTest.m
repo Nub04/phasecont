@@ -135,6 +135,19 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
             testCase.verifyLessThan(ax.YLim(2), 30);
         end
 
+        function aLineOfEquilibriaDoesNotFlattenTheDiagram(testCase)
+            st = testCase.open(testCase.PredPrey);
+            testCase.press(st);
+            ax = testCase.axesOf(st);
+            testCase.verifyGreaterThan(ax.YLim(1), -5);
+            testCase.verifyLessThan(ax.YLim(2), 5);
+            testCase.verifySubstring(st.Status, "a = 0 is a line of equilibria");
+            testCase.verifyFalse(contains(st.Status, "raise Steps"), st.Status);
+            % A center is not unstable: the key says only that it is not stable.
+            key = testCase.one(st, "pc-diagram-key");
+            testCase.verifySubstring(string(key.Text), "dashed not stable");
+        end
+
         function aVerticalCycleBranchIsNotPastTheSliderRange(testCase)
             st = testCase.open(testCase.Vdp);
             testCase.press(st);

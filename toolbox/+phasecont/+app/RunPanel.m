@@ -2844,10 +2844,14 @@ classdef RunPanel < handle
             end
             for said = unique(away, "stable")
                 part = split(said, " ");
-                n = nnz(away == said);
-                text = text + " " + counted(n, "branch runs", "branches run") ...
-                    + " off without bound as " + press.Free + " nears " + part(2) ...
-                    + ", so more Steps would not end " + pronoun(n) + ".";
+                if part(1) == "line"
+                    text = text + " " + obj.lineSentence(press.Free, part(2)) + ".";
+                else
+                    n = nnz(away == said);
+                    text = text + " " + counted(n, "branch runs", "branches run") ...
+                        + " off without bound as " + press.Free + " nears " + part(2) ...
+                        + ", so more Steps would not end " + pronoun(n) + ".";
+                end
             end
             if ~isempty(away)
                 text = text + " Double click the diagram to see all of it.";
@@ -3901,13 +3905,19 @@ classdef RunPanel < handle
 
         function [kind, value] = endless(obj, br, call)
             % Why an equilibrium branch that used up its steps has no end, so
-            % that more steps cannot help: KIND "runs" for one whose states
-            % run off while the parameter stalls, "" otherwise. VALUE is the
-            % text of the parameter value there.
+            % that more steps cannot help: KIND "line" for a branch whose
+            % parameter stays constant, "runs" for one whose states run off
+            % while the parameter stalls, "" otherwise. VALUE is the text of
+            % the parameter value there.
             kind = "";
             value = "";
             n = size(br.Alpha, 1);
             if br.Type ~= "EP" || br.Stop ~= "MaxSteps" || n < 3 || size(br.Alpha, 2) ~= 1
+                return
+            end
+            if obj.constantParameter(br, call)
+                kind = "line";
+                value = compose("%.6g", obj.oneValue(br, call));
                 return
             end
             % The parameter goes one way over the last half, and the state
@@ -3946,6 +3956,17 @@ classdef RunPanel < handle
                 end
                 tf = tf || u(v) < lim(1) || u(v) > lim(2);
             end
+        end
+
+        function text = lineSentence(obj, name, value)
+            % What a branch of one parameter value is: each of its points rests.
+            many = "equilibria";
+            if obj.Model.IsMap
+                many = "fixed points";
+            end
+            text = name + " = " + value + " is a line of " + many ...
+                + ": every point of it rests, so its branch has no end and more Steps " ...
+                + "would not help";
         end
 
         function [Y, Lo] = limitValues(obj)
@@ -4246,8 +4267,11 @@ classdef RunPanel < handle
                 [end_, value] = obj.endless(br(k), call);
                 if end_ ~= ""
                     left = true;
-                    why = "it runs off without bound as " + br(k).Free(1) + " nears " ...
-                        + value + ", so more Steps would not end it";
+                    why = obj.lineSentence(br(k).Free(1), value);
+                    if end_ == "runs"
+                        why = "it runs off without bound as " + br(k).Free(1) + " nears " ...
+                            + value + ", so more Steps would not end it";
+                    end
                     parts(end+1) = sprintf("%s: %s, %s, stopped after %s; %s", what, ...
                         counted(size(br(k).Alpha, 1), "point", "points"), spec, ...
                         counted(size(br(k).Alpha, 1) - 1, "step", "steps"), why); %#ok<AGROW>
@@ -4762,7 +4786,8 @@ classdef RunPanel < handle
             text = "";
             drawn = findobj(ax, "-regexp", "Tag", "^pc-diagram-(stable|unstable)$");
             if obj.View == "branches" && ~isempty(drawn)
-                text = "solid stable, dashed unstable";
+                % A center is not unstable, so the dashes say less.
+                text = "solid stable, dashed not stable";
                 if ~isempty(findobj(drawn, "LineStyle", ":"))
                     text = text + ", dotted: stability not computed";
                 end
