@@ -1050,7 +1050,8 @@ classdef EnsemblePanel < handle
             text = text + obj.droppedText();
             text = text + obj.MoreNote;
             if obj.basins()
-                text = text + obj.basinText();
+                % In front: the line is cut where the window ends.
+                text = strip(obj.basinText()) + " " + text;
             end
             outside = obj.outsideText();
             if outside ~= ""

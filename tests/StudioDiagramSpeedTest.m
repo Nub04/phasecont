@@ -153,6 +153,23 @@ classdef StudioDiagramSpeedTest < matlab.unittest.TestCase
                 + "in one press, and 2 more were left out");
         end
 
+        function theCountsOfABasinsRunAreAtTheFrontOfTheStatusLine(testCase)
+            st = testCase.open("x'=x-x^3" + newline + "y'=-y" + newline + "init x=0.5, y=0.5" ...
+                + newline + "@ xlo=-2, xhi=2, ylo=-2, yhi=2" + newline + "done" + newline);
+            e = st.Ensembler;
+            e.setShow("Basins");
+            e.setGrid(5);
+            e.setT(10);
+            e.start();
+            testCase.assertTrue(e.waitRun(120));
+            testCase.verifyTrue(startsWith(st.Status, "Basins: 20 of 25 starts"), st.Status);
+            testCase.verifySubstring(st.Status, "Ensemble: 25 members");
+            % The status line shows the start of the text, and its tooltip
+            % all of it.
+            label = testCase.one(st, "pc-status");
+            testCase.verifyEqual(string(label.Tooltip), st.Status);
+        end
+
         function aClosedLoopIsSaidToBeCompleteAndItsPointsAreDrawnOnce(testCase)
             st = testCase.open(StudioDiagramSpeedTest.Circle);
             st.Plane.setWindow([-2 2 -1 1]);
