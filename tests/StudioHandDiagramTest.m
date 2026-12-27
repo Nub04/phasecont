@@ -148,6 +148,43 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
             testCase.verifySubstring(string(key.Text), "dashed not stable");
         end
 
+        function aModelOfOneParameterOffersNoCurveOfTwo(testCase)
+            st = testCase.open(testCase.OneParameter);
+            f = @phasecont.app.RunPanel.typesFor;
+            testCase.verifyEmpty(f(st.Plane.Model, "EP", "LP"));
+            testCase.verifyEqual(f(st.Plane.Model, "EP", "H"), "LC");
+            testCase.press(st);
+            r = st.Runner;
+            % The joined mark BP, LP: the first click takes the BP.
+            hit = r.clickDiagram(0, 0);
+            testCase.assertNotEmpty(hit);
+            testCase.verifyEqual(string(hit.Label), "BP", st.Status);
+            testCase.verifyFalse(contains(st.Status, "Free 2"), st.Status);
+            testCase.start(st);
+            testCase.verifyFalse(contains(st.Status, "Free 2"), st.Status);
+            testCase.verifyFalse(contains(st.Status, "run failed"), st.Status);
+            % A second click there is the LP, which starts nothing here.
+            r.clickDiagram(0, 0);
+            testCase.verifySubstring(st.Status, ...
+                "LP point: no run starts from it, as an LP curve needs two parameters and this model has one.");
+        end
+
+        function theStartOfACurveWithOneParameterSaysWhy(testCase)
+            st = testCase.open(testCase.OneParameter);
+            r = st.Runner;
+            st.Plane.selectPoint(1);
+            r.setType("LP");
+            testCase.start(st);
+            testCase.verifySubstring(st.Status, ...
+                "An LP curve needs two parameters, and this model has one.");
+        end
+
+        function theTypeBoxOfOneParameterHasNoCurve(testCase)
+            st = testCase.open(testCase.OneParameter);
+            box = testCase.one(st, "pc-run-type");
+            testCase.verifyEqual(string(box.Items), ["EP" "LC"]);
+        end
+
         function aVerticalCycleBranchIsNotPastTheSliderRange(testCase)
             st = testCase.open(testCase.Vdp);
             testCase.press(st);

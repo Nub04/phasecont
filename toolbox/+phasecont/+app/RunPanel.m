@@ -649,6 +649,11 @@ classdef RunPanel < handle
             curve = phasecont.app.RunPanel.isCurveType(type);
             args = {"Type", char(type)};
             if curve
+                if isscalar(obj.Model.Parameters)
+                    error("phasecont:app:badOption", ...
+                        "%s %s curve needs two parameters, and this model has one.", ...
+                        article(type), type);
+                end
                 if obj.Free2 == ""
                     error("phasecont:app:badOption", ...
                         "%s %s curve needs two free parameters. Pick the second one in Free 2.", ...
@@ -1843,6 +1848,7 @@ classdef RunPanel < handle
                         types = "NS";
                     end
             end
+            types = canGo(m, types);
         end
 
         function out = groupWarnings(list)
@@ -2137,7 +2143,7 @@ classdef RunPanel < handle
             % Offer TYPES in the Type box (all the types of the model when
             % TYPES is empty). The current type stays when it is among them.
             if isempty(types)
-                types = phasecont.app.RunPanel.typesOf(obj.Model);
+                types = defaultTypes(obj.Model);
             end
             obj.Offered = types(:).';
             obj.Ui.Type.Items = cellstr(obj.Offered);
@@ -3382,7 +3388,7 @@ classdef RunPanel < handle
             ui.Use.Layout.Row = 1;
             ui.Use.Layout.Column = [5 6];
             lbl(g, 2, 1, "Type");
-            types = cellstr(phasecont.app.RunPanel.typesOf(obj.Model));
+            types = cellstr(defaultTypes(obj.Model));
             ui.Type = uidropdown(g, Items = types, Value = 'EP', Tag = "pc-run-type", ...
                 Tooltip = "EP: branch of equilibria. LC: cycles from an H point. LP, H, LPC, PD, NS, HOM: curves in two parameters", ...
                 ValueChangedFcn = @(s, ~) obj.guard(@() obj.setType(string(s.Value))));
@@ -3510,7 +3516,7 @@ classdef RunPanel < handle
                 h.Layout.Column = h.Layout.Column + 2;
             end
             obj.Ui = ui;
-            obj.Offered = phasecont.app.RunPanel.typesOf(obj.Model);
+            obj.Offered = defaultTypes(obj.Model);
 
             function lbl(parent, row, col, text)
                 l = uilabel(parent, Text = char(text), HorizontalAlignment = "right");
@@ -5614,6 +5620,14 @@ classdef RunPanel < handle
             [names, order] = sort(names);
             list = list(order);
             i = find(names == hit.Label, 1);
+            if isscalar(obj.Model.Parameters)
+                % The first click takes a point that a run starts from.
+                can = find(cellfun(@(h) ~isempty(phasecont.app.RunPanel.typesFor( ...
+                    obj.Model, obj.Branches{h.Branch}.Type, h.Label)), list), 1);
+                if ~isempty(can)
+                    i = can;
+                end
+            end
             for k = 1:numel(list)
                 if isequal(obj.LastPick, [list{k}.Branch, list{k}.Special])
                     i = mod(k, numel(list)) + 1;
@@ -5731,10 +5745,6 @@ classdef RunPanel < handle
                 msg = msg + " " + obj.cycleFacts(br, hit.Index, orbit);
             end
             types = phasecont.app.RunPanel.typesFor(obj.Model, br.Type, label);
-            if ~special && br.Type == "LC" && numel(obj.Model.Parameters) < 2
-                % A HOM curve needs two parameters: the point starts nothing.
-                types = strings(1, 0);
-            end
             call = cell(1, 0);
             if hit.Branch <= numel(obj.BranchCalls)
                 call = obj.BranchCalls{hit.Branch};
@@ -5810,7 +5820,12 @@ classdef RunPanel < handle
                             + "the other branch, set " + br.Free + " a little above or below this " ...
                             + "value, type a State near that branch and press Start.";
                     else
-                        msg = msg + " " + label + " point: no run starts from it.";
+                        why = "";
+                        if isscalar(obj.Model.Parameters) && phasecont.app.RunPanel.isCurveType(label)
+                            why = ", as " + lower(article(label)) + " " + label ...
+                                + " curve needs two parameters and this model has one";
+                        end
+                        msg = msg + " " + label + " point: no run starts from it" + why + ".";
                     end
                     % Such a point changes nothing of what was picked.
                     obj.noteParams();
@@ -6585,6 +6600,20 @@ text = sprintf("%d %s", n, many);
 if n == 1
     text = "1 " + one;
 end
+end
+
+function types = canGo(m, types)
+% TYPES without the curve types when the model M has one parameter: a curve
+% needs two.
+if numel(m.Parameters) < 2
+    curve = arrayfun(@phasecont.app.RunPanel.isCurveType, types);
+    types = types(~curve);
+end
+end
+
+function types = defaultTypes(m)
+% What the Type box offers without a labeled point.
+types = canGo(m, phasecont.app.RunPanel.typesOf(m));
 end
 
 function word = pronoun(n)
