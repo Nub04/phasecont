@@ -184,6 +184,11 @@ classdef TimeView < handle
                 h = obj.drawField(ax.XLim, ax.YLim);
                 uistack(h, "bottom");
             end
+            lines = findobj(ax, "Tag", "pc-time-equilibrium");
+            if ~isempty(lines)
+                delete(lines);
+                obj.drawEquilibria();
+            end
         end
 
         function [xr, yr] = fieldRange(obj, runs)
@@ -330,8 +335,8 @@ classdef TimeView < handle
             % A line at each marked equilibrium (fixed point) of a
             % one-variable model, solid when it is stable and dashed when it
             % is not, as the plane marks them.
-            [values, stable] = obj.Plane.lineEquilibria();
             ax = obj.Ui.Axes;
+            [values, stable] = obj.Plane.lineEquilibria(ax.YLim);
             styles = ["--" "-"];
             words = ["unstable" "stable"];
             for k = 1:numel(values)
@@ -594,7 +599,6 @@ classdef TimeView < handle
                     end
                 end
             end
-            obj.drawEquilibria();
             obj.Stopped = 0;
             limits = obj.cutLimits(runs, Y, at);
             if ~isempty(limits)
@@ -605,6 +609,8 @@ classdef TimeView < handle
                 ax.XLim = xr;
                 ax.YLim = yr;
             end
+            % After the limits are set: the lines are searched in them.
+            obj.drawEquilibria();
             obj.Stopped = stopped;
             obj.Ends = ends;
             obj.Cut = ~isempty(limits);

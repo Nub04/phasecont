@@ -8851,10 +8851,13 @@ classdef PhasePlane < handle
             app.redrawItems();
         end
 
-        function [values, stable] = lineEquilibria(app)
+        function [values, stable] = lineEquilibria(app, range)
             % The values of the marked equilibria (fixed points) of a
             % one-variable model and which of them are stable, for the Time
-            % tab. None when they are not isolated points.
+            % tab. None when they are not isolated points. RANGE is what the
+            % time plot shows: where it reaches past the window of the plane
+            % it is searched too, unless a knob is moved or "Find
+            % equilibria" is off.
             values = zeros(1, 0);
             stable = false(1, 0);
             if ~any(app.View == ["line" "cobweb"]) || ~app.Model.Autonomous ...
@@ -8862,7 +8865,17 @@ classdef PhasePlane < handle
                 return
             end
             clicked = app.Items(cellfun(@(c) isa(c, "phasecont.Point"), app.Items));
-            for c = [num2cell(app.AutoEquilibria), clicked]
+            more = {};
+            if nargin > 1 && app.EquilibriaOn && ~app.knobHeld() ...
+                    && (range(1) < app.Window(1) || range(2) > app.Window(2))
+                try
+                    more = num2cell(app.searchBox([range 0 1], [0 0]));
+                catch
+                    % A range the model cannot be evaluated on: the marked
+                    % ones stay.
+                end
+            end
+            for c = [num2cell(app.AutoEquilibria), clicked, more(:).']
                 pt = c{1};
                 yes = app.stableOf(pt);
                 if isempty(yes) || any(abs(values - pt.U(1)) <= 1e4 * app.roundingLevel())

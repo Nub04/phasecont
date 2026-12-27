@@ -149,6 +149,20 @@ classdef EaseTimeTest < matlab.unittest.TestCase
             testCase.verifyEqual(h.Value, 1, AbsTol = 1e-8);
         end
 
+        function theLinesReachAsFarAsThePlot(testCase)
+            % The run goes to x = 2, which is outside the window of the plane.
+            [st, p] = testCase.open("x'=x*(1-x/2)" + newline + "init x=3" + newline ...
+                + "@ total=8" + newline + "done" + newline);
+            p.setWindow([-1 1 -1 1]);
+            p.addTrajectory(3, 0);
+            testCase.showTime(st);
+            h = findobj(st.Figure, "Tag", "pc-time-equilibrium");
+            testCase.assertNumElements(h, 2);
+            testCase.verifyEqual(sort(arrayfun(@(l) l.Value, h)).', [0 2], AbsTol = 1e-8);
+            top = h(arrayfun(@(l) l.Value, h) > 1);
+            testCase.verifyEqual(string(top.LineStyle), "-");
+        end
+
         function twoVariablesShowNoEquilibriumLine(testCase)
             [st, p] = testCase.open(testCase.Center);
             p.addTrajectory(1, 0);
