@@ -48,6 +48,7 @@ classdef StudioScriptTest < matlab.unittest.TestCase
         function out = runScript(testCase, txt)
             % Runs the text in a workspace of its own and returns the
             % variables it made.
+            testCase.applyFixture(fixtures.HiddenFigures);
             out = StudioScriptTest.evalText(txt);
             m = out.m;
             testCase.addTeardown(@() delete(m));

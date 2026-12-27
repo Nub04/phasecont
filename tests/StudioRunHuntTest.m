@@ -129,6 +129,7 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
             testCase.assertNumElements(r.Branches, 5, st.Status);
             testCase.verifyGreaterThan(max(abs(r.Branches{5}.U(:, 2))), 0.5, st.Status);
             txt = phasecont.app.StudioScript.text(st);
+            testCase.applyFixture(fixtures.HiddenFigures);
             out = StudioRunHuntTest.evalScript(char(txt));
             for k = 1:5
                 testCase.verifyTrue(isequaln(out.branches{k}.Alpha, r.Branches{k}.Alpha) ...

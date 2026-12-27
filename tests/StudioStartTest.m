@@ -647,6 +647,7 @@ classdef StudioStartTest < matlab.unittest.TestCase
             testCase.verifyEqual(st2.Plane.Items{1}.X, p.Items{1}.X);
             testCase.verifyEqual(testCase.count(st2.Plane, "pc-line-graph"), 1);
             testCase.verifyEqual(testCase.count(st2.Plane, "pc-trajectory"), 1);
+            testCase.applyFixture(fixtures.HiddenFigures);
             out = evalScript(st.scriptText());
             testCase.verifyEqual(out.trajectories{1}.X, p.Items{1}.X);
             testCase.verifyEqual(out.equilibria{1}.U, 1, AbsTol = 1e-10);

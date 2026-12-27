@@ -587,6 +587,7 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             testCase.verifySubstring(txt, "plot(branches{1})");
             testCase.verifySubstring(txt, "plot(trajectories{k}");
             before = findall(groot, "Type", "figure");
+            testCase.applyFixture(fixtures.HiddenFigures);
             out = StudioHuntTest.evalScript(txt);
             made = setdiff(findall(groot, "Type", "figure"), before);
             testCase.addTeardown(@() delete(made(isvalid(made))));

@@ -573,6 +573,7 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
             txt = st2.scriptText();
             testCase.verifySubstring(txt, "branches{3} = phasecont.continuation(m, branches{2}");
             testCase.assertTrue(contains(txt, "branches{3} = phasecont.continuation"));
+            testCase.applyFixture(fixtures.HiddenFigures);
             out = StudioScriptTest.evalText(txt);
             testCase.addTeardown(@() delete(out.m));
             testCase.verifyEqual(out.branches{3}.Alpha, r.Branches{3}.Alpha);

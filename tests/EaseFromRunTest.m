@@ -77,6 +77,7 @@ classdef EaseFromRunTest < matlab.unittest.TestCase
             testCase.addTeardown(@() close("all", "force"));
             s = warning("off", "phasecont:continuation:detectedPeriod");
             testCase.addTeardown(@() warning(s));
+            testCase.applyFixture(fixtures.HiddenFigures);
             got = runScript(txt);
             testCase.verifyEqual(got{1}.Alpha, st.Runner.Branches{1}.Alpha);
         end

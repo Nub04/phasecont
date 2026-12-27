@@ -321,6 +321,7 @@ classdef StudioM6FixTest < matlab.unittest.TestCase
             testCase.verifyTrue(all(startsWith(call, "%")));
             testCase.verifySubstring(lower(txt), "cancelled");
             % The script still runs and leaves the entry empty.
+            testCase.applyFixture(fixtures.HiddenFigures);
             out = StudioScriptTest.evalText(txt);
             testCase.addTeardown(@() delete(out.m));
             testCase.verifyEmpty(out.branches{1});
