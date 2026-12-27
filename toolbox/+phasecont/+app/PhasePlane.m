@@ -7980,7 +7980,10 @@ classdef PhasePlane < handle
                     code = 4 * at + double(app.SectionWays);
                 end
             end
-            set(ui.SectionCut, Items = cellstr(names), ItemsData = codes);
+            % Only a change is set: a slider step refreshes the controls.
+            if ~isequal(ui.SectionCut.ItemsData, codes) || ~isequal(string(ui.SectionCut.Items), names)
+                set(ui.SectionCut, Items = cellstr(names), ItemsData = codes);
+            end
             ui.SectionCut.Value = code;
             ui.SectionCut.Enable = why == "";
             tip = why;
