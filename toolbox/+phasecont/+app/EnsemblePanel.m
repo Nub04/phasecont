@@ -102,6 +102,8 @@ classdef EnsemblePanel < handle
         Started = []
         InTick (1,1) logical = false
         DevicesText (1,1) string = ""
+        % What More set in place of a filled box, for the end of the run.
+        MoreNote (1,1) string = ""
         % The boxes that still hold a value the panel filled in: the bits
         % TBit, PrecisionBit, RtolBit and AtolBit.
         Filled (1,1) uint8 = 0
@@ -356,19 +358,7 @@ classdef EnsemblePanel < handle
                     note = "The ensemble marks follow the new axes.";
                     % The plane keeps its window limits per axis, so after a
                     % swap the end states can lie outside it.
-                    F = obj.Result.Final;
-                    w = obj.Studio.Plane.Window;
-                    pl = obj.Studio.Plane;
-                    pidx = [pl.XIndex pl.YIndex pl.ZIndex(pl.ZIndex > 0)];
-                    D = pl.toDisplay(F(pidx, :).').';
-                    fx = D(1, :);
-                    fy = D(2, :);
-                    have = isfinite(fx) & isfinite(fy);
-                    out = have & (fx < w(1) | fx > w(2) | fy < w(3) | fy > w(4));
-                    if any(out)
-                        note = note + " " + nnz(out) + " of " + nnz(have) + ...
-                            " end states lie outside the window.";
-                    end
+                    note = note + obj.outsideText();
                 case "slice"
                     obj.draw();
                 case "params"
@@ -567,9 +557,10 @@ classdef EnsemblePanel < handle
             if ~isnan(dev)
                 args = [args, {"Device", dev}];
             end
-            args = phasecont.app.RunPanel.mergePairs(args, ...
-                phasecont.internal.toleranceMore( ...
-                phasecont.app.RunPanel.parseMore(string(obj.Ui.More.Value)), true));
+            more = phasecont.internal.toleranceMore( ...
+                phasecont.app.RunPanel.parseMore(string(obj.Ui.More.Value)), true);
+            obj.MoreNote = obj.overridden(more);
+            args = phasecont.app.RunPanel.mergePairs(args, more);
         end
 
         function requireInputs(obj)
@@ -627,6 +618,38 @@ classdef EnsemblePanel < handle
                 names(end+1) = name;
                 ids(end+1) = id;
                 says(end+1) = sentence;
+            end
+        end
+
+        function text = overridden(obj, more)
+            % A sentence for each value of More that takes the place of a box
+            % the user filled with another one, or "". Backend is always
+            % filled: "auto" is no choice.
+            text = "";
+            boxes = ["Precision" "Dt" "Rtol" "Atol" "Backend" "Device"];
+            for k = 1:2:numel(more)
+                hit = boxes(startsWith(boxes, string(more{k}), IgnoreCase = true));
+                if ~isscalar(hit)
+                    continue
+                end
+                v = more{k + 1};
+                box = strtrim(string(obj.Ui.(hit).Value));
+                if box == "" || (hit == "Backend" && box == "auto")
+                    continue
+                end
+                if isnumeric(v) && isscalar(v)
+                    same = str2double(box) == v;
+                    value = sprintf("%g", v);
+                elseif (ischar(v) || isstring(v)) && isscalar(string(v))
+                    same = strcmpi(box, string(v));
+                    value = """" + string(v) + """";
+                else
+                    continue
+                end
+                if ~same
+                    text = text + " More set " + hit + " = " + value ...
+                        + " in place of the box (" + box + ").";
+                end
             end
         end
 
@@ -821,6 +844,14 @@ classdef EnsemblePanel < handle
             nOk = nnz(res.Status == "ok");
             text = text + sprintf(" %d ended ok.", nOk);
             text = text + obj.droppedText();
+            text = text + obj.MoreNote;
+            outside = obj.outsideText();
+            if outside ~= ""
+                text = text + outside;
+                if obj.Model.IsMap
+                    text = text + " If it diverges, set Bounds under More.";
+                end
+            end
             if lab.SinglePrecision
                 text = text + " Single precision is for screening: refine in double precision before continuation.";
             end
@@ -937,6 +968,27 @@ classdef EnsemblePanel < handle
             obj.Summary = rows;
             obj.Ui.Table.Data = rows;
             obj.refreshHeaders();
+        end
+
+        function text = outsideText(obj)
+            % A sentence with the count of the end states of the result that
+            % lie outside the window of the plane, or "".
+            text = "";
+            pl = obj.Studio.Plane;
+            F = obj.Result.Final;
+            w = pl.Window;
+            pidx = [pl.XIndex pl.YIndex pl.ZIndex(pl.ZIndex > 0)];
+            D = pl.toDisplay(F(pidx, :).').';
+            have = isfinite(D(1, :)) & isfinite(D(2, :));
+            out = D(1, :) < w(1) | D(1, :) > w(2);
+            % With one variable the second axis holds x' or x(n+1).
+            if numel(obj.Model.Variables) > 1
+                out = out | D(2, :) < w(3) | D(2, :) > w(4);
+            end
+            out = out & have;
+            if any(out)
+                text = " " + nnz(out) + " of " + nnz(have) + " end states lie outside the window.";
+            end
         end
 
         function refreshHeaders(obj)
