@@ -5909,20 +5909,17 @@ classdef PhasePlane < handle
                     ValueChangedFcn = @(src, ~) app.guard(@() app.takeAngle(k, src.Value)));
                 place(ui.Angle(k), 1, 2 * k - 1);
             end
-            cut = uigridlayout(left, [1 3], Padding = [0 0 0 0]);
+            cut = uigridlayout(left, [1 2], Padding = [0 0 0 0]);
             cut.ColumnSpacing = 2;
-            cut.ColumnWidth = {"1x", "1x", "1x"};
+            cut.ColumnWidth = {"3x", "2x"};
             cut.RowHeight = {"1x"};
             place(cut, 20, 2);
             ui.SectionLab = uilabel(left, Text = "Section");
             place(ui.SectionLab, 20, 1);
-            ui.SectionCut = uidropdown(cut, Tag = "pc-section-variable", ...
+            ui.SectionCut = uidropdown(cut, Tag = "pc-section-cut", ...
                 ValueChangedFcn = @(src, ~) app.guard(@() app.takeSectionCut(src.Value)));
             ui.SectionValue = uieditfield(cut, "text", Tag = "pc-section-value", ...
                 ValueChangedFcn = @(src, ~) app.guard(@() app.takeSectionValue(src.Value)));
-            ui.SectionWays = uidropdown(cut, Items = {'which way', 'up', 'down', 'both'}, ...
-                ItemsData = [0 1 2 3], Tag = "pc-section-direction", ...
-                ValueChangedFcn = @(src, ~) app.guard(@() app.takeSectionWays(src.Value)));
             buttons = uigridlayout(left, [1 3]);
             buttons.Padding = [0 0 0 0];
             place(buttons, 18, [1 2]);
@@ -7966,12 +7963,14 @@ classdef PhasePlane < handle
         end
 
         function showSection(app)
-            % The row "Section": what it offers, its values, and why it is
-            % grey.
+            % The row "Section": the list of cuts, the value box, and why
+            % they are grey. A cut of a variable is named by one number, the
+            % index of the variable times 4 plus the crossings that count.
             ui = app.Ui;
             vars = reshape(app.Model.Variables, 1, []);
-            names = ["off", vars];
-            codes = 0:numel(vars);
+            words = ["up"; "down"; "both"];
+            names = ["off", reshape(vars + " " + words, 1, [])];
+            codes = [0, reshape(4 * (1:numel(vars)) + (1:3).', 1, [])];
             if ~app.Model.Autonomous
                 names(end+1) = "every P";
                 codes(end+1) = -1;
@@ -7981,52 +7980,55 @@ classdef PhasePlane < handle
             if why == "" && app.SectionKind == 2
                 code = -1;
             elseif why == "" && app.SectionKind == 1
-                code = max([0, find(vars == app.SectionVariable, 1)]);
+                at = find(vars == app.SectionVariable, 1);
+                if ~isempty(at)
+                    code = 4 * at + double(app.SectionWays);
+                end
             end
             set(ui.SectionCut, Items = cellstr(names), ItemsData = codes);
             ui.SectionCut.Value = code;
             ui.SectionCut.Enable = why == "";
             tip = why;
             if tip == ""
-                tip = "Mark the points where the runs cut a Poincare section.";
+                tip = "Mark where the runs cut a Poincare section: a variable and which way it crosses.";
             end
             ui.SectionCut.Tooltip = char(tip);
             ui.SectionValue.Value = char(app.SectionText);
             ui.SectionValue.Enable = code ~= 0;
             ui.SectionValue.Placeholder = "value";
             if code > 0
-                tip = "The value of " + vars(code) + " at which the section cuts.";
+                tip = "The value of " + app.SectionVariable + " at which the section cuts.";
             elseif code < 0
-                ui.SectionValue.Placeholder = "P, as 2*pi";
+                ui.SectionValue.Placeholder = "as 2*pi";
                 tip = "The period P: the points are the states at t = 0, P, 2 P and so on.";
             elseif why == ""
                 tip = "Choose first what the section cuts.";
             end
             ui.SectionValue.Tooltip = char(tip);
-            ui.SectionWays.Value = double(app.SectionWays) * (code > 0);
-            ui.SectionWays.Enable = code > 0;
-            if code > 0
-                tip = "Which crossings count: where " + vars(code) + " grows (up), falls (down) or both.";
-            elseif code < 0
-                tip = "A period needs no direction.";
-            end
-            ui.SectionWays.Tooltip = char(tip);
         end
 
         function takeSectionCut(app, code)
-            % The first list of the row "Section": 0 off, -1 every period,
-            % K > 0 a value of variable K. A value typed for one cut means
-            % nothing for another, so the box is emptied.
+            % The list of the row "Section": 0 off, -1 every period, else a
+            % variable and its crossings. A value typed for one variable
+            % means nothing for another, so the box is emptied then.
             app.requireStudioIdle();
-            app.SectionKind = 0;
+            kind = uint8(0);
+            name = "";
+            ways = uint8(0);
             if code < 0
-                app.SectionKind = 2;
+                kind = uint8(2);
             elseif code > 0
-                app.SectionKind = 1;
-                app.SectionVariable = app.Model.Variables(code);
+                kind = uint8(1);
+                name = app.Model.Variables(bitshift(uint32(code), -2));
+                ways = uint8(bitand(uint32(code), 3));
             end
-            app.SectionText = "";
-            app.SectionValue = NaN;
+            if kind ~= app.SectionKind || name ~= app.SectionVariable
+                app.SectionText = "";
+                app.SectionValue = NaN;
+            end
+            app.SectionKind = kind;
+            app.SectionVariable = name;
+            app.SectionWays = ways;
             app.changeSection();
         end
 
@@ -8045,12 +8047,6 @@ classdef PhasePlane < handle
             end
             app.SectionText = text;
             app.SectionValue = v;
-            app.changeSection();
-        end
-
-        function takeSectionWays(app, code)
-            app.requireStudioIdle();
-            app.SectionWays = uint8(code);
             app.changeSection();
         end
 
@@ -8094,10 +8090,6 @@ classdef PhasePlane < handle
                     return
                 end
                 said = "Section " + name + " = " + app.SectionText;
-                if app.SectionWays == 0
-                    said = said + ": choose which crossings count, up, down or both.";
-                    return
-                end
                 cut = struct("Variable", at, "Value", app.SectionValue, "Direction", app.SectionWays);
                 words = [", going up" ", going down" ", both ways"];
                 said = said + words(app.SectionWays);

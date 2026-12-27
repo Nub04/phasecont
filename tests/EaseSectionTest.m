@@ -56,10 +56,10 @@ classdef EaseSectionTest < matlab.unittest.TestCase
             h.ValueChangedFcn(h, struct());
         end
 
-        function section(testCase, st, variable, value, direction)
-            testCase.choose(st, "pc-section-variable", variable);
+        function section(testCase, st, variable, value, ways)
+            % The crossings of VARIABLE: WAYS 1 up, 2 down, 3 both.
+            testCase.choose(st, "pc-section-cut", 4 * variable + ways);
             testCase.choose(st, "pc-section-value", value);
-            testCase.choose(st, "pc-section-direction", direction);
         end
 
         function [t, X] = marks(~, p)
@@ -129,15 +129,23 @@ classdef EaseSectionTest < matlab.unittest.TestCase
 
         function nothingIsFilledIn(testCase)
             [st, p] = testCase.open(testCase.Center);
-            testCase.verifyEqual(testCase.one(st, "pc-section-variable").Value, 0);
+            h = testCase.one(st, "pc-section-cut");
+            testCase.verifyEqual(h.Value, 0);
+            testCase.verifyEqual(string(h.Items), ...
+                ["off" "x up" "x down" "x both" "y up" "y down" "y both"]);
             testCase.verifyEqual(string(testCase.one(st, "pc-section-value").Value), "");
-            testCase.verifyEqual(testCase.one(st, "pc-section-direction").Value, 0);
             testCase.verifyEqual(string(testCase.one(st, "pc-section-value").Enable), "off");
             p.addTrajectory(1, 0);
-            testCase.choose(st, "pc-section-variable", 1);
+            testCase.choose(st, "pc-section-cut", 6);
             testCase.verifySubstring(p.Status, "value");
+            testCase.verifyEmpty(findobj(p.Axes, "Tag", "pc-section"));
             testCase.choose(st, "pc-section-value", '0.5');
-            testCase.verifySubstring(p.Status, "up, down or both");
+            testCase.verifyNotEmpty(findobj(p.Axes, "Tag", "pc-section"));
+            % The other direction keeps the value, another variable does not.
+            testCase.choose(st, "pc-section-cut", 5);
+            testCase.verifyEqual(string(testCase.one(st, "pc-section-value").Value), "0.5");
+            testCase.choose(st, "pc-section-cut", 9);
+            testCase.verifyEqual(string(testCase.one(st, "pc-section-value").Value), "");
             testCase.verifyEmpty(findobj(p.Axes, "Tag", "pc-section"));
         end
 
@@ -155,7 +163,7 @@ classdef EaseSectionTest < matlab.unittest.TestCase
             % The marks follow the runs and leave with them.
             p.addTrajectory(0.8, 0);
             testCase.verifyNumElements(testCase.marks(p), 8);
-            testCase.choose(st, "pc-section-variable", 0);
+            testCase.choose(st, "pc-section-cut", 0);
             testCase.verifyEmpty(findobj(p.Axes, "Tag", "pc-section"));
             testCase.section(st, 2, '0', 1);
             testCase.verifyNotEmpty(testCase.marks(p));
@@ -168,8 +176,7 @@ classdef EaseSectionTest < matlab.unittest.TestCase
             [st, p] = testCase.open(testCase.Forced);
             p.setT(30);
             p.addTrajectory(0, 0);
-            testCase.choose(st, "pc-section-variable", -1);
-            testCase.verifyEqual(string(testCase.one(st, "pc-section-direction").Enable), "off");
+            testCase.choose(st, "pc-section-cut", -1);
             testCase.choose(st, "pc-section-value", '2*pi');
             [t, X] = testCase.marks(p);
             testCase.verifyEqual(t, 2*pi*(0:4).', AbsTol = 1e-12);
@@ -186,16 +193,16 @@ classdef EaseSectionTest < matlab.unittest.TestCase
 
         function itIsGreyWhereItCannotWork(testCase)
             st = testCase.open(testCase.CircleMap);
-            h = testCase.one(st, "pc-section-variable");
+            h = testCase.one(st, "pc-section-cut");
             testCase.verifyEqual(string(h.Enable), "off");
             testCase.verifySubstring(h.Tooltip, "map");
             st = testCase.open(testCase.Decay);
-            h = testCase.one(st, "pc-section-variable");
+            h = testCase.one(st, "pc-section-cut");
             testCase.verifyEqual(string(h.Enable), "off");
             testCase.verifyNotEmpty(h.Tooltip);
             % An autonomous model has no period to cut at.
             st = testCase.open(testCase.Center);
-            testCase.verifyFalse(any(testCase.one(st, "pc-section-variable").ItemsData == -1));
+            testCase.verifyFalse(any(testCase.one(st, "pc-section-cut").ItemsData == -1));
         end
 
         function theMarksWaitWhileASliderMoves(testCase)
@@ -231,7 +238,7 @@ classdef EaseSectionTest < matlab.unittest.TestCase
             testCase.section(st, 1, '0.5', 3);
             b = testCase.one(st, "pc-btn-reset");
             b.ButtonPushedFcn(b, struct());
-            testCase.verifyEqual(testCase.one(st, "pc-section-variable").Value, 0);
+            testCase.verifyEqual(testCase.one(st, "pc-section-cut").Value, 0);
             testCase.verifyEmpty(findobj(p.Axes, "Tag", "pc-section"));
         end
 
@@ -240,7 +247,7 @@ classdef EaseSectionTest < matlab.unittest.TestCase
             p.setT(20);
             p.addTrajectory(1, 0);
             file = fullfile(testCase.Temp, "s.pcsession.json");
-            testCase.choose(st, "pc-section-variable", 1);
+            testCase.choose(st, "pc-section-cut", 6);
             p.saveSession(file);
             testCase.verifyFalse(contains(fileread(file), "section"), "half a section");
             testCase.section(st, 1, '0.5', 2);
@@ -249,9 +256,8 @@ classdef EaseSectionTest < matlab.unittest.TestCase
             again = phasecont.app.PhasePlane(file, Visible = "off");
             testCase.addTeardown(@() delete(again));
             testCase.verifyNumElements(testCase.marks(again), 4);
-            testCase.verifyEqual(testCase.one(again, "pc-section-variable").Value, 1);
+            testCase.verifyEqual(testCase.one(again, "pc-section-cut").Value, 6);
             testCase.verifyEqual(string(testCase.one(again, "pc-section-value").Value), "0.5");
-            testCase.verifyEqual(testCase.one(again, "pc-section-direction").Value, 2);
             % A value edited by hand is said, not an error.
             text = replace(string(fileread(file)), """down""", """sideways""");
             fid = fopen(file, "w");
@@ -259,7 +265,7 @@ classdef EaseSectionTest < matlab.unittest.TestCase
             fclose(fid);
             other = phasecont.app.PhasePlane(file, Visible = "off");
             testCase.addTeardown(@() delete(other));
-            testCase.verifyEqual(testCase.one(other, "pc-section-variable").Value, 0);
+            testCase.verifyEqual(testCase.one(other, "pc-section-cut").Value, 0);
             testCase.verifySubstring(join(other.Notes), "section");
         end
     end
