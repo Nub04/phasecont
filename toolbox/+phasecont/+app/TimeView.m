@@ -551,15 +551,17 @@ classdef TimeView < handle
                 + "Every solution follows them.";
             xr = [];
             yr = [];
+            % A drag must not wait for what only reads: the slope field is
+            % drawn and the curves get data tips when the knob is let go.
+            held = p.knobHeld();
             % The field is that of the variable alone.
             if slopes && obj.Ui.Slopes.Value && isequal(at, 1)
                 [xr, yr] = obj.fieldRange(runs);
-                obj.drawField(xr, yr);
+                if ~held
+                    obj.drawField(xr, yr);
+                end
             end
             stopped = 0;
-            % A tip template for each curve costs time, so the curves of a
-            % held slider have none: they get theirs when it is let go.
-            tips = ~p.knobHeld();
             % The places [t y] at which the x marks stand.
             ends = zeros(0, 2);
             for k = 1:numel(runs)
@@ -577,10 +579,14 @@ classdef TimeView < handle
                     if several
                         color = own;
                     end
-                    % plot, not line: only its curves take data tips with names.
-                    h = plot(ax, tr.T, Y{k}(:, i), Color = color, Tag = "pc-time-series", ...
-                        UserData = vars(i));
-                    if tips
+                    % plot, not line: only its curves take data tips with
+                    % names. A held slider takes line, which costs less.
+                    if held
+                        h = line(ax, tr.T, Y{k}(:, i), Color = color, Tag = "pc-time-series", ...
+                            UserData = vars(i));
+                    else
+                        h = plot(ax, tr.T, Y{k}(:, i), Color = color, Tag = "pc-time-series", ...
+                            UserData = vars(i));
                         obj.nameTips(h, vars(i));
                     end
                     if m.IsMap
@@ -610,7 +616,9 @@ classdef TimeView < handle
                 ax.YLim = yr;
             end
             % After the limits are set: the lines are searched in them.
-            obj.drawEquilibria();
+            if ~held
+                obj.drawEquilibria();
+            end
             obj.Stopped = stopped;
             obj.Ends = ends;
             obj.Cut = ~isempty(limits);

@@ -248,6 +248,23 @@ classdef EaseTimeTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(p.Items{1}.Record.Problem), string(tr.Record.Problem));
         end
 
+        function theSlopeFieldWaitsWhileASliderMoves(testCase)
+            [st, p] = testCase.open("par r=1" + newline + "x'=r*x*(1-x)" + newline ...
+                + "init x=0.2" + newline + "done" + newline);
+            p.addTrajectory(0.2, 0);
+            testCase.showTime(st);
+            testCase.assertNumElements(findobj(st.Figure, "Tag", "pc-time-field"), 1);
+            xl = findobj(st.Figure, "Tag", "pc-time-axes").YLim;
+            p.dragParameter("r", 1.1, false);
+            testCase.verifyEmpty(findobj(st.Figure, "Tag", "pc-time-field"));
+            testCase.verifyEmpty(findobj(st.Figure, "Tag", "pc-time-equilibrium"));
+            % The limits do not jump while the field is away.
+            testCase.verifyEqual(findobj(st.Figure, "Tag", "pc-time-axes").YLim, xl, AbsTol = 0.05);
+            p.dragParameter("r", 1.1, true);
+            testCase.verifyNumElements(findobj(st.Figure, "Tag", "pc-time-field"), 1);
+            testCase.verifyNumElements(findobj(st.Figure, "Tag", "pc-time-equilibrium"), 2);
+        end
+
         function anAuxQuantityFollowsAParameterAfterTheDrag(testCase)
             [st, p] = testCase.open(testCase.Aux);
             p.addTrajectory(1, 1);
