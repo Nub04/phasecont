@@ -1425,6 +1425,10 @@ classdef PhasePlane < handle
             app.Studio.setModel(app.Model);
             app.resetToModel();
             app.SessionRows = [];
+            % The angles are those of the file, not those of the last model.
+            app.AngleNames = strings(1, 0);
+            app.AngleCodes = zeros(1, 0, "uint8");
+            app.AngleWindows = zeros(0, 4);
             app.takeCoordinateOptions(phasecont.internal.sessionCodec.readApp(file), ...
                 struct("Coordinates", "", "Convention", "", "Grid", ""));
             app.refreshControls();

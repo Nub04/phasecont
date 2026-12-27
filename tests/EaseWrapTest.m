@@ -196,6 +196,16 @@ classdef EaseWrapTest < matlab.unittest.TestCase
             testCase.verifySubstring(join(other.Notes), "wrap");
         end
 
+        function anotherSessionDrawsItsOwnAngles(testCase)
+            [st, p] = testCase.open(testCase.Pendulum);
+            file = fullfile(testCase.Temp, "plain.pcsession.json");
+            p.saveSession(file);
+            testCase.choose(st, "pc-wrap-x", 1);
+            p.openSession(file);
+            testCase.verifyEqual(findobj(st.Figure, "Tag", "pc-wrap-x").Value, 0);
+            testCase.verifyEqual(string(p.Axes.XLabel.String), "x");
+        end
+
         function resetDrawsTheAngleAsItIs(testCase)
             [st, p] = testCase.open(testCase.Pendulum);
             testCase.choose(st, "pc-wrap-x", 1);
