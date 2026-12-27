@@ -68,6 +68,11 @@ classdef Trajectory < handle & matlab.mixin.CustomDisplay
         VariableNames (1,:) string = strings(1,0)
     end
 
+    properties (SetAccess = private, Hidden, Transient)
+        % The names of the parameters of that model, for the display.
+        ParameterNames (1,:) string = strings(1,0)
+    end
+
     properties (Dependent)
         Output
     end
@@ -101,6 +106,7 @@ classdef Trajectory < handle & matlab.mixin.CustomDisplay
             end
             if ~isempty(obj.Model) && isvalid(obj.Model)
                 obj.VariableNames = obj.Model.Variables(:).';
+                obj.ParameterNames = obj.Model.Parameters(:).';
             end
             obj.mapOutput();
         end
@@ -290,6 +296,9 @@ classdef Trajectory < handle & matlab.mixin.CustomDisplay
             end
             if ~isempty(tr.P)
                 pars = "p" + (1:numel(tr.P));
+                if numel(tr.ParameterNames) == numel(tr.P)
+                    pars = tr.ParameterNames;
+                end
                 if ~isempty(tr.Model) && isvalid(tr.Model) ...
                         && numel(tr.Model.Parameters) == numel(tr.P)
                     pars = tr.Model.Parameters;

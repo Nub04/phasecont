@@ -53,5 +53,26 @@ classdef EaseFixesTest < matlab.unittest.TestCase
             end
         end
 
+        function aDeletedMapModelStillSaysFixedPointsAndKeepsItsNames(testCase)
+            m = testCase.logistic();
+            eq = phasecont.equilibrium(m, 0.6);
+            br = phasecont.continuation(m, eq, Free = "r", Bounds = [2 2.9]);
+            tr = phasecont.simulate(m, 0.3, [0 5]);
+            special = br.Specials;
+            delete(m);
+            testCase.verifySubstring(testCase.shown(br), "fixed points");
+            out = testCase.shown(eq);
+            testCase.verifySubstring(out, "x = ");
+            testCase.verifySubstring(out, "r = 2.8");
+            testCase.verifySubstring(out, "Multipliers");
+            out = testCase.shown(tr);
+            testCase.verifySubstring(out, "r = 2.8");
+            if ~isempty(special)
+                out = testCase.shown(special(1));
+                testCase.verifyFalse(contains(out, "u1"), out);
+                testCase.verifyFalse(contains(out, "p1"), out);
+            end
+        end
+
     end
 end

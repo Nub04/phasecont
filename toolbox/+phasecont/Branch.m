@@ -145,6 +145,12 @@ classdef Branch < handle & matlab.mixin.CustomDisplay
         VariableNames (1,:) string = strings(1,0)
     end
 
+    properties (SetAccess = private, Hidden, Transient)
+        % True for a branch of a map, so that the display says fixed points
+        % also after delete(model).
+        OfMap (1,1) logical = false
+    end
+
     methods (Hidden)
         function attachRecord(obj, record, runBranch)
             % Internal use: remember the run that produced the branch and which
@@ -163,6 +169,7 @@ classdef Branch < handle & matlab.mixin.CustomDisplay
             for name = string(fieldnames(values))'
                 obj.(name) = values.(name);
             end
+            obj.OfMap = obj.hasModel() && obj.Model.IsMap;
         end
 
         function pts = points(br, label)
@@ -589,7 +596,7 @@ classdef Branch < handle & matlab.mixin.CustomDisplay
     methods (Access = private)
         function [head, rows] = summary(br)
             npts = size(br.Alpha, 1);
-            isMap = br.hasModel() && br.Model.IsMap;
+            isMap = br.OfMap || (br.hasModel() && br.Model.IsMap);
             head = sprintf("phasecont.Branch: %s (%s), %s", kindText(br, isMap), ...
                 br.Type, plural(npts, "point", "points"));
             rows = strings(0, 2);
