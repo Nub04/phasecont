@@ -2587,7 +2587,9 @@ classdef RunPanel < handle
                 if obj.Model.IsMap && br.Iterate > 1
                     more = {"Iterate", br.Iterate};
                 end
-                for i = find(d(1:end-1) .* d(2:end) <= 0).'
+                % A branch of one point has no step: find then gives a column,
+                % over which for would run once, with an empty i.
+                for i = reshape(find(d(1:end-1) .* d(2:end) <= 0), 1, [])
                     t = 0;
                     if d(i + 1) ~= d(i)
                         t = d(i) / (d(i) - d(i + 1));
@@ -2850,7 +2852,7 @@ classdef RunPanel < handle
                 if ~isempty(i)
                     i = i([true; diff(i) > 1]);
                 end
-                for j = i(1:numel(i) * (numel(a) > 1)).'
+                for j = reshape(i(1:numel(i) * (numel(a) > 1)), 1, [])
                     t = 0;
                     if d(j + 1) ~= d(j)
                         t = d(j) / (d(j) - d(j + 1));

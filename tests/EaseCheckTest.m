@@ -1,0 +1,78 @@
+classdef EaseCheckTest < matlab.unittest.TestCase
+    % Faults found when the diagram, Run, Ensemble and Fit features of 1.1.1
+    % were checked a second time. The windows are hidden.
+
+    properties (Constant)
+        Pitchfork = "par r=1" + newline + "x'=r*x-x^3" + newline + "y'=-y" + newline ...
+            + "init x=0.5, y=0" + newline + "done" + newline
+        Brusselator = "par a=1, b=1.5" + newline + "x'=a-(b+1)*x+x^2*y" + newline ...
+            + "y'=b*x-x^2*y" + newline + "init x=1, y=1.5" + newline + "done" + newline
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "toolbox")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue(isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+        end
+    end
+
+    methods
+        function st = open(testCase, text)
+            m = phasecont.Model.fromSource(text);
+            testCase.addTeardown(@() delete(m));
+            st = phasecont.app.Studio(Visible = "off", Model = m);
+            testCase.addTeardown(@() delete(st));
+        end
+
+        function h = one(testCase, st, tag)
+            h = findobj(st.Figure, "Tag", tag);
+            testCase.assertNumElements(h, 1, "one control " + tag);
+        end
+
+        function ax = diagramAxes(testCase, st)
+            ax = findobj(st.Panels.Diagram, "Type", "axes");
+            testCase.assertNumElements(ax, 1);
+        end
+
+        function range(testCase, st, lo, hi)
+            a = testCase.one(st, "pc-slider-from-1");
+            b = testCase.one(st, "pc-slider-to-1");
+            boxes = {a, b};
+            values = [lo hi];
+            order = [1 2];
+            if values(2) >= a.Value
+                order = [2 1];
+            end
+            for k = order
+                boxes{k}.Value = values(k);
+                boxes{k}.ValueChangedFcn(boxes{k}, struct());
+            end
+        end
+    end
+
+    methods (Test)
+        function aPressFromTheEndOfTheRangeFollowsEveryEquilibrium(testCase)
+            % The value of now is From, so one direction of every start gives
+            % a branch of one point.
+            st = testCase.open(EaseCheckTest.Pitchfork);
+            st.Plane.setWindow([-2 2 -1 1]);
+            testCase.range(st, 1, 2);
+            b = testCase.one(st, "pc-slider-diagram-1");
+            b.ButtonPushedFcn(b, struct());
+            testCase.assertTrue(st.Runner.waitRun(90));
+            testCase.verifySubstring(st.Status, "followed 3 equilibria");
+            testCase.verifyFalse(contains(st.Status, "Cancel stops"));
+            long = cellfun(@(br) numel(br.Alpha) > 1, st.Runner.Branches);
+            testCase.verifyEqual(nnz(long), 3);
+            % A branch of one point passes no value, and no Newton run fails.
+            st.Runner.setMarks("1.5");
+            testCase.verifyFalse(contains(st.Status, "Newton"), st.Status);
+            marks = findobj(testCase.diagramAxes(st), "Tag", "pc-diagram-mark");
+            testCase.verifyNumElements(marks, 3);
+        end
+    end
+end
