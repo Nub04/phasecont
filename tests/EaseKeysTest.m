@@ -167,6 +167,30 @@ classdef EaseKeysTest < matlab.unittest.TestCase
             testCase.verifyEqual(st.Status, "There is nothing to bring back.");
         end
 
+        function onMapsOneVariableAndDelayModels(testCase)
+            st = testCase.window();
+            for src = ["x(t+1)=r*x*(1-x)" + newline + "par r=2.8" + newline + "init x=0.2" ...
+                    "x'=1-x" + newline + "init x=0.2"]
+                st.openModel(phasecont.Model.fromSource(src + newline + "done"));
+                st.Plane.clear();
+                if st.Model.IsMap
+                    testCase.press(st, "f5");
+                    testCase.verifyEqual(st.Status, "Enter the number of iterates N first.");
+                    st.Plane.setT(10);
+                end
+                testCase.press(st, "f5");
+                testCase.verifyNumElements(st.Plane.Items, 1, src);
+                testCase.press(st, "f8");
+                testCase.verifyEmpty(st.Plane.Items, src);
+                testCase.press(st, "f8", "shift");
+                testCase.verifyNumElements(st.Plane.Items, 1, src);
+            end
+            st.openModel(phasecont.Model.fromSource("par a=1" + newline ...
+                + "x'=-a*delay(x,1)" + newline + "init x=1" + newline + "done"));
+            testCase.press(st, "f5");
+            testCase.verifyEqual(st.Status, "F5: A delay model starts runs in the Run tab.");
+        end
+
         function onTheLatexTabCtrlSSavesTheDocument(testCase)
             st = testCase.window();
             st.openModel(testCase.oscillator());
