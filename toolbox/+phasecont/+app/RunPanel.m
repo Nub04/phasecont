@@ -791,6 +791,10 @@ classdef RunPanel < handle
                 % A cancelled press replaces nothing and runs nothing again.
                 obj.Pressing.Old = zeros(1, 0);
                 obj.Pressing.Stopped = true;
+                p = obj.Pressing;
+                % Whether the press still had branch points to follow.
+                obj.Pressing.Count.Unswitched = p.All && ~obj.Model.IsDelay ...
+                    && (p.Kind ~= "eq" || ~p.Listed || ~isempty(p.Points));
                 obj.Pressing.Count.Skipped = numel(obj.Pressing.Starts);
                 obj.Pressing.Starts = phasecont.Point.empty;
                 obj.Pressing.Back = [];
@@ -1538,7 +1542,8 @@ classdef RunPanel < handle
             % Followed, Same and Over count equilibria; Switched, Alone and
             % OverPoints count branch points.
             obj.Pressing.Count = struct("Followed", 1, "Same", 0, "Over", 0, ...
-                "Switched", 0, "Alone", 0, "OverPoints", 0, "Again", 0, "Drawn", 0, "Skipped", 0);
+                "Switched", 0, "Alone", 0, "OverPoints", 0, "Again", 0, "Drawn", 0, "Skipped", 0, ...
+                "Unswitched", false);
             obj.Pressing.First = pt;
             obj.Pressing.Prior = cell(1, 0);
             if obj.Pressing.Given > 1
@@ -2675,6 +2680,9 @@ classdef RunPanel < handle
             if c.Skipped > 0
                 text = text + " " + counted(c.Skipped, one + " was", many + " were") + " not followed.";
             end
+            if c.Unswitched
+                text = text + " Branches from branch points were not all followed.";
+            end
             text = strip(text + " " + replaced);
             if ~isempty(mine) && bitand(obj.Flags, obj.FramedBit) ~= 0
                 text = text + " Branches go on past the slider range of " + press.Free ...
@@ -3660,6 +3668,9 @@ classdef RunPanel < handle
                     + "; double click the diagram to see all. " + text);
             end
             if ~isempty(press) && ~first
+                if press.Count.Unswitched
+                    text = text + " Branches from branch points were not followed.";
+                end
                 % In front: the line is cut where the window ends.
                 text = strip(press.Said + " " + text);
             end

@@ -72,6 +72,20 @@ classdef EaseCheckTest < matlab.unittest.TestCase
             testCase.verifyLessThan(width, 1e-12);
         end
 
+        function cancelSaysThatBranchPointsWereNotFollowed(testCase)
+            st = testCase.open(EaseCheckTest.Pitchfork);
+            st.Plane.setWindow([-2 2 -1 1]);
+            testCase.range(st, -1, 2);
+            st.Runner.setSteps(100000);
+            st.Runner.setMore("Hmax = 1e-5, H0 = 1e-5");
+            b = testCase.one(st, "pc-slider-diagram-1");
+            b.ButtonPushedFcn(b, struct());
+            testCase.assertTrue(st.Runner.Busy, "the press ended before Cancel");
+            st.Runner.cancel();
+            testCase.assertTrue(st.Runner.waitRun(90));
+            testCase.verifySubstring(st.Status, "branch points were not");
+        end
+
         function aPressFromTheEndOfTheRangeFollowsEveryEquilibrium(testCase)
             % The value of now is From, so one direction of every start gives
             % a branch of one point.
