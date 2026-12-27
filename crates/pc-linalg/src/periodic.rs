@@ -441,7 +441,16 @@ impl Periodic {
                 out.extend([(0.0, 0.0); 2]);
             } else {
                 out.push((value(big, e), 0.0));
-                out.push((value(det[0] / big, de - e), 0.0));
+                // big is the root that is larger in modulus. Where det / big comes out
+                // larger still, big is the rounding of two roots that are 0 to it, and the
+                // quotient of two roundings can be anything. The other root of the block
+                // itself then comes from its trace, which is as small as big.
+                let small = if value(det[0] / big, de - 2 * e).abs() > 2.0 * big.abs() {
+                    value(2.0 * mean - big, e)
+                } else {
+                    value(det[0] / big, de - e)
+                };
+                out.push((small, 0.0));
             }
         } else {
             let (re, im) = (value(mean, e), value((-square).sqrt(), e));
@@ -787,6 +796,32 @@ mod tests {
                 .map(|g| (g.0 - want.0).hypot(g.1 - want.1))
                 .fold(f64::INFINITY, f64::min);
             assert!(near <= 1e-12, "{want:?} in {got:?}");
+        }
+    }
+
+    /// A block of order 2 whose two multipliers are 0 to the rounding of the block has a
+    /// larger root that is that rounding, and the determinant divided by it can be anything.
+    #[test]
+    fn a_double_multiplier_of_zero_stays_at_zero() {
+        // One factor with lambda^2 (lambda^2 + lambda - 1).
+        let one = [
+            0., 0., 0., 1., 1., 0., -1., 0., 0., 0., 0., 1., 1., 1., 0., -1.,
+        ];
+        // Three factors whose product has the multipliers 1, 0 and 0.
+        let three = [
+            -1., -1., -1., 1., 0., 1., 0., -1., -1., 0., 1., -1., 1., 0., 1., 0., 0., 0., -1., -1.,
+            0., 0., 0., 1., -1., 0., 0.,
+        ];
+        let half = 0.5 * 5.0_f64.sqrt();
+        let cases: [(&[f64], usize, &[f64]); 2] = [
+            (&one, 4, &[half - 0.5, 0.0, 0.0, -half - 0.5]),
+            (&three, 3, &[1.0, 0.0, 0.0]),
+        ];
+        for (f, n, want) in cases {
+            let got = product_eigenvalues(f, n).unwrap();
+            for (g, w) in got.iter().zip(want) {
+                assert!((g.0 - w).hypot(g.1) < 1e-6, "{got:?}");
+            }
         }
     }
 
