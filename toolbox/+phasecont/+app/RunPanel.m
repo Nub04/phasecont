@@ -1465,6 +1465,21 @@ classdef RunPanel < handle
                 tr.T(1), tr.T(end)));
         end
 
+        function exportNumbers(obj, varargin)
+            % The button Export numbers of the Run tab: every branch of the
+            % diagram, or what phasecont.internal.exportNumbers is told.
+            obj.requireIdle();
+            if isempty(obj.Branches)
+                error("phasecont:app:badOption", ...
+                    "There is no branch in the diagram yet: press Start or Diagram first.");
+            end
+            parts = cellfun(@toTable, obj.Branches, UniformOutput = false);
+            said = phasecont.internal.exportNumbers(obj.Studio, parts, "branch", varargin{:});
+            if said ~= ""
+                obj.setStatus(said);
+            end
+        end
+
         function follow(obj, pt, name, bounds, all)
             % follow(OBJ, PT, NAME, [LO HI]) runs the equilibrium branch
             % from the Point PT in the parameter NAME between the bounds,
@@ -3324,6 +3339,11 @@ classdef RunPanel < handle
                 ButtonPushedFcn = @(~, ~) obj.guard(@() obj.fromRun()));
             ui.FromRun.Layout.Row = 9;
             ui.FromRun.Layout.Column = [1 2];
+            ui.Export = uibutton(g, Text = "Export numbers", Tag = "pc-diagram-export", ...
+                Tooltip = "The branches of the diagram as numbers, to a CSV file or the workspace", ...
+                ButtonPushedFcn = @(~, ~) obj.guard(@() obj.exportNumbers()));
+            ui.Export.Layout.Row = 9;
+            ui.Export.Layout.Column = [3 4];
             for h = g.Children.'
                 h.Layout.Column = h.Layout.Column + 2;
             end
@@ -3398,6 +3418,7 @@ classdef RunPanel < handle
                     + "once the run has settled on the cycle.";
             end
             ui.FromRun.Tooltip = char(why);
+            ui.Export.Enable = flag(~isempty(obj.Branches));
             picked = obj.PickedBranch >= 1 && obj.PickedBranch <= numel(obj.Branches);
             ui.Delete.Enable = flag(picked);
             tip = "Click a point of a branch in the diagram first";

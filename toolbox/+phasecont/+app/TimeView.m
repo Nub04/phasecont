@@ -126,9 +126,9 @@ classdef TimeView < handle
                 return
             end
             delete(obj.Tab.Children);
-            g = uigridlayout(obj.Tab, [2 2], Padding = [4 4 4 4]);
-            g.ColumnWidth = {90, "1x"};
-            g.RowHeight = {18, "1x"};
+            g = uigridlayout(obj.Tab, [3 2], Padding = [4 4 4 4]);
+            g.ColumnWidth = {104, "1x"};
+            g.RowHeight = {18, "1x", 22};
             g.RowSpacing = 2;
             g.ColumnSpacing = 4;
             head = uilabel(g, Text = "Variables");
@@ -139,8 +139,13 @@ classdef TimeView < handle
                 ValueChangedFcn = @(~, ~) obj.draw());
             ui.List.Layout.Row = 2;
             ui.List.Layout.Column = 1;
+            ui.Export = uibutton(g, Text = "Export numbers", Tag = "pc-time-export", ...
+                Enable = "off", Tooltip = "The runs as numbers, to a CSV file or the workspace", ...
+                ButtonPushedFcn = @(~, ~) obj.Plane.exportRunNumbers());
+            ui.Export.Layout.Row = 3;
+            ui.Export.Layout.Column = 1;
             ui.Axes = uiaxes(g, Box = "on", Tag = "pc-time-axes");
-            ui.Axes.Layout.Row = [1 2];
+            ui.Axes.Layout.Row = [1 3];
             ui.Axes.Layout.Column = 2;
             ui.Axes.NextPlot = "add";
             ui.Axes.Toolbar.Visible = "off";
@@ -174,6 +179,7 @@ classdef TimeView < handle
             % With two or more runs the color says which run, the line
             % style which variable.
             several = numel(runs) > 1;
+            obj.Ui.Export.Enable = matlab.lang.OnOffSwitchState(~isempty(runs));
             obj.drawKey(vars, at, several);
             xlabel(ax, "t");
             if m.IsMap

@@ -6122,6 +6122,24 @@ classdef PhasePlane < handle
         % The calls below are for the controls of the window and the classes
         % of the app; scripts use the methods above.
 
+        function exportRunNumbers(app, varargin)
+            % The button Export numbers of the Time tab: every run of the
+            % plane, or what phasecont.internal.exportNumbers is told.
+            try
+                runs = app.Items(cellfun(@(c) isa(c, "phasecont.Trajectory"), app.Items));
+                if isempty(runs)
+                    error("phasecont:app:badOption", "There is no run yet: click in the plot of the plane first.");
+                end
+                parts = cellfun(@toTable, runs, UniformOutput = false);
+                said = phasecont.internal.exportNumbers(app.Studio, parts, "run", varargin{:});
+                if said ~= ""
+                    app.setStatus(said);
+                end
+            catch err
+                app.setStatus(string(err.message));
+            end
+        end
+
         function fig = plainCopy(app)
             % The pop-out of the plane as a figure that stays when the
             % window closes (phasecont.phasePortrait).
