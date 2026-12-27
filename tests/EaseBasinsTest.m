@@ -106,6 +106,22 @@ classdef EaseBasinsTest < matlab.unittest.TestCase
             testCase.verifyEqual(e.Summary(:, 1:2), {'eq 1', 25; 'other', 0});
         end
 
+        function aCobwebMapSaysHowToGiveAFixedPoint(testCase)
+            % A map of one variable has no search for fixed points.
+            st = testCase.open("x(t+1)=r*x*(1-x)" + newline + "par r=2.5" + newline ...
+                + "init x=0.3" + newline + "done" + newline);
+            e = testCase.basins(st, 100);
+            testCase.verifyEqual(string(e.Summary(:, 1)), "other");
+            testCase.verifySubstring(st.Status, "Click one in Equilibrium mode, then press Run.");
+            testCase.verifyFalse(contains(st.Status, "Find equilibria"));
+            st.Plane.setClickMode("Equilibrium");
+            st.Plane.clickAt(0.6, 0.6);
+            e = testCase.basins(st, 100);
+            testCase.assertEqual(string(e.Summary{1, 1}), "eq 1");
+            testCase.verifyEqual(e.Summary{1, 3}, 0.6, AbsTol = 1e-9);
+            testCase.verifyNotEmpty(findobj(st.Plane.Axes, "Tag", "pc-ensemble-basin"));
+        end
+
         function aSessionKeepsBasins(testCase)
             st = testCase.open(testCase.Bistable);
             st.Ensembler.setShow("Basins");

@@ -1190,8 +1190,12 @@ classdef EnsemblePanel < handle
             % What Basins found, with a space in front.
             [cls, E] = obj.basinClasses();
             if isempty(E)
-                text = " Basins: the plane has no stable equilibrium, so every start is grey." ...
-                    + " Check Find equilibria above the plane, or click one with Equilibrium mode.";
+                how = " Check Find equilibria above the plane, or click one with Equilibrium mode.";
+                if obj.Model.IsMap && isscalar(obj.Model.Variables)
+                    % The cobweb finds no fixed points by itself.
+                    how = " Click one in Equilibrium mode, then press Run.";
+                end
+                text = " Basins: the plane has no stable equilibrium, so every start is grey." + how;
                 return
             end
             text = sprintf(" Basins: %d of %d starts ended within 1 percent of the window of a stable equilibrium (%d in the list); the others are grey.", ...
