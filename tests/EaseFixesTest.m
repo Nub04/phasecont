@@ -116,5 +116,16 @@ classdef EaseFixesTest < matlab.unittest.TestCase
             testCase.verifySubstring(strjoin(r.Warnings), "Set RelTol = ");
         end
 
+        function aPointWithANaNStateHasNoTypeInItsDisplay(testCase)
+            m = testCase.model("par a=1" + newline + "x'=-a*x" + newline + "y'=-y" + newline + ...
+                "init x=0, y=0" + newline + "done" + newline);
+            p = phasecont.Point(U = [NaN; NaN], P = 1, Model = m, Eigenvalues = [-1; -1]);
+            out = testCase.shown(p);
+            testCase.verifySubstring(out, "phasecont.Point");
+            testCase.verifyFalse(contains(out, "star"), out);
+            testCase.verifyFalse(contains(out, "Stable"), out);
+            q = phasecont.Point(U = [0; 0], P = 1, Model = m, Eigenvalues = [-1; -1]);
+            testCase.verifySubstring(testCase.shown(q), "star");
+        end
     end
 end

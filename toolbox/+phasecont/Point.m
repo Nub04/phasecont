@@ -288,7 +288,9 @@ classdef Point < matlab.mixin.CustomDisplay
                 rows(end+1, :) = [what, phasecont.internal.shortList(items)];
             end
             stable = obj.Stable;
-            if ~isempty(stable)
+            % A NaN or infinite state is no point of the model: say nothing of it.
+            finite = all(isfinite(obj.U)) && all(isfinite(obj.P));
+            if ~isempty(stable) && finite
                 word = "no";
                 if stable
                     word = "yes";
@@ -301,7 +303,7 @@ classdef Point < matlab.mixin.CustomDisplay
             end
             % Type calls the engine once; a large model is left out so that
             % the display stays quick.
-            if obj.Label == "EP" && known && numel(u) <= 50 && obj.Iterate <= 20
+            if obj.Label == "EP" && known && finite && numel(u) <= 50 && obj.Iterate <= 20
                 type = obj.Type;
                 if ~isempty(type)
                     head = head + " (" + type + ")";
