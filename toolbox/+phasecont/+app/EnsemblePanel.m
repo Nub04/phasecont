@@ -37,8 +37,15 @@ classdef EnsemblePanel < handle
     %               (empty for the first). Devices lists what the engine found
     %   More        further options as Name = value pairs (Hmax, MaxSteps,
     %               Bounds, FastMath, StackLayout)
-    %   Show        "End states" (the states at T) or "Trajectories" (the
-    %               states at the output times, one line with breaks)
+    %   Show        "End states" (the states at T) "Trajectories" (the
+    %               states at the output times, one line with breaks) or
+    %               "Basins" (see below)
+    %
+    % Show "Basins" colors each start by the stable equilibrium of the
+    % plane (those of the Points list and those found by a click) that its
+    % run ends at: the end state lies within 1 percent of the window of it,
+    % each axis measured in the length of its window. All other starts, and
+    % members that stopped early, are one grey class named "other".
     %
     % The parameters are those of the plane, shared by every member. A result
     % in single precision is labeled as such in the status line and is meant
@@ -63,7 +70,9 @@ classdef EnsemblePanel < handle
     %   Busy, Result, Members, Summary
     %
     % Tags in the plane axes: pc-ensemble-end (members that ended "ok"),
-    % pc-ensemble-stopped (the others) and pc-ensemble-traj. The ensemble
+    % pc-ensemble-stopped (the others), pc-ensemble-traj and, for Basins,
+    % pc-ensemble-basin (the starts of one class, UserData its number, 0 for
+    % other). The ensemble
     % does not report progress, so the status line shows the time since the
     % start. Errors: phasecont:app:busy, phasecont:app:badOption, and the
     % identifiers of phasecont.Run.ensemble.
@@ -119,6 +128,11 @@ classdef EnsemblePanel < handle
         UsualRtol = "1e-6"
         UsualAtol = "1e-9"
         NoPaths = "No paths: the run kept only the end state. Type 200 in Samples and press Run."
+        % Basins: an end state belongs to an equilibrium within this share of
+        % the window (owner value), and the colors of the classes.
+        BasinTol = 0.01
+        BasinColors = [0 0.45 0.74; 0.85 0.33 0.10; 0.47 0.67 0.19; 0.49 0.18 0.56; ...
+            0.93 0.69 0.13; 0.30 0.75 0.93; 0.64 0.08 0.18]
     end
 
     properties (Constant, Access = private)
@@ -215,10 +229,11 @@ classdef EnsemblePanel < handle
         end
 
         function setShow(obj, what)
-            % setShow(obj, WHAT) sets Show to "End states" or "Trajectories".
+            % setShow(obj, WHAT) sets Show to "End states", "Trajectories" or
+            % "Basins".
             arguments
                 obj
-                what (1,1) string {mustBeMember(what, ["End states" "Trajectories"])}
+                what (1,1) string {mustBeMember(what, ["End states" "Trajectories" "Basins"])}
             end
             obj.Ui.Show.Value = char(what);
             obj.showChanged();
@@ -846,6 +861,11 @@ classdef EnsemblePanel < handle
 
         function showChanged(obj)
             obj.draw();
+            obj.fillTable();
+            obj.refreshControls();
+            if obj.basins()
+                obj.setStatus(strtrim(obj.basinText()));
+            end
             if obj.noPaths()
                 obj.setStatus(obj.noPathsText());
             end
@@ -928,6 +948,7 @@ classdef EnsemblePanel < handle
             obj.Result = res;
             obj.draw();
             obj.fillTable();
+            obj.refreshControls();
             lab = res.Label;
             text = sprintf("Ensemble: %s on %s (%s), %s precision, %.1f s.", ...
                 memberCount(res.Members), lab.Backend, lab.Device, lab.Precision, toc(obj.Started));
@@ -935,6 +956,9 @@ classdef EnsemblePanel < handle
             text = text + sprintf(" %d ended ok.", nOk);
             text = text + obj.droppedText();
             text = text + obj.MoreNote;
+            if obj.basins()
+                text = text + obj.basinText();
+            end
             outside = obj.outsideText();
             if outside ~= ""
                 text = text + outside;
@@ -992,7 +1016,9 @@ classdef EnsemblePanel < handle
             % on the diagonal of its cobweb, at (x, x).
             idx = [plane.XIndex plane.YIndex plane.ZIndex(plane.ZIndex > 0)];
             ok = res.Status == "ok";
-            if string(obj.Ui.Show.Value) == "End states"
+            if string(obj.Ui.Show.Value) == "Basins"
+                obj.drawBasins(ax, idx);
+            elseif string(obj.Ui.Show.Value) == "End states"
                 F = res.Final;
                 obj.dots(ax, F(idx, ok), "pc-ensemble-end", "o", [0.00 0.45 0.74]);
                 obj.dots(ax, F(idx, ~ok), "pc-ensemble-stopped", "x", [0.85 0.33 0.10]);
@@ -1028,6 +1054,96 @@ classdef EnsemblePanel < handle
                 Color = color, Tag = tag, PickableParts = "none", HitTest = "off");
         end
 
+        function tf = basins(obj)
+            plane = obj.Studio.Plane;
+            tf = ~isempty(obj.Result) && string(obj.Ui.Show.Value) == "Basins" ...
+                && ~isempty(plane) && isvalid(plane);
+        end
+
+        function [cls, E] = basinClasses(obj)
+            % CLS(m) is the number of the stable equilibrium that member m
+            % ends at, or 0; the columns of E are those equilibria. The
+            % distance is measured in the plot, each axis in the length of
+            % its window, and is at most BasinTol.
+            res = obj.Result;
+            plane = obj.Studio.Plane;
+            E = plane.stableEquilibria();
+            cls = zeros(size(res.Final, 2), 1);
+            if isempty(E)
+                return
+            end
+            idx = [plane.XIndex plane.YIndex plane.ZIndex(plane.ZIndex > 0)];
+            w = [diff(plane.Window(1:2)) diff(plane.Window(3:4))].';
+            if plane.ZIndex > 0
+                w = [w; diff(plane.ZWindow)];
+            end
+            F = plane.toDisplay(res.Final(idx, :).').';
+            Q = plane.toDisplay(E(idx, :).').';
+            if isscalar(obj.Model.Variables)
+                % The one state is named twice; it counts once.
+                F = F(1, :);
+                Q = Q(1, :);
+                w = w(1);
+            end
+            % d-by-K-by-M differences, in window lengths.
+            D = (reshape(F, size(F, 1), 1, []) - Q) ./ w;
+            [least, k] = min(sqrt(sum(D.^2, 1)), [], 2);
+            near = least(:) <= obj.BasinTol & res.Status(:) == "ok";
+            cls(near) = k(near);
+        end
+
+        function text = basinText(obj)
+            % What Basins found, with a space in front.
+            [cls, E] = obj.basinClasses();
+            if isempty(E)
+                text = " Basins: the plane has no stable equilibrium, so every start is grey." ...
+                    + " Check Find equilibria above the plane, or click one with Equilibrium mode.";
+                return
+            end
+            text = sprintf(" Basins: %d of %d starts ended within 1 percent of the window of a stable equilibrium (%d in the list); the others are grey.", ...
+                nnz(cls), numel(cls), size(E, 2));
+        end
+
+        function c = basinColor(obj, k)
+            c = [0.60 0.60 0.60];
+            if k > 0
+                c = obj.BasinColors(1 + mod(k - 1, size(obj.BasinColors, 1)), :);
+            end
+        end
+
+        function drawBasins(obj, ax, idx)
+            % Each start of the grid in the color of its class.
+            [cls, E] = obj.basinClasses();
+            for k = 0:size(E, 2)
+                X = obj.Result.X0(idx, cls == k);
+                if isempty(X)
+                    continue
+                end
+                c = num2cell(obj.Studio.Plane.toDisplay(X.').', 2);
+                line(ax, c{:}, Marker = "s", MarkerSize = 6, LineStyle = "none", ...
+                    Color = obj.basinColor(k), MarkerFaceColor = obj.basinColor(k), ...
+                    Tag = "pc-ensemble-basin", UserData = k, PickableParts = "none", HitTest = "off");
+            end
+        end
+
+        function fillBasins(obj, columns)
+            % One row per stable equilibrium, then the starts of the rest.
+            [cls, E] = obj.basinClasses();
+            K = size(E, 2);
+            rows = cell(K + 1, 2 + numel(columns));
+            for k = 1:K
+                rows(k, :) = [{sprintf('eq %d', k), nnz(cls == k)}, num2cell(E(columns, k).')];
+            end
+            rows(K + 1, :) = [{'other', nnz(cls == 0)}, repmat({'-'}, 1, numel(columns))];
+            obj.Summary = rows;
+            obj.Ui.Table.Data = rows;
+            obj.refreshHeaders();
+            for k = 1:K + 1
+                addStyle(obj.Ui.Table, uistyle(FontColor = obj.basinColor(mod(k, K + 1)), ...
+                    FontWeight = "bold"), "cell", [k 1]);
+            end
+        end
+
         function removeMarks(~, st)
             if isempty(st) || ~isvalid(st) || isempty(st.Plane) || ~isvalid(st.Plane)
                 return
@@ -1045,6 +1161,11 @@ classdef EnsemblePanel < handle
             columns = 1;
             if ~isempty(plane) && isvalid(plane)
                 columns = unique([plane.XIndex plane.YIndex], "stable");
+            end
+            removeStyle(obj.Ui.Table);
+            if obj.basins()
+                obj.fillBasins(columns);
+                return
             end
             rows = cell(0, 2 + numel(columns));
             if ~isempty(res)
@@ -1089,7 +1210,11 @@ classdef EnsemblePanel < handle
             end
             vars = obj.Model.Variables;
             names = vars(unique([plane.XIndex plane.YIndex], "stable"));
-            obj.Ui.Table.ColumnName = [{'Status', 'Members'}, cellstr("Mean " + names(:).')];
+            if obj.basins()
+                obj.Ui.Table.ColumnName = [{'Basin', 'Members'}, cellstr(names(:).')];
+            else
+                obj.Ui.Table.ColumnName = [{'Status', 'Members'}, cellstr("Mean " + names(:).')];
+            end
         end
 
         function dropResult(obj)
@@ -1130,6 +1255,9 @@ classdef EnsemblePanel < handle
             obj.Ui.Cancel.Enable = matlab.lang.OnOffSwitchState(obj.Busy);
             if ~obj.Busy
                 obj.Ui.Progress.Text = '';
+                if obj.basins()
+                    obj.Ui.Progress.Text = 'Color: the stable equilibrium within 1 % of the window of the end state; grey: other.';
+                end
             end
         end
 
@@ -1167,8 +1295,9 @@ classdef EnsemblePanel < handle
             ui.T = field(g, 1, 3, "T", "pc-ens-t", '', "End time (end iterate of a map). Opens with the T of the plane");
             ui.Samples = field(g, 1, 5, "Samples", "pc-ens-samples", '', ...
                 "Output times after 0, evenly spread to T. Empty: the end time only");
-            ui.Show = uidropdown(g, Items = {'End states', 'Trajectories'}, Value = 'End states', ...
-                Tag = "pc-ens-show", Tooltip = "What the plane shows", ...
+            ui.Show = uidropdown(g, Items = {'End states', 'Trajectories', 'Basins'}, Value = 'End states', ...
+                Tag = "pc-ens-show", ...
+                Tooltip = "What the plane shows. Basins: each start colored by the stable equilibrium its run ends at", ...
                 ValueChangedFcn = @(~, ~) obj.guard(@() obj.showChanged()));
             ui.Show.Layout.Row = 1;
             ui.Show.Layout.Column = [7 8];

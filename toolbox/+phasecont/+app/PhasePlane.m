@@ -6137,6 +6137,22 @@ classdef PhasePlane < handle
             s = app.FitSeries;
         end
 
+        function E = stableEquilibria(app)
+            % The states of the stable equilibria (fixed points of a map)
+            % of the Points list and of those found by a click, one per
+            % column, each once; for the Basins of the Ensemble tab.
+            clicked = app.Items(cellfun(@(c) isa(c, "phasecont.Point"), app.Items));
+            pts = [num2cell(app.AutoEquilibria(:)); clicked(:)];
+            E = zeros(numel(app.Model.Variables), 0);
+            for k = 1:numel(pts)
+                u = pts{k}.U(:);
+                if isequal(app.stableOf(pts{k}), true) ...
+                        && ~any(all(abs(E - u) <= 1e-6 * max(1, abs(u)), 1))
+                    E(:, end + 1) = u; %#ok<AGROW>
+                end
+            end
+        end
+
         function exportRunNumbers(app, varargin)
             % The button Export numbers of the Time tab: every run of the
             % plane, or what phasecont.internal.exportNumbers is told.
