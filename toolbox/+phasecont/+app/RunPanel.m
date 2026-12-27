@@ -813,7 +813,6 @@ classdef RunPanel < handle
             obj.Queue = [];
             if ~isempty(obj.Pressing)
                 % A cancelled press replaces nothing and runs nothing again.
-                obj.Pressing.Old = zeros(1, 0);
                 obj.Pressing.Stopped = true;
                 p = obj.Pressing;
                 % Whether the press still had branch points to follow.
@@ -2408,10 +2407,12 @@ classdef RunPanel < handle
         function note = endPress(obj, cancelled)
             % A press of the button Diagram ended: the branches of the last
             % press for the same parameter go, when nothing was started from
-            % them. NOTE says so, or is "".
+            % them. NOTE says so, or is "". A press that was cancelled, also
+            % one whose run ended just before that, replaces nothing.
             note = "";
             press = obj.Pressing;
             obj.Pressing = [];
+            cancelled = cancelled || press.Stopped;
             if isempty(press.Runs)
                 return
             end
