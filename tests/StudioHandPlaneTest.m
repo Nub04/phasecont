@@ -332,5 +332,45 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             testCase.verifySubstring(p.Status, "Point " + names(k) + ": ");
             testCase.verifyFalse(contains(p.Status, "of 3"), p.Status);
         end
+
+        % ---- the hint and the words of the Time tab ----
+
+        function theHintOfTheTimeTabIsClearOfTheEquilibria(testCase)
+            st = testCase.typed("x' = r*x - x^3", "r = -1");
+            testCase.showTime(st);
+            ax = testCase.one(st, "pc-time-axes");
+            hint = testCase.one(st, "pc-time-empty");
+            drawnow;
+            hint.Units = "normalized";
+            e = hint.Extent;
+            lines = findobj(ax, "Tag", "pc-time-equilibrium");
+            testCase.assertNotEmpty(lines);
+            for h = lines.'
+                at = (h.Value - ax.YLim(1)) / diff(ax.YLim);
+                testCase.verifyFalse(at >= e(2) && at <= e(2) + e(4), ...
+                    "the hint lies on the line x = " + h.Value);
+            end
+            testCase.verifyGreaterThan(e(2), 0.75);
+            testCase.verifyEqual(hint.BackgroundColor, ax.Color);
+        end
+
+        function theWordsAtTheLinesHaveABackgroundInBothThemes(testCase)
+            st = testCase.open("par r=1" + newline + "x'=r*x-x^3" + newline + "init x=0.5" ...
+                + newline + "done" + newline);
+            testCase.showTime(st);
+            for name = ["light" "dark" "light"]
+                st.setTheme(name);
+                drawnow;
+                ax = testCase.one(st, "pc-time-axes");
+                words = findobj(ax, "Tag", "pc-time-equilibrium-word");
+                testCase.assertNumElements(words, 3, name);
+                for w = words.'
+                    testCase.verifyEqual(w.BackgroundColor, ax.Color, name);
+                    testCase.verifyEqual(w.Color, ax.XColor, name);
+                end
+                testCase.verifyEqual(sort(testCase.timeWords(st)), ["stable" "stable" "unstable"]);
+                testCase.verifyNumElements(findobj(ax, "Tag", "pc-time-equilibrium"), 3);
+            end
+        end
     end
 end

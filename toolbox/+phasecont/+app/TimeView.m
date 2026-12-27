@@ -169,6 +169,9 @@ classdef TimeView < handle
                 set(findobj(ax, "Tag", "pc-time-key", "-and", "UserData", true), ...
                     "Color", ax.XColor);
                 set(findobj(ax, "Tag", "pc-time-equilibrium"), "Color", ax.XColor);
+                set(findobj(ax, "Tag", "pc-time-equilibrium-word"), ...
+                    "Color", ax.XColor, "BackgroundColor", ax.Color);
+                set(findobj(ax, "Tag", "pc-time-empty"), "BackgroundColor", ax.Color);
             end
         end
     end
@@ -204,7 +207,7 @@ classdef TimeView < handle
                 h = obj.drawField(ax.XLim, ax.YLim);
                 uistack(h, "bottom");
             end
-            lines = findobj(ax, "Tag", "pc-time-equilibrium");
+            lines = findobj(ax, "-regexp", "Tag", "^pc-time-equilibrium");
             if ~isempty(lines)
                 delete(lines);
                 obj.drawEquilibria();
@@ -379,15 +382,41 @@ classdef TimeView < handle
         function drawEquilibria(obj)
             % A line at each marked equilibrium (fixed point) of a
             % one-variable model, solid when it is stable and dashed when it
-            % is not, as the plane marks them, with the word of each.
+            % is not, as the plane marks them, with the word of each on the
+            % color of the axes, over the slope marks and under the curves.
             ax = obj.Ui.Axes;
             [values, stable, words] = obj.Plane.lineEquilibria(ax.YLim);
             styles = ["--" "-"];
             for k = 1:numel(values)
-                h = yline(ax, values(k), styles(1 + stable(k)), words(k), ...
-                    Color = ax.XColor, LineWidth = 0.75, Interpreter = "none", ...
-                    LabelHorizontalAlignment = "right", Tag = "pc-time-equilibrium");
+                h = yline(ax, values(k), styles(1 + stable(k)), Color = ax.XColor, ...
+                    LineWidth = 0.75, Tag = "pc-time-equilibrium");
                 h.PickableParts = "none";
+            end
+            % The label of a line has no background, so each word is a text.
+            % It is placed when all lines are in and the limits are set.
+            if isempty(values)
+                return
+            end
+            xr = ax.XLim;
+            yr = ax.YLim;
+            texts = gobjects(1, 0);
+            for k = find(values >= yr(1) & values <= yr(2))
+                % Under the line when there is no room over it.
+                stand = "bottom";
+                if values(k) > yr(2) - 0.08 * diff(yr)
+                    stand = "top";
+                end
+                texts(end+1) = text(ax, xr(2) - 0.005 * diff(xr), values(k), words(k), ...
+                    Color = ax.XColor, BackgroundColor = ax.Color, Margin = 1, ...
+                    FontSize = h.FontSize, HorizontalAlignment = "right", ...
+                    VerticalAlignment = stand, Interpreter = "none", Clipping = "on", ...
+                    HitTest = "off", PickableParts = "none", ...
+                    Tag = "pc-time-equilibrium-word"); %#ok<AGROW>
+            end
+            field = findobj(ax, "Tag", "pc-time-field");
+            if ~isempty(texts) && ~isempty(field)
+                uistack(texts, "bottom");
+                uistack(field, "bottom");
             end
         end
 
@@ -574,7 +603,7 @@ classdef TimeView < handle
             chosen = string(obj.Ui.List.Value);
             at = find(ismember(vars, chosen));
             delete(findobj(ax, "-regexp", "Tag", ...
-                "^(pc-time-(series|stop|empty|equilibrium|field)|pc-fit-time-.*)$"));
+                "^(pc-time-(series|stop|empty|equilibrium(-word)?|field)|pc-fit-time-.*)$"));
             fit = p.fitSeries();
             runs = obj.shownRuns();
             Y = obj.columns(runs);
@@ -713,9 +742,11 @@ classdef TimeView < handle
                 end
             end
             if msg ~= ""
-                % Over the middle of the axes, whatever their limits.
-                text(ax, 0.5, 0.5, char(msg), Units = "normalized", ...
-                    HorizontalAlignment = "center", Tag = "pc-time-empty");
+                % Near the top of the axes, whatever their limits: the middle
+                % is where the line of an equilibrium often runs.
+                text(ax, 0.5, 0.94, char(msg), Units = "normalized", ...
+                    HorizontalAlignment = "center", VerticalAlignment = "top", ...
+                    BackgroundColor = ax.Color, Tag = "pc-time-empty");
             end
         end
 
