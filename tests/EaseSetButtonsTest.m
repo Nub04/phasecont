@@ -48,6 +48,22 @@ classdef EaseSetButtonsTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function aSetWorksOnAOneVariableModelAMapAndADelayModel(testCase)
+            nl = newline;
+            texts = {"par a=1" + nl + "x'=-a*x" + nl + "init x=1" + nl + "set s {a=2, x=0.5}" + nl + "done"
+                "par a=0.5" + nl + "x(t+1)=a*x" + nl + "init x=1" + nl + "set s {a=2, x=0.5}" + nl + "done"
+                "par a=1, tau=1" + nl + "x'=-a*delay(x,tau)" + nl + "init x=1" + nl ...
+                    + "set s {a=2, x=0.5}" + nl + "@ delay=2" + nl + "done"};
+            for k = 1:numel(texts)
+                st = testCase.window(texts{k});
+                testCase.press(st, "Set: s");
+                testCase.verifyEqual(st.Plane.Params(1), 2, texts{k});
+                testCase.verifySubstring(st.Status, ...
+                    "Set s of the file: a = 2; start values x = 0.5.");
+                delete(st);
+            end
+        end
+
         function eachSetBlockHasAButton(testCase)
             st = testCase.window(testCase.Text);
             b = testCase.buttons(st);
