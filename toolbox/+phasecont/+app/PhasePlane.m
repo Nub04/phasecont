@@ -113,6 +113,15 @@ classdef PhasePlane < handle
     % Hold, under More, keeps the curves shown now in a lighter color while
     % parameters change; a second press releases them.
     %
+    % More. "Angle x, y" draws a variable as an angle, from 0 to 2 pi or
+    % from -pi to pi, and is refused when the right-hand side changes as the
+    % variable grows by 2 pi. "Section" marks where the runs cross a value of
+    % a variable (up, down or both), or, for a model that uses t, the states
+    % every period P. "Save picture" writes the plot, or the bifurcation
+    % diagram, to a png, pdf or jpg file. Graphics tags: pc-wrap-x,
+    % pc-wrap-y, pc-section-cut, pc-section-value, pc-section (the marks;
+    % UserData has their times T and states X), pc-save-picture.
+    %
     % Edits. A parameter edited in the table computes the runs on screen
     % again with the new value and solves the equilibria found by click from
     % their old points; one that Newton's method no longer finds is dropped,
