@@ -1,4 +1,4 @@
-function [t, x] = sectionPoints(m, p, T, X, section)
+function [t, x, cut] = sectionPoints(m, p, T, X, section)
 %SECTIONPOINTS The points of a Poincare section of one run. Internal.
 %   [t, x] = phasecont.internal.sectionPoints(M, P, T, X, SECTION) takes the
 %   rows T and X of a run of the model M with the parameters P. SECTION has
@@ -6,11 +6,14 @@ function [t, x] = sectionPoints(m, p, T, X, section)
 %   counts crossings on which the variable grows with t, bit 2 those on which
 %   it falls), or the field Period, with which the points are the states at
 %   t = 0, Period, 2*Period and so on. t is the times of the points and x has
-%   one row per point.
+%   one row per point. With the field Turn (2 pi for a variable drawn as an
+%   angle) the variable is cut at Value + k Turn for every whole k. A run
+%   gives at most 100000 such points; CUT is true when there were more.
 %
 %   Between two rows the state is the cubic with the states and right-hand
 %   sides of both ends (cubic Hermite interpolation: Wikipedia, "Cubic
 %   Hermite spline", interpolation on an arbitrary interval).
+cut = false;
 T = T(:);
 if numel(T) > 1 && T(end) < T(1)
     T = flipud(T);
@@ -31,11 +34,30 @@ if isfield(section, "Period")
     end
     % The row before each time.
     at = discretize(t, T);
+elseif isfield(section, "Turn")
+    % The levels Value + k Turn that each step passes, one crossing each.
+    c = (X(:, section.Variable) - section.Value) / section.Turn;
+    up = floor(c(2:end)) - floor(c(1:end-1));
+    down = ceil(c(1:end-1)) - ceil(c(2:end));
+    up(~(up > 0) | bitand(section.Direction, 1) == 0) = 0;
+    down(~(down > 0) | bitand(section.Direction, 2) == 0) = 0;
+    n1 = up + down;
+    most = 100000;
+    total = cumsum(n1);
+    cut = ~isempty(total) && total(end) > most;
+    n1 = max(0, n1 - max(0, total - most));
+    at = repelem((1:numel(n1)).', n1);
+    nth = (1:numel(at)).' - repelem(cumsum(n1) - n1, n1);
+    rising = up(at) > 0;
+    k = ceil(c(at)) - nth;
+    k(rising) = floor(c(at(rising))) + nth(rising);
+    level = section.Value + k * section.Turn;
 else
     g = X(:, section.Variable) - section.Value;
     up = bitand(section.Direction, 1) > 0 & g(1:end-1) < 0 & g(2:end) >= 0;
     down = bitand(section.Direction, 2) > 0 & g(1:end-1) > 0 & g(2:end) <= 0;
     at = find(up | down);
+    level = repmat(section.Value, numel(at), 1);
 end
 if isempty(at)
     t = zeros(0, 1);
@@ -54,11 +76,11 @@ else
     k = section.Variable;
     lo = zeros(numel(at), 1);
     hi = ones(numel(at), 1);
-    below = x0(:, k) < section.Value;
+    below = x0(:, k) < level;
     for it = 1:53
         s = (lo + hi) / 2;
         u = cubic(s, h, x0(:, k), x1(:, k), f0(:, k), f1(:, k));
-        same = (u < section.Value) == below;
+        same = (u < level) == below;
         lo(same) = s(same);
         hi(~same) = s(~same);
     end

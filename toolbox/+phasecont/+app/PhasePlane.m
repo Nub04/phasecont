@@ -7981,7 +7981,7 @@ classdef PhasePlane < handle
             end
             why = app.noSectionReason();
             code = 0;
-            if why == "" && app.SectionKind == 2
+            if why == "" && app.SectionKind == 2 && ~app.Model.Autonomous
                 code = -1;
             elseif why == "" && app.SectionKind == 1
                 at = find(vars == app.SectionVariable, 1);
@@ -8098,6 +8098,11 @@ classdef PhasePlane < handle
                 end
                 said = "Section " + name + " = " + app.SectionText;
                 cut = struct("Variable", at, "Value", app.SectionValue, "Direction", app.SectionWays);
+                if app.angleOf(at)
+                    % An angle passes the value once every turn.
+                    cut.Turn = 2 * pi;
+                    said = said + " (and every 2 pi from it)";
+                end
                 words = [", going up" ", going down" ", both ways"];
                 said = said + words(app.SectionWays);
             end
@@ -8108,6 +8113,7 @@ classdef PhasePlane < handle
             idx = app.plottedIndices();
             points = 0;
             thinned = 0;
+            more = false;
             for k = 1:numel(runs)
                 tr = runs{k};
                 if ~isempty(tr.Thin)
@@ -8116,7 +8122,8 @@ classdef PhasePlane < handle
                     thinned = thinned + 1;
                     continue
                 end
-                [t, x] = phasecont.internal.sectionPoints(app.Model, tr.P, tr.T, tr.X, cut);
+                [t, x, over] = phasecont.internal.sectionPoints(app.Model, tr.P, tr.T, tr.X, cut);
+                more = more || over;
                 if isempty(t)
                     continue
                 end
@@ -8136,6 +8143,9 @@ classdef PhasePlane < handle
             end
             said = said + ": " + counted(points, "point", "points") + " on " ...
                 + counted(numel(runs) - thinned, "run", "runs") + ".";
+            if more
+                said = said + " Only the first 100000 points of a run are marked.";
+            end
             if thinned > 0
                 said = said + " " + thinnedNote(thinned);
             end

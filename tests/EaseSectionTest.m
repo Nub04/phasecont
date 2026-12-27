@@ -172,6 +172,27 @@ classdef EaseSectionTest < matlab.unittest.TestCase
             testCase.verifyEmpty(findobj(p.Axes, "Tag", "pc-section"));
         end
 
+        function anAngleIsCutOnceEveryTurn(testCase)
+            % A pendulum that goes over the top: y = 3 whenever x = 2 pi k.
+            [st, p] = testCase.open("x'=y" + newline + "y'=-sin(x)" + newline ...
+                + "init x=0,y=3" + newline + "@ total=20" + newline + "done" + newline);
+            p.addTrajectory(0, 3);
+            testCase.choose(st, "pc-wrap-x", 2);
+            testCase.section(st, 1, '0', 1);
+            [t, X] = testCase.marks(p);
+            turns = floor(p.Items{1}.X(end, 1) / (2 * pi));
+            testCase.assertGreaterThan(turns, 3);
+            testCase.verifyNumElements(t, turns);
+            testCase.verifyEqual(X(:, 1), 2 * pi * (1:turns).', AbsTol = 1e-9);
+            testCase.verifyEqual(X(:, 2), repmat(3, turns, 1), AbsTol = 1e-3);
+            h = findobj(p.Axes, "Tag", "pc-section");
+            testCase.verifyLessThan(max(abs(h.XData)), 1e-8);
+            testCase.verifySubstring(p.Status, "2 pi");
+            % Drawn as it is, x = 0 is passed only at the start.
+            testCase.choose(st, "pc-wrap-x", 0);
+            testCase.verifyEmpty(findobj(p.Axes, "Tag", "pc-section"));
+        end
+
         function aForcedModelTakesAPeriod(testCase)
             [st, p] = testCase.open(testCase.Forced);
             p.setT(30);
