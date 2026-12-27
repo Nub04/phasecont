@@ -47,6 +47,15 @@ classdef EnsemblePanel < handle
     % each axis measured in the length of its window. All other starts, and
     % members that stopped early, are one grey class named "other".
     %
+    % On a map the button Orbit diagram (tags pc-ens-orbit and
+    % pc-ens-orbit-*) runs one ensemble over Values values of the parameter
+    % Par from From to To, in double precision from the start values of the
+    % plane, leaves out Skip iterates and draws the Keep after them against
+    % the value, in a figure of its own (tag pc-orbit-figure). It opens with
+    % Values 400, Skip 500 and Keep 100; From and To have no value until
+    % typed. It holds at most 1e7 numbers (variables times Values times
+    % Keep).
+    %
     % The parameters are those of the plane, shared by every member. A result
     % in single precision is labeled as such in the status line and is meant
     % for screening: refine it in double precision before it feeds
@@ -110,6 +119,9 @@ classdef EnsemblePanel < handle
         Timer = []
         Started = []
         InTick (1,1) logical = false
+        % The orbit diagram that the run going computes, or [].
+        Orbit = []
+        OrbitFigure = []
         DevicesText (1,1) string = ""
         % What More set in place of a filled box, for the end of the run.
         MoreNote (1,1) string = ""
@@ -131,6 +143,12 @@ classdef EnsemblePanel < handle
         % Basins: an end state belongs to an equilibrium within this share of
         % the window (owner value), and the colors of the classes.
         BasinTol = 0.01
+        % Orbit diagram (maps): the boxes it opens with (owner values) and
+        % the most numbers, variables times Values times Keep, it holds.
+        OrbitValues = 400
+        OrbitSkip = 500
+        OrbitKeep = 100
+        MaxOrbitNumbers = 1e7
         BasinColors = [0 0.45 0.74; 0.85 0.33 0.10; 0.47 0.67 0.19; 0.49 0.18 0.56; ...
             0.93 0.69 0.13; 0.30 0.75 0.93; 0.64 0.08 0.18]
     end
@@ -392,6 +410,63 @@ classdef EnsemblePanel < handle
     end
 
     methods (Hidden)
+        function startOrbit(obj)
+            % The button Orbit diagram: each of Values values of the
+            % parameter from From to To is one member of an ensemble run of
+            % the map, in double precision, from the start values of the
+            % plane; Skip iterates are left out and Keep are drawn.
+            if obj.Busy
+                error("phasecont:app:busy", "The ensemble is running. Cancel it or wait for it to end.");
+            end
+            obj.Studio.requireIdle();
+            plane = obj.Studio.Plane;
+            if isempty(plane) || ~isvalid(plane)
+                error("phasecont:app:noPlane", "There is no phase plane.");
+            end
+            m = obj.Model;
+            par = string(obj.Ui.OrbitPar.Value);
+            from = obj.orbitNumber("OrbitFrom", "From", -realmax, realmax, false);
+            to = obj.orbitNumber("OrbitTo", "To", -realmax, realmax, false);
+            values = obj.orbitNumber("Values", "Values", 2, obj.MaxMembers, true);
+            skip = obj.orbitNumber("Skip", "Skip", 0, double(intmax("uint32")), true);
+            keep = obj.orbitNumber("Keep", "Keep", 1, double(intmax("uint32")), true);
+            if from == to
+                error("phasecont:app:badOption", "From and To are equal: give two values.");
+            end
+            n = numel(m.Variables);
+            if n * values * keep > obj.MaxOrbitNumbers
+                error("phasecont:app:badOption", "Values times Keep times %d variables is %g numbers, " ...
+                    + "and the orbit diagram holds at most %g: type a smaller Values or Keep.", ...
+                    n, n * values * keep, obj.MaxOrbitNumbers);
+            end
+            if skip + keep > double(intmax("uint32"))
+                error("phasecont:app:badOption", "Skip plus Keep is at most %d.", intmax("uint32"));
+            end
+            x0 = plane.startValues();
+            at = linspace(from, to, values);
+            p = repmat(plane.Params(:), 1, values);
+            p(m.Parameters == par, :) = at;
+            args = {"Precision", "double", "Backend", string(obj.Ui.Backend.Value)};
+            device = strtrim(string(obj.Ui.Device.Value));
+            if device ~= ""
+                args = [args, {"Device", str2double(device)}];
+            end
+            more = phasecont.app.RunPanel.parseMore(string(obj.Ui.More.Value));
+            args = phasecont.app.RunPanel.mergePairs(args, more);
+            args = phasecont.app.RunPanel.mergePairs(args, {"Precision", "double"});
+            tspan = [0, skip + (1:keep)];
+            run = phasecont.Run.ensemble(m, repmat(x0(:), 1, values), p, tspan, args{:});
+            obj.Orbit = struct("Par", par, "At", at, "Skip", skip, "Keep", keep, ...
+                "Var", plane.XIndex);
+            obj.Current = run;
+            obj.Started = tic;
+            obj.Busy = true;
+            obj.Studio.claimBusy("ensemble");
+            obj.refreshControls();
+            obj.setStatus(sprintf("Orbit diagram running: %d values of %s.", values, par));
+            obj.startTimer();
+        end
+
         function tick(obj)
             % One step of the timer: poll the run and, when it has stopped,
             % keep its result. A failure ends the run and goes to the status
@@ -485,7 +560,7 @@ classdef EnsemblePanel < handle
             % the panel of the same model after an edit (Studio.openEdited).
             s = struct("Filled", obj.Filled);
             for name = ["Grid" "T" "Samples" "Precision" "Dt" "Rtol" "Atol" ...
-                    "Backend" "Device" "More" "Show"]
+                    "Backend" "Device" "More" "Show" obj.orbitBoxes()]
                 s.(name) = obj.Ui.(name).Value;
             end
         end
@@ -493,7 +568,7 @@ classdef EnsemblePanel < handle
         function takeBoxState(obj, s)
             % Put what boxState read into the boxes. A result is not kept.
             for name = ["Grid" "T" "Samples" "Precision" "Dt" "Rtol" "Atol" ...
-                    "Backend" "Device" "More" "Show"]
+                    "Backend" "Device" "More" "Show" obj.orbitBoxes()]
                 obj.Ui.(name).Value = s.(name);
             end
             obj.Filled = s.Filled;
@@ -756,6 +831,14 @@ classdef EnsemblePanel < handle
             s = struct("Grid", num2str(obj.DefaultGrid), "T", '', "Samples", '', ...
                 "Precision", char(prec), "Dt", '', "Rtol", char(tol(1)), "Atol", char(tol(2)), ...
                 "Backend", 'auto', "Device", '', "More", '', "Show", 'End states');
+            if obj.Model.IsMap && ~isempty(obj.Model.Parameters)
+                s.OrbitPar = char(obj.Model.Parameters(1));
+                s.OrbitFrom = '';
+                s.OrbitTo = '';
+                s.Values = num2str(obj.OrbitValues);
+                s.Skip = num2str(obj.OrbitSkip);
+                s.Keep = num2str(obj.OrbitKeep);
+            end
         end
 
         function fillUsual(obj)
@@ -941,8 +1024,18 @@ classdef EnsemblePanel < handle
             obj.Busy = false;
             obj.Studio.releaseBusy("ensemble");
             obj.refreshControls();
+            orbit = obj.Orbit;
+            obj.Orbit = [];
+            if state == "cancelled" && ~isempty(orbit)
+                obj.setStatus("The orbit diagram was cancelled.");
+                return
+            end
             if state == "cancelled"
                 obj.setStatus("The ensemble was cancelled. It has no result.");
+                return
+            end
+            if ~isempty(orbit)
+                obj.showOrbit(orbit, res);
                 return
             end
             obj.Result = res;
@@ -983,6 +1076,7 @@ classdef EnsemblePanel < handle
         end
 
         function fail(obj, err)
+            obj.Orbit = [];
             obj.stopTimer();
             run = obj.Current;
             obj.Current = [];
@@ -1144,6 +1238,66 @@ classdef EnsemblePanel < handle
             end
         end
 
+        function names = orbitBoxes(obj)
+            names = strings(1, 0);
+            if obj.Model.IsMap
+                names = ["OrbitPar" "OrbitFrom" "OrbitTo" "Values" "Skip" "Keep"];
+            end
+        end
+
+        function v = orbitNumber(obj, box, name, low, high, whole)
+            text = strtrim(string(obj.Ui.(box).Value));
+            v = str2double(text);
+            if ~isreal(v) || ~isfinite(v) || v < low || v > high || (whole && v ~= floor(v))
+                if whole
+                    error("phasecont:app:badOption", "%s must be a whole number from %.10g to %.10g.", name, low, high);
+                end
+                error("phasecont:app:badOption", "Type a number in %s, the parameter value of the orbit diagram.", name);
+            end
+        end
+
+        function showOrbit(obj, orbit, res)
+            % The kept iterates of each value against the value, in a figure
+            % of its own; a value whose run stopped early is left out.
+            ok = res.Status == "ok";
+            if orbit.Keep == 1
+                states = res.Final(orbit.Var, ok);
+            else
+                first = size(res.States, 2) - orbit.Keep + 1;
+                states = reshape(res.States(orbit.Var, first:end, ok), orbit.Keep, []);
+            end
+            at = repelem(orbit.At(ok), orbit.Keep);
+            fig = obj.OrbitFigure;
+            if isempty(fig) || ~isvalid(fig)
+                window = obj.Studio.Plane.Figure;
+                fig = figure(Name = "PhaseCont orbit diagram", Tag = "pc-orbit-figure", ...
+                    Visible = window.Visible, WindowStyle = "normal");
+                if isprop(fig, "Theme") && isprop(window, "Theme")
+                    fig.Theme = window.Theme.BaseColorStyle;
+                end
+                obj.Studio.adoptFigure(fig);
+                obj.OrbitFigure = fig;
+            end
+            delete(findobj(fig, "Type", "axes"));
+            ax = axes(fig, Box = "on");
+            line(ax, at(:), states(:), LineStyle = "none", Marker = ".", MarkerSize = 2, ...
+                Color = [0 0.45 0.74], Tag = "pc-orbit-dots");
+            name = obj.Model.Variables(orbit.Var);
+            xlabel(ax, orbit.Par, Interpreter = "none");
+            ylabel(ax, name, Interpreter = "none");
+            title(ax, sprintf("%s after %d skipped iterates, %d kept", name, orbit.Skip, orbit.Keep), ...
+                Interpreter = "none");
+            grid(ax, "on");
+            xlim(ax, sort(orbit.At([1 end])));
+            said = sprintf("Orbit diagram: %d values of %s from %.10g to %.10g, %d iterates skipped, " ...
+                + "%d kept, in its own figure.", numel(orbit.At), orbit.Par, orbit.At(1), orbit.At(end), ...
+                orbit.Skip, orbit.Keep);
+            if ~all(ok)
+                said = said + sprintf(" %d values are left out: their runs stopped early.", nnz(~ok));
+            end
+            obj.setStatus(said);
+        end
+
         function removeMarks(~, st)
             if isempty(st) || ~isvalid(st) || isempty(st.Plane) || ~isvalid(st.Plane)
                 return
@@ -1248,8 +1402,11 @@ classdef EnsemblePanel < handle
         function refreshControls(obj)
             on = matlab.lang.OnOffSwitchState(~obj.Busy);
             for name = ["Grid" "T" "Samples" "Precision" "Dt" "Rtol" "Atol" ...
-                    "Backend" "Device" "More" "Show" "Devices" "Clear"]
+                    "Backend" "Device" "More" "Show" "Devices" "Clear" obj.orbitBoxes()]
                 obj.Ui.(name).Enable = on;
+            end
+            if obj.Model.IsMap
+                obj.Ui.Orbit.Enable = matlab.lang.OnOffSwitchState(~obj.Busy && ~isempty(obj.Model.Parameters));
             end
             obj.Ui.Start.Enable = on;
             obj.Ui.Cancel.Enable = matlab.lang.OnOffSwitchState(obj.Busy);
@@ -1283,11 +1440,12 @@ classdef EnsemblePanel < handle
             root.Padding = [4 2 4 2];
             root.RowSpacing = 3;
             root.RowHeight = {"fit", "1x"};
-            g = uigridlayout(root, [5 8]);
+            rows = 5 + 2 * obj.Model.IsMap;
+            g = uigridlayout(root, [rows 8]);
             g.Padding = [0 0 0 0];
             g.RowSpacing = 3;
             g.ColumnSpacing = 3;
-            g.RowHeight = repmat({22}, 1, 5);
+            g.RowHeight = repmat({22}, 1, rows);
             g.ColumnWidth = {34, "1x", 34, "1x", 54, "1x", 34, "1x"};
             ui = struct();
             ui.Grid = field(g, 1, 1, "Grid", "pc-ens-grid", num2str(obj.DefaultGrid), ...
@@ -1341,6 +1499,32 @@ classdef EnsemblePanel < handle
             ui.Progress = uilabel(g, Text = '', Tag = "pc-ens-progress");
             ui.Progress.Layout.Row = 5;
             ui.Progress.Layout.Column = [1 8];
+            if obj.Model.IsMap
+                % The orbit diagram of a map: one ensemble run over a parameter.
+                lbl(g, 6, 1, "Par.");
+                names = cellstr(obj.Model.Parameters(:).');
+                ui.OrbitPar = uidropdown(g, Items = names, Tag = "pc-ens-orbit-par", ...
+                    Tooltip = "The parameter of the orbit diagram");
+                ui.OrbitPar.Layout.Row = 6;
+                ui.OrbitPar.Layout.Column = 2;
+                ui.OrbitFrom = field(g, 6, 3, "From", "pc-ens-orbit-from", '', "First value of the parameter");
+                ui.OrbitTo = field(g, 6, 5, "To", "pc-ens-orbit-to", '', "Last value of the parameter");
+                ui.Orbit = uibutton(g, Text = "Orbit diagram", Tag = "pc-ens-orbit", ...
+                    Tooltip = "Iterate at each value and plot the kept iterates against the parameter", ...
+                    ButtonPushedFcn = @(~, ~) obj.guard(@() obj.startOrbit()));
+                ui.Orbit.Layout.Row = 6;
+                ui.Orbit.Layout.Column = [7 8];
+                ui.Skip = field(g, 7, 1, "Skip", "pc-ens-orbit-skip", num2str(obj.OrbitSkip), ...
+                    "Iterates at the start of each value that are not drawn");
+                ui.Keep = field(g, 7, 3, "Keep", "pc-ens-orbit-keep", num2str(obj.OrbitKeep), ...
+                    "Iterates drawn for each value");
+                ui.Values = field(g, 7, 5, "Values", "pc-ens-orbit-values", num2str(obj.OrbitValues), ...
+                    "How many values of the parameter, From to To");
+                if isempty(names)
+                    ui.Orbit.Enable = "off";
+                    ui.Orbit.Tooltip = "The map has no parameter to vary";
+                end
+            end
             ui.Table = uitable(root, Data = cell(0, 4), ...
                 ColumnName = {'Status', 'Members', 'Mean x', 'Mean y'}, ...
                 ColumnWidth = {90, 70, 'auto', 'auto'}, RowName = {}, ...
