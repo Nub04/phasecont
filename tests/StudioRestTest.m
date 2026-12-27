@@ -259,7 +259,8 @@ classdef StudioRestTest < matlab.unittest.TestCase
         function bothOpenButtonsOpenAModelFile(testCase)
             st = testCase.open(testCase.Hopf);
             f = testCase.write("m.ode", "u'=-u" + newline + "done" + newline);
-            % No dialog comes up: a uigetfile of this test names the file.
+            % No dialog comes up: GetFile of the window names the file for the
+            % top bar, and a uigetfile of this test for the settings.
             [folder, name, ext] = fileparts(f);
             stand = testCase.write("uigetfile.m", ...
                 "function [f, d] = uigetfile(varargin)" + newline ...
@@ -270,6 +271,8 @@ classdef StudioRestTest < matlab.unittest.TestCase
             buttons = [findall(st.Figure, "Tag", "pc-tool-open"); ...
                 findall(st.Figure, "-isa", "matlab.ui.control.Button", "Tooltip", "Open session")];
             testCase.assertNumElements(buttons, 2, "one in the top bar, one in the settings");
+            % The button of the top bar asks through GetFile, which tests set.
+            st.GetFile = @(varargin) deal(char(name + ext), char(folder + filesep));
             top = buttons(1);
             top.ButtonPushedFcn(top, struct());
             testCase.verifyEqual(st.Model.Variables, "u");
