@@ -253,6 +253,14 @@ classdef EaseSectionTest < matlab.unittest.TestCase
             testCase.verifySubstring(p.Status, "thinned");
         end
 
+        function theScriptSaysThatTheMarksAreNotInIt(testCase)
+            [st, p] = testCase.open(testCase.Center);
+            p.addTrajectory(1, 0);
+            testCase.verifyFalse(contains(st.scriptText(), "section"));
+            testCase.section(st, 1, '0.5', 3);
+            testCase.verifySubstring(st.scriptText(), "The section marks of the window are not in this script.");
+        end
+
         function resetTurnsItOff(testCase)
             [st, p] = testCase.open(testCase.Center);
             p.addTrajectory(1, 0);

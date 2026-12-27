@@ -28,8 +28,8 @@ classdef StudioScript
     % The runs take the Hmax, the tolerances and the step limit of the run in
     % the window. The equilibria that the window marks by itself are plotted as
     % numbers, the window limits are set on a 2D plot (not for a variable that
-    % the window draws as an angle), and a map with one
-    % variable is drawn with phasecont.cobweb. The nullclines, the arrows, the
+    % the window draws as an angle), and a map with one variable is drawn with
+    % phasecont.cobweb. The nullclines, the arrows, the section marks, the
     % ensemble and the fit are not in the script; it says so.
     %
     % The script silences phasecont:simulate:stoppedEarly and
@@ -396,6 +396,9 @@ classdef StudioScript
                 end
                 if ~m.IsMap && ~m.IsDelay && numel(vars) > 1
                     L(end+1, 1) = "% The nullclines and arrows of the window are not in this script.";
+                end
+                if ~isempty(findobj(plane.Axes, "Tag", "pc-section"))
+                    L(end+1, 1) = "% The section marks of the window are not in this script.";
                 end
                 if cobweb || (numel(shown) == 2 && numel(vars) > 1 && plane.Coordinates == "euclidean")
                     % A variable that the window draws as an angle is plotted
