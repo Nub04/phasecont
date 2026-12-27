@@ -2700,6 +2700,19 @@ classdef RunPanel < handle
                 end
             end
             % A curve with no special point, as with Detect = [] under More.
+            tf = obj.backAtStart(br) > 0;
+        end
+
+        function row = backAtStart(obj, br)
+            % The row of the equilibrium branch BR at which it is back at its
+            % start, running the same way, after its parameter turned back
+            % twice or more; 0 when it never is.
+            row = 0;
+            N = size(br.U, 1);
+            if br.Type ~= "EP" || N < 4
+                return
+            end
+            a = br.Alpha(:, 1);
             d = a - a(1);
             u0 = br.U(1, :).';
             p = br.P;
@@ -2723,7 +2736,7 @@ classdef RunPanel < handle
                 catch
                 end
                 if obj.sameState(x, u0) && sameWay(br, 1, i)
-                    tf = true;
+                    row = i + 1;
                     return
                 end
             end
@@ -3969,6 +3982,14 @@ classdef RunPanel < handle
                 + "would not help";
         end
 
+        function call = callOf(obj, k)
+            % The call that made branch K, or none for one of a session file.
+            call = cell(1, 0);
+            if k <= numel(obj.BranchCalls)
+                call = obj.BranchCalls{k};
+            end
+        end
+
         function [Y, Lo] = limitValues(obj)
             % The y values of each drawn branch that count for the limits. Of
             % a branch that has no end, only those within the values of the
@@ -3981,11 +4002,7 @@ classdef RunPanel < handle
             away = false(size(Y));
             for i = 1:numel(Y)
                 k = obj.Drawn(i).Index;
-                call = cell(1, 0);
-                if k <= numel(obj.BranchCalls)
-                    call = obj.BranchCalls{k};
-                end
-                away(i) = obj.endless(obj.Branches{k}, call) ~= "";
+                away(i) = obj.endless(obj.Branches{k}, obj.callOf(k)) ~= "";
             end
             if ~any(away)
                 return
@@ -5405,7 +5422,23 @@ classdef RunPanel < handle
             end
             % The stability of the cycles of a delay model is not computed.
             unknown = br.Type == "LC" && size(br.Tests, 2) == 0;
-            stabilityRuns(ax, x, hi, stable, color, sp, px, py, unknown);
+            % A closed loop is drawn over one lap: over many, the dashes of
+            % the laps fill each other's gaps. Its rows all stay for the
+            % clicks and the limits.
+            rows = (1:numel(x)).';
+            drawnSp = sp;
+            at = (1:numel(sp)).';
+            if br.Stop == "MaxSteps" && br.Type == "EP" ...
+                    && ~obj.constantParameter(br, obj.callOf(k))
+                lap = obj.backAtStart(br);
+                if lap > 0
+                    rows = (1:lap).';
+                    at = find(arrayfun(@(s) s.Index, sp(:)) <= lap);
+                    drawnSp = sp(at);
+                end
+            end
+            stabilityRuns(ax, x(rows), hi(rows), stable(rows), color, drawnSp, ...
+                px(at), py(at), unknown);
             if br.Type == "LC" && way == ""
                 stabilityRuns(ax, x, lo, stable, color, sp, px, low, unknown);
             end
@@ -5426,7 +5459,8 @@ classdef RunPanel < handle
             for other = obj.imagesOf(br)
                 [oh, ~] = obj.reduce(br, other.U);
                 [os, ~] = obj.reduce(br, other.Special);
-                stabilityRuns(ax, x, oh, stable, color, sp, px, os, false);
+                stabilityRuns(ax, x(rows), oh(rows), stable(rows), color, drawnSp, ...
+                    px(at), os(at), false);
                 obj.Drawn(end+1) = struct("Index", k, "X", x, "Y", oh, ...
                     "Lo", nan(size(oh)), "SX", none, "SY", none, "SK", none);
             end

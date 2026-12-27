@@ -195,5 +195,26 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
             testCase.verifyNumElements(r.Branches, first, st.Status);
         end
 
+        function aClosedLoopIsDrawnOnce(testCase)
+            st = testCase.open(testCase.Circle);
+            st.Plane.setWindow([-2 2 -1 1]);
+            st.Plane.selectPoint(find(arrayfun(@(p) p.U(1) > 0, st.Plane.AutoEquilibria), 1));
+            r = st.Runner;
+            r.setFree("r");
+            r.setSteps(300);
+            testCase.start(st);
+            br = r.Branches{1};
+            testCase.assertNumElements(br.Alpha, 301);
+            testCase.verifySubstring(st.Status, "a closed loop");
+            long = 0;
+            for h = reshape(findobj(st.Figure, "-regexp", "Tag", "^pc-diagram-(stable|unstable)$"), 1, [])
+                long = long + sum(hypot(diff(h.XData), diff(h.YData)), "omitnan");
+            end
+            % One lap of the circle of radius 1, and not more than the lap
+            % and a step past the start.
+            testCase.verifyGreaterThan(long, 0.95 * 2 * pi);
+            testCase.verifyLessThan(long, 1.1 * 2 * pi);
+        end
+
     end
 end
