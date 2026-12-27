@@ -558,8 +558,15 @@ classdef TimeView < handle
             % over limits that are known before they are.
             slopes = ~m.IsMap && ~m.IsDelay && isscalar(obj.Names);
             obj.Ui.Slopes.Visible = slopes;
+            % The field and the equilibrium lines are those of the variable:
+            % with an aux quantity alone there is nothing to draw them for.
+            obj.Ui.Slopes.Enable = isequal(at, 1);
             obj.Ui.Slopes.Tooltip = "Short lines with the slope " + vars(1) + "' at each point. " ...
                 + "Every solution follows them.";
+            if ~isequal(at, 1)
+                obj.Ui.Slopes.Tooltip = "The slope field is drawn when only " + vars(1) ...
+                    + " is chosen in the list.";
+            end
             xr = [];
             yr = [];
             % A drag must not wait for what only reads: the slope field is
@@ -627,7 +634,7 @@ classdef TimeView < handle
                 ax.YLim = yr;
             end
             % After the limits are set: the lines are searched in them.
-            if ~held
+            if ~held && any(at == 1)
                 obj.drawEquilibria();
             end
             obj.Stopped = stopped;

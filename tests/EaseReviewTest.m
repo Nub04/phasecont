@@ -92,6 +92,32 @@ classdef EaseReviewTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(p.Status, "was not wrapped"), p.Status);
         end
 
+        function anAuxQuantityAloneGetsNoSlopesAndNoEquilibriumLines(testCase)
+            [st, p] = testCase.open("x'=x*(1-x/2)" + newline + "aux growth=x*(1-x/2)" ...
+                + newline + "init x=0.2" + newline + "@ total=8,xlo=-1,xhi=4" + newline + "done" + newline);
+            p.addTrajectory(0.2, 0);
+            tabs = findobj(st.Figure, "Tag", "pc-plane-tabs");
+            old = tabs.SelectedTab;
+            new = tabs.Children(string({tabs.Children.Title}) == "Time");
+            tabs.SelectedTab = new;
+            tabs.SelectionChangedFcn(tabs, struct("NewValue", new, "OldValue", old));
+            list = findobj(st.Figure, "Tag", "pc-time-vars");
+            box = findobj(st.Figure, "Tag", "pc-time-slopes");
+            list.Value = {'growth'};
+            list.ValueChangedFcn(list, struct());
+            testCase.verifyEmpty(findobj(st.Figure, "Tag", "pc-time-equilibrium"));
+            testCase.verifyFalse(logical(box.Enable));
+            testCase.verifySubstring(string(box.Tooltip), "only x is chosen");
+            list.Value = {'x', 'growth'};
+            list.ValueChangedFcn(list, struct());
+            testCase.verifyNumElements(findobj(st.Figure, "Tag", "pc-time-equilibrium"), 2);
+            testCase.verifyFalse(logical(box.Enable));
+            list.Value = {'x'};
+            list.ValueChangedFcn(list, struct());
+            testCase.verifyTrue(logical(box.Enable));
+            testCase.verifyNumElements(findobj(st.Figure, "Tag", "pc-time-field"), 1);
+        end
+
         function theSlopeFieldBoxSaysWhatItDid(testCase)
             [st, p] = testCase.open(testCase.Forced);
             p.addTrajectory(0.5, 0);
