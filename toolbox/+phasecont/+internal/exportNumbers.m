@@ -35,9 +35,13 @@ if where == ""
     end
 end
 name = string(name);
-what = height(tbl) + " rows of " + numel(parts) + " " + many.(id);
+rows = height(tbl) + " rows";
+if height(tbl) == 1
+    rows = "1 row";
+end
+what = rows + " of " + numel(parts) + " " + many.(id);
 if numel(parts) == 1
-    what = height(tbl) + " rows of 1 " + id;
+    what = rows + " of 1 " + id;
 end
 if where == "file"
     if name == ""

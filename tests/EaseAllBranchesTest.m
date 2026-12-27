@@ -113,6 +113,8 @@ classdef EaseAllBranchesTest < matlab.unittest.TestCase
             testCase.verifyEqual(count(lat.Source, "\begin{axis}"), before + 1);
             lat.insertDiagramTable(-1);
             testCase.verifySubstring(lat.Source, "Special points of branch 1 (EP in a).");
+            % Only one of the two branches has special points.
+            testCase.verifySubstring(lat.Status, "Inserted a table.");
             st.Runner.clearDiagram();
             testCase.verifyEqual(numel(pick.Items), 1);
         end

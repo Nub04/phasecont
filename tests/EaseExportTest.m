@@ -58,6 +58,14 @@ classdef EaseExportTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function oneRowIsSaidInTheSingular(testCase)
+            st = testCase.open();
+            testCase.addTeardown(@() evalin("base", "clear pcOneRow"));
+            said = phasecont.internal.exportNumbers(st, {table(1, VariableNames = "x")}, ...
+                "run", "workspace", "pcOneRow");
+            testCase.verifySubstring(said, "Put 1 row of 1 run into");
+        end
+
         function theButtonsSayWhyTheyAreGrey(testCase)
             st = testCase.open();
             testCase.verifyEqual(string(testCase.one(st, "pc-diagram-export").Enable), "off");

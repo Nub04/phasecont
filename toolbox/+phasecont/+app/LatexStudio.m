@@ -855,7 +855,11 @@ classdef LatexStudio < handle
             if n == 0
                 error("phasecont:latex:emptyTable", "No branch has special points to list.");
             end
-            app.setStatus(sprintf("Inserted %d tables.", n));
+            said = "Inserted a table.";
+            if n > 1
+                said = sprintf("Inserted %d tables.", n);
+            end
+            app.setStatus(said);
         end
 
         function br = diagramBranch(app, k)
