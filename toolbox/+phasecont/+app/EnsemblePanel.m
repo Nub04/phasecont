@@ -863,6 +863,9 @@ classdef EnsemblePanel < handle
                 return
             end
             v = plane.T;
+            if isempty(v) && obj.Model.IsMap
+                v = plane.MapDefault;
+            end
             if isempty(v) && ~obj.Model.IsMap ...
                     && phasecont.internal.totalOption(obj.Model.Options) == ""
                 v = plane.DefaultT;

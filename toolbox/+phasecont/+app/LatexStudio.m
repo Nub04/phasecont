@@ -31,7 +31,7 @@ classdef LatexStudio < handle
     % Methods
     %   newDocument, setSource, setDigits, openFile, saveFile, insertModel,
     %   insertFigure, insertTable, insertDiagramFigure, insertDiagramTable,
-    %   compile, selectError, openPdf, delete
+    %   compile, selectError, openPdf, refreshDiagram, refreshBranches, delete
     %
     % Options of the command: Visible, Executable, Timeout, and Opener, a
     % function handle that Open PDF calls with the path of the PDF.
@@ -327,8 +327,9 @@ classdef LatexStudio < handle
                 app (1,1) phasecont.app.LatexStudio
                 m (1,1) phasecont.Model
             end
-            app.insertText(phasecont.app.LatexStudio.modelBlock(m));
-            said = "Inserted the model source.";
+            [tex, small] = phasecont.app.LatexStudio.modelBlock(m);
+            app.insertText(tex);
+            said = "Inserted the model source." + small;
             codes = lettersToDeclare(m.Source);
             if ~isempty(codes)
                 letters = arrayfun(@letterOf, codes(1:min(end, 8)));
@@ -444,8 +445,11 @@ classdef LatexStudio < handle
             end
             errs = app.Result.Errors;
             if k < 1 || k > numel(errs)
-                error("phasecont:app:noSuchError", ...
-                    "There are %d errors, so %d is not one of them.", numel(errs), k);
+                said = sprintf("There are %d errors", numel(errs));
+                if isscalar(errs)
+                    said = "There is 1 error";
+                end
+                error("phasecont:app:noSuchError", "%s, so %d is not one of them.", said, k);
             end
             lines = app.errorContext(errs(k));
             app.Ui.List.Value = app.Ui.List.Items{k};
@@ -589,10 +593,16 @@ classdef LatexStudio < handle
             merged = [lines(1:at-1); ""; block(:); ""; lines(at:end)];
         end
 
-        function tex = modelBlock(m)
+        function [tex, said, off] = modelBlock(m)
             % The source text of a model (any object with a Source) in a
             % verbatim block. Text that holds the end of the block cannot be
             % written inside it and raises phasecont:latex:badInput.
+            % A line longer than the page is set in smaller type: a line of
+            % the article of this tab holds 65, 73, 81 and 92 characters in
+            % normal, small, footnote and script size (measured with
+            % pdflatex). SAID says which size was taken, and names the lines
+            % that are too long even then; "" for a block in normal size. OFF
+            % is true when a line runs off the page.
             src = string(m.Source);
             if contains(src, "\end{verbatim}")
                 error("phasecont:latex:badInput", "%s", ...
@@ -601,8 +611,32 @@ classdef LatexStudio < handle
             if ~endsWith(src, newline)
                 src = src + newline;
             end
-            tex = "\noindent\textbf{Model source}" + newline + "\begin{verbatim}" ...
-                + newline + src + "\end{verbatim}";
+            tex = "\begin{verbatim}" + newline + src + "\end{verbatim}";
+            said = "";
+            off = false;
+            fit = [65 73 81 92];
+            width = strlength(erase(splitlines(src), char(13)));
+            longest = max(width);
+            if longest > fit(1)
+                sizes = ["small" "footnotesize" "scriptsize"];
+                k = min([find(longest <= fit(2:end), 1), numel(sizes)]);
+                tex = "\begingroup\" + sizes(k) + newline + tex + newline + "\endgroup";
+                said = sprintf(" The model source is in smaller type, for a line of %d characters.", longest);
+                over = find(width > fit(end));
+                off = ~isempty(over);
+                if off
+                    named = "Line " + over(1);
+                    verb = " runs";
+                    if numel(over) > 1
+                        named = "Lines " + join(string(over(1:end-1)), ", ") + " and " + over(end);
+                        verb = " run";
+                    end
+                    said = " " + named + " of the model source" + verb + " off the page, " ...
+                        + "which holds " + fit(end) + " characters. On the Source tab, break it " ...
+                        + "with a \ at the end of the first part.";
+                end
+            end
+            tex = "\noindent\textbf{Model source}" + newline + tex;
         end
 
         function lines = declareLetters(lines, src)
@@ -869,8 +903,11 @@ classdef LatexStudio < handle
                 list = st.Runner.Branches;
             end
             if k < 1 || k > numel(list)
-                error("phasecont:app:noBranch", ...
-                    "The diagram has %d branches, so %d is not one of them.", numel(list), k);
+                said = sprintf("The diagram has %d branches", numel(list));
+                if isscalar(list)
+                    said = "The diagram has 1 branch";
+                end
+                error("phasecont:app:noBranch", "%s, so %d is not one of them.", said, k);
             end
             br = list{k};
         end
@@ -918,8 +955,8 @@ classdef LatexStudio < handle
             bar.Layout.Row = 1;
             uibutton(bar, Text = "New", ...
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.newAsked()));
-            uibutton(bar, Text = "Open", ButtonPushedFcn = @(~, ~) app.onOpen());
-            uibutton(bar, Text = "Save", ButtonPushedFcn = @(~, ~) app.onSave());
+            uibutton(bar, Text = "Open", Tag = "pc-latex-open", ButtonPushedFcn = @(~, ~) app.onOpen());
+            uibutton(bar, Text = "Save", Tag = "pc-latex-save", ButtonPushedFcn = @(~, ~) app.onSave());
             uilabel(bar, Text = "Digits", HorizontalAlignment = "right");
             ui.Digits = uieditfield(bar, "text", Value = '');
             ui.Branch = uidropdown(bar, Items = {'(no Branch in the workspace)'}, ...

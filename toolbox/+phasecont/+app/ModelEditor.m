@@ -51,7 +51,13 @@ classdef ModelEditor < handle
     % on the last good model. Save as .ode writes that model's source text.
     % In the Studio, Check and Open in plane give the plane its opening
     % picture; after an edit that keeps the variables and the kind they
-    % compute the runs again. A file read by Open file is a new model.
+    % compute the runs again. A file read by Open file is a new model. When
+    % that file changes on disk, a Check or a change of tab says so until
+    % Open file reads it again; a file that is gone is named once.
+    %
+    % After a good Check with an empty Initial box the status line names each
+    % line of the Equations tab that is a formula, such as y = -4*x, since it
+    % adds no variable.
     %
     % Diagnostics is a struct array with the fields Line, Column, Message
     % and Id. A check that works can hold warnings of the parser in it (Id
@@ -134,6 +140,10 @@ classdef ModelEditor < handle
         CheckAgain (1,1) logical = false
         % Whether the Check button was pressed in the gesture that runs.
         Pressed (1,1) logical = false
+        % The file that Open file read last, as struct(File, Time, Bytes,
+        % Gone), to say when it changes on disk; [] without one. Gone is
+        % true once it was said that the file is no longer there.
+        FileSeen = []
     end
 
     properties (Constant, Access = private)
@@ -325,6 +335,7 @@ classdef ModelEditor < handle
             app.SourceName = string(stem) + ".ode";
             app.setSource(ode);
             app.selectTab("Source");
+            app.seeFile(file);
             % Another file is another model: the plane does not keep what
             % it showed for the one before. That holds once the file has
             % built (checkTab), not for a file that fails.
@@ -355,6 +366,12 @@ classdef ModelEditor < handle
             closer = onCleanup(@() fclose(fid));
             fprintf(fid, "%s", char(app.Source));
             clear closer
+            % The file that was opened now holds what was saved.
+            d = dir(file);
+            if ~isempty(app.FileSeen) && isscalar(d) ...
+                    && string(fullfile(d.folder, d.name)) == app.FileSeen.File
+                app.seeFile(file);
+            end
             status = "Saved " + file;
             open = app.Model.Variables(isnan(app.Model.Init));
             if ~isempty(open)
@@ -428,6 +445,7 @@ classdef ModelEditor < handle
             app.Model = m;
             app.Fresh = false;
             app.FilePending = false;
+            app.FileSeen = [];
             app.Source = m.Source;
             app.setSource(m.Source);
             app.selectTab("Source");
@@ -493,6 +511,7 @@ classdef ModelEditor < handle
                 if byUser
                     app.notTaken(sprintf("%d problem(s), see the list under Check.", n));
                 end
+                app.sayFileChanged();
                 ok = false;
                 return
             end
@@ -565,6 +584,12 @@ classdef ModelEditor < handle
             end
             if app.Tab == "Equations"
                 status = status + constantNote(app.lines(app.Ui.Eq), m.Variables);
+                % With initial values typed for the variables, a line that
+                % has none is meant as a formula. With an empty box a
+                % forgotten prime would pass without a word.
+                if all(strtrim(string(app.lines(app.Ui.Ini))) == "")
+                    status = status + formulaNote(app.lines(app.Ui.Eq), m.Variables);
+                end
             end
             status = status + caseNote(app.formulaNames(), [m.Variables m.Parameters]);
             app.setStatus(status);
@@ -574,7 +599,51 @@ classdef ModelEditor < handle
             if shared
                 app.shareModel(m, byUser);
             end
+            if isvalid(app)
+                app.sayFileChanged();
+            end
             ok = true;
+        end
+
+        function seeFile(app, file)
+            % Keep the size and the time of FILE, which was just read.
+            app.FileSeen = [];
+            d = dir(file);
+            if isscalar(d)
+                app.FileSeen = struct("File", string(fullfile(d.folder, d.name)), ...
+                    "Time", d.datenum, "Bytes", d.bytes, "Gone", false);
+            end
+        end
+
+        function sayFileChanged(app)
+            % Say when the file that was opened is not what is on disk now.
+            % Nothing is read again by itself.
+            seen = app.FileSeen;
+            if isempty(seen)
+                return
+            end
+            [~, name, ext] = fileparts(seen.File);
+            d = dir(seen.File);
+            hint = "";
+            if ~isscalar(d)
+                if ~seen.Gone
+                    hint = "The file " + name + ext + " is no longer on disk.";
+                    app.FileSeen.Gone = true;
+                end
+            elseif d.datenum ~= seen.Time || d.bytes ~= seen.Bytes
+                hint = "The file " + name + ext + " changed on disk since it was " ...
+                    + "opened; Open file reads it again.";
+            end
+            if hint == ""
+                return
+            end
+            if ~contains(app.Status, hint)
+                app.setStatus(strip(app.Status + " " + hint));
+            end
+            st = app.Studio;
+            if ~isempty(st) && isvalid(st) && ~contains(st.Status, hint)
+                st.setStatus(strip(st.Status + " " + hint));
+            end
         end
 
         function m = build(app)
@@ -821,6 +890,12 @@ classdef ModelEditor < handle
                 end
                 if other ~= ""
                     hint = other;
+                    % The hint says what the engine said of a second
+                    % derivative: once is enough.
+                    if startsWith(hint, "Write a second derivative")
+                        d(k).Message = regexprep(d(k).Message, ...
+                            "; for a second derivative write .*?`v'=\.\.\.`", "");
+                    end
                     d(k).Message = d(k).Message + ". " + hint;
                     continue
                 end
@@ -1064,23 +1139,24 @@ classdef ModelEditor < handle
             end
 
             g = uigridlayout(ui.Tabs.Equations, [4 2]);
-            g.ColumnWidth = {"1.5x", "1x"};
-            % Tight, so the Parameters and Initial boxes keep a line in the
+            g.ColumnWidth = {"1x", "1x"};
+            % The equations take the whole width, with Parameters and Initial
+            % side by side under them. Tight, so those two keep a line in the
             % smallest window.
             g.RowHeight = {16, "1x", 16, "1x"};
             g.RowSpacing = 2;
             g.ColumnSpacing = 6;
             g.Padding = [4 2 4 2];
             place(uilabel(g, Text = "Equations", ...
-                Tooltip = "One equation per line: x' = ... or dx/dt = ...; a map is x(t+1) = ..."), 1, 1);
+                Tooltip = "One equation per line: x' = ... or dx/dt = ...; a map is x(t+1) = ..."), 1, [1 2]);
             ui.Eq = uitextarea(g, Tag = "pc-editor-eq", ...
                 ValueChangedFcn = @(~, ~) app.onTextEdited());
-            place(ui.Eq, [2 4], 1);
+            place(ui.Eq, 2, [1 2]);
             place(uilabel(g, Text = "Parameters", ...
-                Tooltip = "name = value per line or per entry; 1/3 and 2*pi work"), 1, 2);
+                Tooltip = "name = value per line or per entry; 1/3 and 2*pi work"), 3, 1);
             ui.Par = uitextarea(g, Tag = "pc-editor-par", ...
                 ValueChangedFcn = @(~, ~) app.onTextEdited());
-            place(ui.Par, 2, 2);
+            place(ui.Par, 4, 1);
             place(uilabel(g, Text = "Initial", ...
                 Tooltip = "Initial values, name = value per line or per entry; x(0) = 1 and 1/3 work"), 3, 2);
             ui.Ini = uitextarea(g, Tag = "pc-editor-ini", ...
@@ -1144,7 +1220,8 @@ classdef ModelEditor < handle
             buttons.Layout.Row = 2;
             ui.OpenFile = uibutton(buttons, Text = "Open file", ...
                 ButtonPushedFcn = @(~, ~) app.onOpen());
-            ui.Check = uibutton(buttons, Text = "Check", ...
+            ui.Check = uibutton(buttons, Text = "Check", Tag = "pc-editor-check", ...
+                Tooltip = "Build the model from the tab that shows. Key: Ctrl+Enter.", ...
                 ButtonPushedFcn = @(~, ~) app.onCheck());
             ui.Phase = uibutton(buttons, Text = "Open in plane", Tooltip = "Open the model in the phase plane", ...
                 ButtonPushedFcn = @(~, ~) app.onPhasePlane());
@@ -1288,6 +1365,7 @@ classdef ModelEditor < handle
 
         function onTab(app, ev)
             app.Tab = string(ev.NewValue.Tag);
+            app.guard(@() app.sayFileChanged());
         end
 
         function onTextEdited(app)
@@ -1471,16 +1549,24 @@ classdef ModelEditor < handle
     end
 
     methods (Hidden)
-        function openAsked(app, file)
-            % openAsked(app, FILE) is what the Open button does with the file
-            % that was chosen: it asks first when unsaved branches would go,
-            % then reads FILE.
+        function chooseFile(app)
+            % The button Open file of the editor, for the card of first
+            % steps of the window.
+            app.guard(@() app.onOpen());
+        end
+
+        function ok = openAsked(app, file)
+            % OK = openAsked(app, FILE) is what the Open button does with the
+            % file that was chosen: it asks first when unsaved branches would
+            % go, then reads FILE. OK is true when the file was read, also
+            % when its text has problems to mend.
+            ok = false;
             if ~app.mayReplace("Open the file and discard them?") || ~isvalid(app)
                 return
             end
             [~, ~, ext] = fileparts(file);
             if lower(string(ext)) ~= ".m"
-                app.guard(@() app.openFile(file));
+                ok = app.readAsked(@() app.openFile(file), file);
                 return
             end
             answer = inputdlg({ ...
@@ -1492,7 +1578,22 @@ classdef ModelEditor < handle
             if isempty(answer)
                 return
             end
-            app.guard(@() app.openMatlabFile(file, answer));
+            ok = app.readAsked(@() app.openMatlabFile(file, answer), file);
+        end
+
+        function ok = readAsked(app, action, file)
+            % Run ACTION, which reads FILE, and put FILE among the recent
+            % files of the window when it was read.
+            ok = false;
+            try
+                action();
+                ok = true;
+            catch err
+                app.report(err);
+            end
+            if ok && isvalid(app) && ~isempty(app.Studio) && isvalid(app.Studio)
+                app.Studio.rememberFile(file);
+            end
         end
 
         function openMatlabFile(app, file, answer)
@@ -2118,6 +2219,29 @@ if isscalar(fixed)
 elseif ~isempty(fixed)
     note = note + " " + strjoin(fixed, ", ") ...
         + " are fixed constants; put them in Parameters to get sliders.";
+end
+end
+
+function note = formulaNote(lines, variables)
+% A line y = -4*x on the Equations tab is a formula: y is no variable. Name
+% such lines, and say what an equation looks like. A line with a number
+% alone is the business of constantNote.
+note = "";
+names = strings(1, 0);
+plain = phasecont.internal.plainEquations(lines);
+for line = reshape(string(plain), 1, [])
+    if ~isempty(regexpi(line, '^\s*d(one)?\s*(#.*)?$', "once"))
+        break
+    end
+    tok = regexp(line, '^\s*([A-Za-z_]\w*)\s*=\s*(.*)$', "tokens", "once");
+    if isempty(tok) || any(strcmpi(variables, tok{1})) || ~isempty(regexp(tok{2}, ...
+            '^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*;?\s*(?:#.*)?$', "once"))
+        continue
+    end
+    names(end+1) = string(tok{1}); %#ok<AGROW>
+end
+if ~isempty(names)
+    note = " In " + formulaSentence(names, lines);
 end
 end
 

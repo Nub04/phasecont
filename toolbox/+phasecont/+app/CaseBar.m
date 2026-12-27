@@ -19,6 +19,10 @@ classdef CaseBar < handle
     % (markCurrent). A case that names a parameter the model lacks
     % (setModelNames) is grey and cannot be chosen; it is never dropped.
     %
+    % setSets puts a button in front of the cases for each set block of the
+    % model file. Such a button is not a case: it is not saved, renamed or
+    % deleted, and a press calls SetChosenFcn with its number.
+    %
     % cases() returns a struct array with the fields Name and Values, where
     % each value is text with 17 digits ("0.10000000000000001", "-0",
     % "Inf"). It goes through jsonencode and jsondecode with every bit, and
@@ -37,6 +41,9 @@ classdef CaseBar < handle
     properties (Hidden, Transient)
         % Called as HeightChangedFcn(pixels) when Height changes.
         HeightChangedFcn = []
+        % Called as SetChosenFcn(k) when the button of the k-th set of
+        % setSets is pressed.
+        SetChosenFcn = []
     end
 
     properties (Hidden, SetAccess = private, Transient)
@@ -60,6 +67,8 @@ classdef CaseBar < handle
         Values = cell(1, 0)
         Flags = zeros(1, 0, "uint8")
         Buttons = gobjects(1, 0)
+        % The buttons of the set blocks of the model file.
+        SetButtons = gobjects(1, 0)
         % The context menus, children of the figure and not of the panel.
         Menus = gobjects(1, 0)
         NextId = 1
@@ -189,6 +198,30 @@ classdef CaseBar < handle
             obj.refresh();
         end
 
+        function setSets(obj, names, tips)
+            % setSets(obj, NAMES, TIPS) makes a button for each set block of
+            % the model file, with its name from NAMES and the line of TIPS
+            % that says what it sets. The buttons of an earlier call go; at
+            % most MaxCases are made. A name that comes twice gets a number.
+            if ~obj.alive()
+                return
+            end
+            names = reshape(string(names), 1, []);
+            tips = reshape(string(tips), 1, []);
+            n = min(numel(names), obj.MaxCases);
+            delete(obj.SetButtons(isvalid(obj.SetButtons)));
+            obj.SetButtons = gobjects(1, n);
+            shown = strings(1, n);
+            for k = 1:n
+                shown(k) = unique_(names(k), shown(1:k-1));
+                obj.SetButtons(k) = uibutton(obj.Rows, Text = char("Set: " + shown(k)), ...
+                    Tag = "pc-set", Tooltip = char(tips(k)), ...
+                    ButtonPushedFcn = @(~, ~) act(obj, @(o) o.pressSet(k)));
+            end
+            obj.Plan = {};
+            obj.refresh();
+        end
+
         function setBase(obj, values)
             % setBase(obj, VALUES) gives the values of the model, which the
             % name of the first case is compared with.
@@ -200,6 +233,15 @@ classdef CaseBar < handle
             % parameter outside NAMES.
             obj.ModelNames = reshape(string(names), 1, []);
             if obj.alive()
+                % The bar shows for a model without parameters when its file
+                % has sets; there is nothing to store in a case then.
+                if isempty(obj.ModelNames)
+                    obj.AddButton.Enable = "off";
+                    obj.AddButton.Tooltip = "A case stores parameter values, and this model has no parameter.";
+                else
+                    obj.AddButton.Enable = "on";
+                    obj.AddButton.Tooltip = "Store the present parameter values as a case";
+                end
                 obj.refresh();
             end
         end
@@ -248,6 +290,13 @@ classdef CaseBar < handle
         end
 
         % ---- the actions of the buttons and menus ----
+
+        function pressSet(obj, k)
+            obj.closeField();
+            if ~isempty(obj.SetChosenFcn)
+                obj.SetChosenFcn(k);
+            end
+        end
 
         function addCase(obj)
             obj.closeField();
@@ -502,11 +551,21 @@ classdef CaseBar < handle
                 obj.FieldWidth + obj.OkWidth + obj.Gap;
         end
 
+        function w = setWidths(obj)
+            % The estimated width of each button of a set, as widths gives it
+            % for the cases.
+            w = zeros(1, numel(obj.SetButtons));
+            for k = 1:numel(obj.SetButtons)
+                w(k) = textPixels(string(obj.SetButtons(k).Text)) + obj.ButtonMargin;
+            end
+        end
+
         function plan = wrap(obj, width)
-            % The cases in each row; the first row starts with "+ Case".
+            % The buttons in each row, the sets first and then the cases,
+            % counted together; the first row starts with "+ Case".
             plan = {zeros(1, 0)};
             used = obj.AddWidth;
-            w = obj.widths();
+            w = [obj.setWidths(), obj.widths()];
             for k = 1:numel(w)
                 if used + obj.Gap + w(k) > width && used > 0
                     plan{end+1} = zeros(1, 0); %#ok<AGROW>
@@ -532,9 +591,10 @@ classdef CaseBar < handle
                 plan = obj.wrap(limit);
             end
             renaming = bitand(obj.Flags, obj.Renaming) ~= 0;
+            sets = numel(obj.SetButtons);
             % A button that is wider than the bar gets the width of the bar.
-            cut = obj.widths() > limit & ~renaming;
-            key = [plan, {renaming, strlength(obj.Names), cut*limit}];
+            cut = [obj.setWidths(), obj.widths()] > limit & [true(1, sets), ~renaming];
+            key = [plan, {renaming, strlength(obj.Names), cut*limit, obj.setWidths()}];
             if isequal(key, obj.Plan)
                 return
             end
@@ -542,6 +602,9 @@ classdef CaseBar < handle
             % Take everything out of the old row grids before they go.
             old = findobj(obj.Rows.Children, "flat", "Type", "uigridlayout");
             obj.AddButton.Parent = obj.Rows;
+            for k = 1:sets
+                obj.SetButtons(k).Parent = obj.Rows;
+            end
             for k = 1:numel(obj.Buttons)
                 obj.Buttons(k).Parent = obj.Rows;
             end
@@ -562,8 +625,17 @@ classdef CaseBar < handle
                     put(obj.AddButton, line, 1);
                     cells = {'fit'};
                 end
-                for k = plan{r}
-                    if renaming(k)
+                for at = plan{r}
+                    k = at - sets;
+                    if k < 1
+                        put(obj.SetButtons(at), line, numel(cells) + 1);
+                        if cut(at)
+                            obj.SetButtons(at).HorizontalAlignment = "left";
+                            cells = [cells, {limit}]; %#ok<AGROW>
+                        else
+                            cells = [cells, {'fit'}]; %#ok<AGROW>
+                        end
+                    elseif renaming(k)
                         % The button waits, out of sight, under the field.
                         put(obj.Buttons(k), line, numel(cells) + 1);
                         obj.Buttons(k).Visible = "off";
@@ -573,7 +645,7 @@ classdef CaseBar < handle
                     else
                         put(obj.Buttons(k), line, numel(cells) + 1);
                         obj.Buttons(k).Visible = "on";
-                        if cut(k)
+                        if cut(at)
                             obj.Buttons(k).HorizontalAlignment = "left";
                             cells = [cells, {limit}]; %#ok<AGROW>
                         else

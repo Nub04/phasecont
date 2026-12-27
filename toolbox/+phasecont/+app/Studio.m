@@ -72,13 +72,21 @@ classdef Studio < handle
     %   LayoutMode    "wide" or "narrow"
     %   SelectedPoint the equilibrium picked in the Points list, or empty
     %
-    % Window size. A new window is 1400 by 850 pixels, smaller where the
-    % screen has no room for it with its title bar. In a window narrower than about 1450 pixels the right
+    % Window size. A new window is 1450 by 850 pixels, smaller where the
+    % screen has no room for it with its title bar; a hidden one is 1400 by
+    % 850. In a window narrower than about 1450 pixels the right
     % column (Diagram, Run, Ensemble, Fit) is a tab named "Diagram and runs"
     % next to Workspace, so the plane keeps most of the width; LayoutMode is
     % "wide" or "narrow". In a window narrower still, the Points column and
     % then the Model column are tabs as well. applyLayout sets the columns
     % from the window size and runs when the window is resized.
+    %
+    % Opening. The list Examples and recent of the toolbar opens the models
+    % under toolbox/examples and the last eight files that were opened; "Clear
+    % the list" empties the recent ones. A window on screen keeps them in the
+    % MATLAB preferences (group PhaseCont, name recent). The Open button
+    % takes session files and model files. An empty window shows the first
+    % steps under the plot.
     %
     % Sessions. openSession(file) and saveSession(file) load and save the
     % session of the phase plane, with the branches of the diagram; the
@@ -88,9 +96,27 @@ classdef Studio < handle
     % buttons ask first. A hidden window, a script and a batch run are not
     % asked, and delete and the methods never ask.
     %
+    % Keys and mouse
+    %   Ctrl+S       Save session; on the LaTeX tab, Save of that tab
+    %   Ctrl+O       Open; on the LaTeX tab, Open of that tab
+    %   Ctrl+Enter   Check
+    %   F5           Run, from the start values
+    %   F8           remove the last run
+    %   Shift+F8     bring back what F8 or Clear removed
+    % On a Mac, Cmd takes the place of Ctrl. A key acts as a click on its
+    % button, after it has taken what is typed into a box, and says why when
+    % it cannot work. A dialog or a pop-out figure does not take these keys.
+    %   Phase plane  a click starts a run (or what Click mode says), the
+    %                wheel zooms, a drag with the right or middle button, or
+    %                with Shift or Ctrl held, moves the window; in 3D a drag
+    %                turns the view
+    %   Diagram      a click picks a point, the wheel zooms, a drag with the
+    %                right or middle button moves it, a double click shows
+    %                all of it
+    %
     % Methods: openModel, openSession, saveSession, show, setTheme,
     % setStatus, applyLayout, scriptText, copyScript, exportLatex,
-    % replaySession, delete. The window
+    % replaySession, exportLatexTo, delete. The window
     % closes with the close button or delete(app); both free the figure and
     % every panel in it.
 
@@ -160,6 +186,23 @@ classdef Studio < handle
         % as uigetfile and uiputfile are. Tests set them.
         GetFile = @uigetfile
         PutFile = @uiputfile
+        % Where the menu Examples and recent keeps the files that were
+        % opened: a function, list = f() reads them and f(list) writes them,
+        % for tests. Empty keeps them in the MATLAB preferences (group
+        % PhaseCont, name recent) in a window on screen, and nowhere in a
+        % hidden window or a batch run.
+        RecentStore = []
+    end
+
+    properties (Constant, Access = private)
+        % The models that ship under toolbox/examples: file and menu text.
+        ExampleFiles = ["van_der_pol.ode" "pitchfork.ode" ...
+            "rabbits_and_sheep.ode" "pendulum.ode" "lorenz.ode" ...
+            "logistic_map.ode" "morris_lecar.ode" "fitzhugh_nagumo.ode"]
+        ExampleNames = ["van der Pol" "Pitchfork" "Rabbits and sheep" ...
+            "Pendulum" "Lorenz" "Logistic map" "Morris-Lecar" "FitzHugh-Nagumo"]
+        % The menu shows this many of the files opened last.
+        MaxRecent = 8
     end
 
     properties (Access = private, Transient)
@@ -259,6 +302,11 @@ classdef Studio < handle
 
         function tf = get.Busy(app)
             tf = app.BusyOwner ~= "" || (~isempty(app.Runner) && isvalid(app.Runner) && app.Runner.Busy);
+        end
+
+        function set.RecentStore(app, f)
+            app.RecentStore = f;
+            app.fillExamples();
         end
 
         function t = get.ActiveTheme(app)
@@ -479,9 +527,14 @@ classdef Studio < handle
                     end
                 end
             end
+            small = "";
             if options.Model
-                lines = phasecont.app.LatexStudio.withBlock(lines, ...
-                    phasecont.app.LatexStudio.modelBlock(app.Model));
+                % The status line says when a line runs off the page.
+                [tex, said, off] = phasecont.app.LatexStudio.modelBlock(app.Model);
+                if off
+                    small = said;
+                end
+                lines = phasecont.app.LatexStudio.withBlock(lines, tex);
                 lines = phasecont.app.LatexStudio.declareLetters(lines, app.Model.Source);
             end
             txt = join(string(lines(:)), newline);
@@ -495,7 +548,7 @@ classdef Studio < handle
             if ~isempty(app.Latex) && isvalid(app.Latex) && ~app.KeepTab
                 app.Latex.showExport(txt, file);
             end
-            app.setStatus("Exported " + file + ".");
+            app.setStatus("Exported " + file + "." + small);
         end
 
         function txt = exportLatexTo(app, file)
@@ -933,14 +986,31 @@ classdef Studio < handle
             figure(app.Figure);
         end
 
-        function openAsked(app, file)
-            % openAsked(app, FILE) is openSession for the Open buttons: it
-            % asks first when unsaved branches would go. A file that is not
-            % a session is answered with the button that opens models.
+        function ok = openAsked(app, file)
+            % OK = openAsked(app, FILE) is what the Open buttons do with a
+            % file: a session file is opened by openSession and a model file
+            % (.ode, .xml, .sbml, .m) by the model editor, which asks first
+            % when unsaved branches would go. Any other file, and a model
+            % file in a window without an editor, is answered with a
+            % sentence. OK is true when the file was taken.
             % The buttons pass chars, which + would add up as numbers.
+            ok = false;
             file = string(file);
             [~, name, ext] = fileparts(file);
             if startsOtherThanObject(file)
+                if isModelFile(file) && ~isempty(app.Editor) && isvalid(app.Editor)
+                    app.requireWindow();
+                    app.requireIdle();
+                    ok = app.Editor.openAsked(file);
+                    if ok && isvalid(app) && isvalid(app.Editor) && hasError(app.Editor.Diagnostics)
+                        % The list of problems is in the editor, which the
+                        % LaTeX tab hides.
+                        app.show("Model");
+                        app.setStatus(name + ext + " has problems, so it was not taken. " ...
+                            + "The editor lists them.");
+                    end
+                    return
+                end
                 app.setStatus(name + ext + " is not a session file. Open takes " ...
                     + "sessions; to open a model, use Open file.");
                 return
@@ -949,6 +1019,10 @@ classdef Studio < handle
                     + "Open the file and discard them?") && isvalid(app)
                 try
                     app.openSession(file);
+                    ok = true;
+                    app.rememberFile(file);
+                    % A map that the Open button brought into the window.
+                    app.Plane.fillMapN();
                 catch err
                     % The text of sessionCodec for JSON that is no session.
                     if ~startsWith(err.message, """format""")
@@ -958,6 +1032,111 @@ classdef Studio < handle
                         + "sessions; to open a model, use Open file.");
                 end
             end
+        end
+
+        function openPicked(app, file)
+            % openPicked(app, FILE) opens a file of the menu Examples and
+            % recent: as openAsked, and in a window without a model editor a
+            % model file is opened as a new model of the plane.
+            file = string(file);
+            if (isempty(app.Editor) || ~isvalid(app.Editor)) && isModelFile(file) ...
+                    && app.planeAutoOpens()
+                if app.mayDiscard("The diagram has branches that are not in a saved " ...
+                        + "session. Open the model and discard them?") && isvalid(app)
+                    app.openEdited(phasecont.Model(file), true);
+                    app.rememberFile(file);
+                end
+                return
+            end
+            app.openAsked(file);
+        end
+
+        function openExample(app, k)
+            % openExample(app, K) opens the K-th model that ships under
+            % toolbox/examples, the way the menu does.
+            app.requireWindow();
+            app.requireIdle();
+            file = fullfile(examplesFolder(), app.ExampleFiles(k));
+            was = app.Model;
+            app.openPicked(file);
+            if isvalid(app) && ~isempty(app.Model) && (isempty(was) || app.Model ~= was)
+                app.setStatus("Opened the example " + app.ExampleNames(k) + ". " ...
+                    + app.Status);
+            end
+        end
+
+        function list = recentFiles(app)
+            % The files opened last, the newest first, at most MaxRecent.
+            list = strings(0, 1);
+            store = app.recentStore();
+            if isempty(store)
+                return
+            end
+            try
+                list = reshape(string(store()), [], 1);
+                list = list(~ismissing(list) & strlength(list) > 0);
+                list = list(1:min(app.MaxRecent, end));
+            catch
+                % A preference that something else wrote is no list.
+                list = strings(0, 1);
+            end
+        end
+
+        function f = recentStore(app)
+            % The function that reads and writes the recent files, or [] for
+            % a window that keeps none.
+            f = app.RecentStore;
+            if isempty(f) && ~isempty(app.Figure) && isvalid(app.Figure) ...
+                    && logical(app.Figure.Visible) && ~batchStartupOptionUsed
+                f = @recentPreference;
+            end
+        end
+
+        function rememberFile(app, file)
+            % Put FILE, which the user opened, first in the recent files. An
+            % example is in the menu already and is left out.
+            store = app.recentStore();
+            d = dir(file);
+            if isempty(store) || numel(d) ~= 1
+                return
+            end
+            full = string(fullfile(d.folder, d.name));
+            if samePath(string(d.folder), examplesFolder())
+                return
+            end
+            list = app.recentFiles();
+            list = [full; list(~samePath(list, full))];
+            app.keepRecent(list(1:min(app.MaxRecent, end)));
+        end
+
+        function fillExamples(app)
+            % The items of the menu Examples and recent: its name, the
+            % examples, the files opened last and Clear the list.
+            if ~isfield(app.Ui, "Examples") || ~isvalid(app.Ui.Examples)
+                return
+            end
+            items = ["Examples and recent", app.ExampleNames];
+            data = ["", "example:" + (1:numel(app.ExampleFiles))];
+            list = app.recentFiles().';
+            if ~isempty(list)
+                [folders, names, exts] = fileparts(list);
+                short = names + exts;
+                for k = 1:numel(list)
+                    % Two files of one name are told apart by their folders.
+                    if nnz(samePath(short, short(k))) > 1
+                        [~, last] = fileparts(folders(k));
+                        items(end+1) = "Recent: " + short(k) + " (" + last + ")"; %#ok<AGROW>
+                    else
+                        items(end+1) = "Recent: " + short(k); %#ok<AGROW>
+                    end
+                    data(end+1) = "recent:" + list(k); %#ok<AGROW>
+                end
+                items(end+1) = "Clear the list";
+                data(end+1) = "clear";
+            end
+            app.Ui.Examples.Items = cellstr(items);
+            app.Ui.Examples.ItemsData = cellstr(data);
+            app.Ui.Examples.Value = '';
         end
 
         function tf = readyToExport(app)
@@ -994,8 +1173,11 @@ classdef Studio < handle
                     host = struct(Panel = app.Panels.Model, Grid = ui.ModelGrid, ...
                         Tabs = ui.ModelTabs, TabHosts = ui.ModelTabHosts);
                     app.Editor = obj;
+                    app.updateToolbar();
                 case "Plane"
                     delete(ui.Plane2Grid.Children);
+                    % The row of the card of first steps goes with it.
+                    ui.Plane2Grid.RowHeight = {"1x"};
                     delete(ui.Plane3Grid.Children);
                     delete(ui.PlaneTimeTab.Children);
                     delete(app.Panels.Parameters.Children);
@@ -1097,6 +1279,7 @@ classdef Studio < handle
             if ~isempty(app.CaseBar) && isvalid(app.CaseBar)
                 app.CaseBar.setModelNames(m.Parameters);
                 app.CaseBar.setBase(valuesOf(m.Parameters, m.ParameterValues));
+                app.CaseBar.setSets(string({m.Sets.Name}), arrayfun(@setTip, m.Sets));
                 app.fitCases();
             end
             app.fitParameters();
@@ -1552,16 +1735,205 @@ classdef Studio < handle
         end
     end
 
+    properties (Access = private, Transient)
+        % True while the action of a key goes, so a second press waits.
+        Keying (1,1) logical = false
+    end
+
+    methods (Hidden)
+        function onKey(app, ev)
+            % The keys of the window (Keys and mouse in the class help). EV
+            % has Key and Modifier, as the event of WindowKeyPressFcn has.
+            % A key acts as a click on its button: what is typed into a box
+            % is taken first. A key that cannot work now says why.
+            key = lower(string(ev.Key));
+            held = lower(string(ev.Modifier));
+            ctrl = any(held == "control" | held == "command");
+            shift = any(held == "shift");
+            if any(held == "alt")
+                return
+            end
+            if ctrl && ~shift && any(key == ["s" "o" "return"])
+                what = key;
+            elseif ~ctrl && ~shift && key == "f5"
+                what = "f5";
+            elseif ~ctrl && key == "f8"
+                what = "f8";
+                if shift
+                    what = "shift+f8";
+                end
+            else
+                return
+            end
+            if app.Keying || app.Asking || isempty(app.Figure) || ~isvalid(app.Figure)
+                return
+            end
+            app.Keying = true;
+            done = onCleanup(@() app.keyDone());
+            try
+                app.actKey(what);
+            catch err
+                if isvalid(app) && ~isempty(app.Figure) && isvalid(app.Figure)
+                    app.sayError(err);
+                end
+            end
+        end
+    end
+
+    methods (Access = private)
+        function keyDone(app)
+            if isvalid(app)
+                app.Keying = false;
+            end
+        end
+
+        function actKey(app, what)
+            names = struct("s", "Ctrl+S", "o", "Ctrl+O", "return", "Ctrl+Enter", ...
+                "f5", "F5");
+            if app.Busy
+                app.setStatus("A run is going, so the key does nothing. Wait for it " ...
+                    + "to end, or press Cancel.");
+                return
+            end
+            plane = app.Plane;
+            if ~isempty(plane) && ~isvalid(plane)
+                plane = [];
+            end
+            if any(what == ["f8" "shift+f8"])
+                if isempty(plane)
+                    app.setStatus("There is no phase plane yet. Open a model first.");
+                elseif what == "f8"
+                    plane.removeLastRun();
+                else
+                    plane.restoreRemovedRuns();
+                end
+                return
+            end
+            app.takeTyped();
+            if ~isvalid(app) || isempty(app.Figure) || ~isvalid(app.Figure) ...
+                    || app.Asking || app.Busy
+                return
+            end
+            latex = app.Ui.ViewTabs.SelectedTab == app.Panels.LaTeX;
+            name = names.(what);
+            none = "";
+            switch what
+                case "s"
+                    if latex
+                        b = findall(app.Panels.LaTeX, "Tag", "pc-latex-save");
+                    else
+                        b = app.Ui.SaveSession;
+                        none = "there is nothing to save yet. Open a model first.";
+                    end
+                case "o"
+                    if latex
+                        b = findall(app.Panels.LaTeX, "Tag", "pc-latex-open");
+                    else
+                        b = app.Ui.OpenSession;
+                        none = "this window cannot open a file.";
+                    end
+                case "return"
+                    b = findall(app.Panels.Model, "Tag", "pc-editor-check");
+                    none = "this window has no model editor, so there is nothing to check.";
+                    if latex
+                        b = gobjects(0);
+                        none = "Check is on the Workspace tab.";
+                    end
+                case "f5"
+                    b = findall(app.Panels.Plane, "Tag", "pc-run-initial");
+                    none = "there is nothing to run yet. Open a model first.";
+                    if ~isempty(b) && string(b(1).Tooltip) ~= "" && app.Model.IsDelay
+                        none = string(b(1).Tooltip);
+                    end
+                    if latex
+                        b = gobjects(0);
+                        none = "Run is on the Workspace tab.";
+                    end
+            end
+            if isempty(b) || ~isvalid(b(1)) || b(1).Enable == "off"
+                if none == ""
+                    none = "this cannot work now.";
+                end
+                app.setStatus(name + ": " + none);
+                return
+            end
+            press = b(1).ButtonPushedFcn;
+            press(b(1), []);
+        end
+
+        function takeTyped(app)
+            % A box takes what is typed into it when the keyboard leaves it,
+            % and a key of the window comes before that. So the keyboard goes
+            % to the Theme list for the time the text needs, about 0.2 s, and
+            % then back. (The plot and a label cannot take the keyboard.) A
+            % hidden window holds nothing that was typed.
+            fig = app.Figure;
+            if string(fig.Visible) ~= "on"
+                return
+            end
+            box = fig.CurrentObject;
+            if isempty(box) || ~isvalid(box) || isa(box, "matlab.ui.control.Label") ...
+                    || isa(box, "matlab.ui.control.UIAxes") ...
+                    || ~startsWith(string(class(box)), "matlab.ui.control.")
+                return
+            end
+            before = held(box);
+            focus(app.Ui.ThemeBox);
+            wait = tic;
+            while toc(wait) < 0.5 && isvalid(app) && isvalid(box) && isequaln(held(box), before)
+                pause(0.02);
+            end
+            if isvalid(app) && isvalid(box) && box.Visible == "on" && box.Enable == "on"
+                focus(box);
+            end
+        end
+    end
+
     methods (Static, Hidden)
+        function savedPicture(fig)
+            % A window read from a .fig file has no live app behind it.
+            % Every control but the close button says so.
+            said = 'This window is a saved picture. Open Studio again with phasecont.app.Studio.';
+            line = findall(fig, "Tag", "pc-status");
+            if isscalar(line)
+                say = @(~, ~) set(line, "Text", said);
+                line.Text = said;
+            else
+                say = @(~, ~) uialert(fig, said, "Saved picture");
+            end
+            acts = ["ButtonPushedFcn" "ValueChangedFcn" "SelectionChangedFcn" ...
+                "CellEditCallback" "CellSelectionCallback" "MenuSelectedFcn" ...
+                "ClickedFcn" "DoubleClickedFcn" "ButtonDownFcn" "ImageClickedFcn" ...
+                "DisplayDataChangedFcn"];
+            % These fire by themselves, so they are emptied.
+            moves = ["ValueChangingFcn" "SizeChangedFcn" "ThemeChangedFcn" ...
+                "WindowButtonDownFcn" "WindowButtonMotionFcn" "WindowButtonUpFcn" ...
+                "KeyPressFcn" "KeyReleaseFcn" "WindowKeyPressFcn" ...
+                "WindowKeyReleaseFcn" "WindowScrollWheelFcn" "ContextMenuOpeningFcn"];
+            for one = reshape(findall(fig), 1, [])
+                for name = acts
+                    if isprop(one, name) && ~isempty(one.(name))
+                        one.(name) = say;
+                    end
+                end
+                for name = moves
+                    if isprop(one, name) && ~isempty(one.(name))
+                        one.(name) = '';
+                    end
+                end
+            end
+        end
+
         function position = openingPosition(screen)
             % Where a window opens on a screen of the size SCREEN (the
-            % ScreenSize of groot): 1400 by 850 at (60, 60), lower and
+            % ScreenSize of groot): 1450 by 850 at (60, 60), lower and
             % smaller where the screen has no room for it with the title
-            % bar above and the task bar below.
+            % bar above and the task bar below. At 1450 pixels the diagram
+            % stands beside the plane (applyLayout).
             edge = 10;
             taskBar = 48;
             titleBar = 40;
-            w = max(400, min(1400, screen(3) - 2 * edge));
+            w = max(400, min(1450, screen(3) - 2 * edge));
             h = max(300, min(850, screen(4) - taskBar - titleBar));
             x = min(60, max(edge, screen(3) - w - edge));
             y = min(60, max(taskBar, screen(4) - h - titleBar));
@@ -1675,7 +2047,7 @@ classdef Studio < handle
                     && ~isa(h(k), "matlab.ui.control.Label");
             end
             h = [h(keep); app.Ui.OpenSession; app.Ui.SaveSession; ...
-                app.Ui.Replay; app.Ui.ExportLatex; app.Ui.CopyScript];
+                app.Ui.Replay; app.Ui.ExportLatex; app.Ui.CopyScript; app.Ui.Examples];
             if owner ~= "run"
                 % A run greys the diagram's Clear button itself.
                 h = [h(:); app.Ui.DiagramClear];
@@ -1717,23 +2089,86 @@ classdef Studio < handle
         end
 
         function fitToolbar(app, w)
-            % The row of the buttons needs 750 pixels and some room for the
-            % name of the model. In a narrower window the buttons are
-            % narrower and the word beside the Theme menu goes into its
-            % tooltip, so that the menu stays in the window.
+            % The row of the buttons needs 760 pixels, the menu Examples and
+            % recent up to 170 more, and some room for the name of the model.
+            % Below 1180 pixels the buttons are narrower, so that the name
+            % stays whole. Below 940 the word beside the Theme menu goes into
+            % its tooltip too, so that the menu stays in the window. Where
+            % even that row has no room for the examples menu, it is left out.
             bar = app.Ui.Bar;
-            if w < 880
+            if w < 940
+                menu = min(150, max(0, w - 600));
+                if menu < 70
+                    menu = 0;
+                end
                 bar.ColumnSpacing = 6;
-                bar.ColumnWidth = {50, 92, 56, 92, 104, "1x", 0, 72};
+                bar.ColumnWidth = {50, 92, 56, 92, 104, menu, "1x", 0, 72};
+            elseif w < 1180
+                bar.ColumnSpacing = 8;
+                bar.ColumnWidth = {64, 100, 64, 100, 112, ...
+                    min(160, max(120, w - 890)), "1x", 60, 100};
             else
                 bar.ColumnSpacing = 10;
-                bar.ColumnWidth = {80, 120, 80, 110, 120, "1x", 60, 110};
+                bar.ColumnWidth = {80, 120, 80, 110, 120, min(170, w - 820), "1x", 60, 110};
+            end
+        end
+
+        function tf = canOpenModels(app)
+            % True when a model can be opened in this window.
+            tf = app.planeAutoOpens() || ismember("Model", app.Live);
+        end
+
+        function keepRecent(app, list)
+            store = app.recentStore();
+            if isempty(store)
+                return
+            end
+            try
+                store(cellstr(list));
+            catch err
+                app.setStatus("The list of recent files was not kept: " + string(err.message));
+            end
+            app.fillExamples();
+        end
+
+        function onExamples(app, box)
+            choice = string(box.Value);
+            box.Value = '';
+            if choice == ""
+                return
+            end
+            try
+                if choice == "clear"
+                    app.keepRecent(strings(0, 1));
+                    app.setStatus("Cleared the list of recent files.");
+                elseif startsWith(choice, "example:")
+                    app.openExample(double(extractAfter(choice, "example:")));
+                else
+                    file = extractAfter(choice, "recent:");
+                    if ~isfile(file)
+                        list = app.recentFiles();
+                        app.keepRecent(list(~samePath(list, file)));
+                        [~, name, ext] = fileparts(file);
+                        app.setStatus(name + ext + " is no longer there, so it was " ...
+                            + "taken off the list of recent files.");
+                        return
+                    end
+                    app.openPicked(file);
+                end
+            catch err
+                app.sayError(err);
             end
         end
 
         function updateToolbar(app)
             if ~isfield(app.Ui, "OpenSession")
                 return
+            end
+            if ~isempty(app.Editor) && app.planeAutoOpens()
+                app.Ui.OpenSession.Tooltip = ['Open a session file, or a model file ' ...
+                    '(.ode, .xml, .sbml, .m). Key: Ctrl+O.'];
+            elseif app.planeAutoOpens()
+                app.Ui.OpenSession.Tooltip = 'Open a session file (runs and branches). Key: Ctrl+O.';
             end
             live = ~isempty(app.Plane) && isvalid(app.Plane);
             app.Ui.OpenSession.Enable = matlab.lang.OnOffSwitchState(app.planeAutoOpens());
@@ -1744,7 +2179,13 @@ classdef Studio < handle
         end
 
         function onOpenSession(app)
-            [f, d] = uigetfile("*.json", "Open session");
+            if isempty(app.Editor)
+                [f, d] = app.GetFile("*.json", "Open session");
+            else
+                [f, d] = app.GetFile({'*.json;*.ode;*.xml;*.sbml;*.m', ...
+                    'Sessions and models (*.json, *.ode, *.xml, *.sbml, *.m)'}, ...
+                    'Open session or model');
+            end
             figure(app.Figure);
             if isequal(f, 0)
                 return
@@ -1827,7 +2268,7 @@ classdef Studio < handle
             if app.modelGone()
                 return
             end
-            [f, d] = uiputfile("*.json", "Save session", "session.pcsession.json");
+            [f, d] = app.PutFile("*.json", "Save session", "session.pcsession.json");
             figure(app.Figure);
             if isequal(f, 0)
                 return
@@ -1989,6 +2430,7 @@ classdef Studio < handle
             fig.CloseRequestFcn = @(src, ~) app.onClose(src);
             fig.AutoResizeChildren = "off";
             fig.SizeChangedFcn = @(~, ~) app.applyLayout();
+            fig.WindowKeyPressFcn = @(~, ev) app.onKey(ev);
             app.Figure = fig;
             app.AutoTheme = string(fig.Theme.BaseColorStyle);
             if isprop(fig, "ThemeChangedFcn")
@@ -2036,16 +2478,20 @@ classdef Studio < handle
                 HorizontalAlignment = "left");
             app.applyLayout();
             app.updateToolbar();
+            % A window that savefig wrote and openfig reads is a picture:
+            % its controls say so. Text, as for a popped-out plot: a handle
+            % would keep the folder of this toolbox.
+            fig.CreateFcn = 'try, phasecont.app.Studio.savedPicture(gcbo); catch, end';
         end
 
         function buildToolbar(app, root)
-            bar = uigridlayout(root, [1 8]);
+            bar = uigridlayout(root, [1 9]);
             bar.Layout.Row = 1;
-            bar.ColumnWidth = {80, 120, 80, 110, 120, "1x", 60, 110};
+            bar.ColumnWidth = {80, 120, 80, 110, 120, 170, "1x", 60, 110};
             bar.Padding = [0 0 0 0];
             app.Ui.Bar = bar;
-            tips = ["Open a session file (runs and branches)" ...
-                "Save the runs of the plane and the branches of the diagram as a session" ...
+            tips = ["Open a session file (runs and branches). Key: Ctrl+O." ...
+                "Save the runs of the plane and the branches of the diagram as a session. Key: Ctrl+S." ...
                 "Run the runs of a session file again and compare" "Export the diagram as LaTeX" ...
                 "Copy MATLAB code that repeats the plane runs and the branches of the diagram"];
             names = ["Open" "Save session" "Replay" "Export LaTeX" "Copy as script"];
@@ -2073,15 +2519,27 @@ classdef Studio < handle
                     app.Ui.CopyScript = b;
                 end
             end
+            tip = "Open an example model, or a file you opened before. The window " ...
+                + "keeps the last eight files in your MATLAB preferences.";
+            if ~app.canOpenModels()
+                tip = "This window cannot open a model. Type phasecont.app.Studio " ...
+                    + "for one that can.";
+            end
+            app.Ui.Examples = uidropdown(bar, Items = {'Examples and recent'}, ...
+                ItemsData = {''}, Tag = "pc-tool-examples", ...
+                Enable = matlab.lang.OnOffSwitchState(app.canOpenModels()), ...
+                Tooltip = char(tip), ValueChangedFcn = @(src, ~) app.onExamples(src));
+            app.Ui.Examples.Layout.Column = 6;
+            app.fillExamples();
             app.Ui.ModelLabel = uilabel(bar, Text = "Model: none", Tag = "pc-model-name");
-            app.Ui.ModelLabel.Layout.Column = 6;
+            app.Ui.ModelLabel.Layout.Column = 7;
             lbl = uilabel(bar, Text = "Theme", HorizontalAlignment = "right");
-            lbl.Layout.Column = 7;
+            lbl.Layout.Column = 8;
             app.Ui.ThemeBox = uidropdown(bar, Items = {'Auto', 'Light', 'Dark'}, ...
                 Value = 'Auto', Tag = "pc-theme", ...
                 Tooltip = "Theme of the window", ...
                 ValueChangedFcn = @(src, ~) app.onTheme(src));
-            app.Ui.ThemeBox.Layout.Column = 8;
+            app.Ui.ThemeBox.Layout.Column = 9;
         end
 
         function buildLeft(app, main)
@@ -2149,6 +2607,7 @@ classdef Studio < handle
                 @(v) app.chooseCase(v), @(t) app.caseStatus(t));
             app.CaseBar.Panel.Layout.Row = 2;
             app.CaseBar.HeightChangedFcn = @(~) app.fitCases();
+            app.CaseBar.SetChosenFcn = @(k) app.chooseSet(k);
             tabs = uitabgroup(g, Tag = "pc-plane-tabs");
             tabs.Layout.Row = 3;
             tabs.Layout.Column = 2;
@@ -2195,13 +2654,14 @@ classdef Studio < handle
 
         function fitCases(app)
             % The height of the slider area: the slider rows, and under them
-            % the case bar while a plane shows a model with parameters.
+            % the case bar while a plane shows a model with parameters or
+            % with set blocks.
             if isempty(app.CaseBar) || ~isvalid(app.CaseBar) || ~isfield(app.Ui, "SliderArea") ...
                     || ~isvalid(app.Ui.SliderArea)
                 return
             end
             on = ~isempty(app.Plane) && isvalid(app.Plane) && ~isempty(app.Model) ...
-                && isvalid(app.Model) && ~isempty(app.Model.Parameters);
+                && isvalid(app.Model) && ~(isempty(app.Model.Parameters) && isempty(app.Model.Sets));
             app.CaseBar.Panel.Visible = on;
             bar = 0;
             if on
@@ -2242,6 +2702,82 @@ classdef Studio < handle
             end
         end
 
+        function chooseSet(app, k)
+            % The button of the K-th set block of the file was pressed. As
+            % XPPAUT does, it sets each parameter and each initial value that
+            % the block names, and computes what is on screen once. An entry
+            % without a number that XPPAUT reads, and any other name (an @
+            % option, say), is left out and named in the status line.
+            p = app.Plane;
+            if isempty(p) || ~isvalid(p) || app.modelGone() || k > numel(p.Model.Sets)
+                return
+            end
+            try
+                m = p.Model;
+                one = m.Sets(k);
+                names = reshape(one.Values.Name, 1, []);
+                values = reshape(one.Values.Value, 1, []);
+                read = isfinite(values);
+                isPar = read & ismember(names, m.Parameters);
+                isVar = read & ~isPar & ismember(names, m.Variables);
+                [vars, at] = unique(names(isVar), "last");
+                starts = values(isVar);
+                starts = starts(at);
+                for j = 1:numel(vars)
+                    p.setStart(vars(j), starts(j));
+                end
+                [pars, at] = unique(names(isPar), "last");
+                new = values(isPar);
+                new = new(at);
+                after = "";
+                if ~isempty(pars)
+                    p.editParameters(pars, new);
+                    if ~isvalid(app) || ~isvalid(p)
+                        return
+                    end
+                    % The sentences of the plane after its list of values:
+                    % what it computed again.
+                    list = strjoin(compose("%s = %.6g", pars(:), new(:)), ", ") + ".";
+                    if startsWith(p.Status, list)
+                        after = extractAfter(p.Status, strlength(list));
+                    end
+                end
+                set = strings(1, 0);
+                if ~isempty(pars)
+                    set(end+1) = strjoin(compose("%s = %.6g", pars(:), new(:)), ", ");
+                end
+                if ~isempty(vars)
+                    set(end+1) = "start values " ...
+                        + strjoin(compose("%s = %.6g", vars(:), starts(:)), ", ");
+                end
+                if isempty(set)
+                    said = "The set " + one.Name + " changes nothing in this model.";
+                else
+                    said = "Set " + one.Name + " of the file: " + strjoin(set, "; ") + ".";
+                end
+                other = names(read & ~isPar & ~isVar);
+                if ~isempty(other)
+                    said = said + " Left out, being no parameter or variable: " ...
+                        + strjoin(other, ", ") + ".";
+                end
+                unread = names(~read);
+                if ~isempty(unread)
+                    said = said + " Left out, XPPAUT reading no number there: " ...
+                        + strjoin(unread, ", ") + ".";
+                end
+                said = said + after;
+                p.say(said);
+                app.setStatus(said);
+            catch err
+                if isvalid(p)
+                    p.say(string(err.message));
+                end
+                if isvalid(app)
+                    app.sayError(err);
+                end
+            end
+        end
+
         function caseStatus(app, text)
             % The status line of the plane, or of the window without one.
             if isempty(app.Figure) || ~isvalid(app.Figure) || app.modelGone()
@@ -2273,6 +2809,9 @@ classdef Studio < handle
             % first shows it.
             app.note(ui.PlaneTimeTab, "The variables of the runs against time are drawn here.");
             [ui.PlaneAxes2, ui.Plane2Grid] = app.emptyAxes(ui.Plane2Tab, "x", "y", "Phase plane (2D)");
+            if all(ismember(["Model" "Plane"], app.Live))
+                app.buildFirstSteps(ui.Plane2Grid);
+            end
             [ui.PlaneAxes3, ui.Plane3Grid] = app.emptyAxes(ui.Plane3Tab, "x", "y", "Phase space (3D)");
             view(ui.PlaneAxes3, 3);
             zlabel(ui.PlaneAxes3, "z");
@@ -2290,6 +2829,48 @@ classdef Studio < handle
                 if isempty(p.Children)
                     app.note(p, notes.(n));
                 end
+            end
+        end
+
+        function buildFirstSteps(app, grid)
+            % A card under the empty plane of a window that has no model:
+            % what to do first, and two buttons that do it.
+            grid.RowHeight = {"1x", "fit"};
+            card = uigridlayout(grid, [2 3], Padding = [4 4 4 4], ...
+                RowSpacing = 6, ColumnSpacing = 8, Tag = "pc-first-steps");
+            card.Layout.Row = 2;
+            card.Layout.Column = 1;
+            card.RowHeight = {"fit", 26};
+            card.ColumnWidth = {110, 110, "1x"};
+            text = uilabel(card, WordWrap = "on", Text = ...
+                ("First steps: 1. Type an equation on the Equations tab, or open an example. " ...
+                + "2. Press Check. 3. Click in the plot to start a run. " ...
+                + "4. Press Diagram beside a parameter slider."));
+            text.Layout.Row = 1;
+            text.Layout.Column = [1 3];
+            b = uibutton(card, Text = "Open example", Tag = "pc-first-example", ...
+                Tooltip = "Opens the van der Pol example; more are under Examples and recent.", ...
+                ButtonPushedFcn = @(~, ~) app.onFirstExample());
+            b.Layout.Row = 2;
+            b.Layout.Column = 1;
+            b = uibutton(card, Text = "Open file", Tag = "pc-first-file", ...
+                Tooltip = "Opens a model file (.ode, .xml, .sbml or .m).", ...
+                ButtonPushedFcn = @(~, ~) app.onFirstFile());
+            b.Layout.Row = 2;
+            b.Layout.Column = 2;
+        end
+
+        function onFirstExample(app)
+            try
+                app.openExample(1);
+            catch err
+                app.sayError(err);
+            end
+        end
+
+        function onFirstFile(app)
+            if ~isempty(app.Editor) && isvalid(app.Editor)
+                app.Editor.chooseFile();
             end
         end
 
@@ -2473,6 +3054,18 @@ end
 text = " Failed: " + strjoin(parts, "; ") + ".";
 end
 
+function text = setTip(one)
+% The tooltip of the button of a set block: its entries as they are written.
+entries = strjoin(one.Values.Name + " = " + one.Values.Text, ", ");
+if isempty(one.Values.Name)
+    entries = "nothing";
+elseif strlength(entries) > 200
+    entries = extractBefore(entries, 198) + "...";
+end
+text = "A set block of the model file: " + entries + ". A press sets these values; " ...
+    + "the button is not saved with a session.";
+end
+
 function v = valuesOf(names, values)
 % The parameter values as a struct, the form of the case bar.
 v = struct();
@@ -2481,6 +3074,47 @@ for k = 1:numel(names)
         v.(names(k)) = values(k);
     end
 end
+end
+
+function folder = examplesFolder()
+% toolbox/examples, in the repository and in an installed toolbox.
+folder = string(fullfile(fileparts(fileparts(fileparts(mfilename("fullpath")))), "examples"));
+end
+
+function tf = isModelFile(file)
+% True for the file types that the model editor opens.
+[~, ~, ext] = fileparts(file);
+tf = any(lower(ext) == [".ode" ".xml" ".sbml" ".m"]);
+end
+
+function tf = samePath(a, b)
+% Which of A name the same file as B; Windows ignores case.
+if ispc
+    tf = strcmpi(a, b);
+else
+    tf = strcmp(a, b);
+end
+end
+
+function list = recentPreference(list)
+% The recent files in the MATLAB preferences of the user: LIST =
+% recentPreference() reads them, recentPreference(LIST) writes them.
+if nargin == 0
+    % getpref with a default would write the preference: a window that
+    % only opens writes nothing.
+    list = {};
+    if ispref("PhaseCont", "recent")
+        list = getpref("PhaseCont", "recent");
+    end
+else
+    setpref("PhaseCont", "recent", list);
+    list = {};
+end
+end
+
+function tf = hasError(d)
+% True when the diagnostics D hold more than warnings of the parser.
+tf = ~isempty(d) && any(string({d.Id}) ~= "phasecont:model:parseWarning");
 end
 
 function tf = startsOtherThanObject(file)
@@ -2498,4 +3132,17 @@ if numel(bytes) >= 3 && isequal(bytes(1:3), uint8([239 187 191]))
 end
 at = find(~ismember(bytes, uint8([9 10 13 32])), 1);
 tf = ~isempty(at) && bytes(at) ~= uint8('{');
+end
+
+function v = held(box)
+% What a box holds, or [] for a thing that holds nothing.
+v = [];
+if isempty(box) || ~isvalid(box)
+    return
+end
+if isprop(box, "Value")
+    v = box.Value;
+elseif isprop(box, "Data")
+    v = box.Data;
+end
 end

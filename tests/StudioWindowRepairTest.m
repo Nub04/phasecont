@@ -69,10 +69,10 @@ classdef StudioWindowRepairTest < matlab.unittest.TestCase
             testCase.verifyLessThanOrEqual(p(2) + p(4) + 31, screen(4), mat2str([p; screen]));
         end
 
-        function theSizeRuleKeepsALargeScreenAsItWas(testCase)
+        function aLargeScreenOpensTheDiagramBesideThePlane(testCase)
             f = @phasecont.app.Studio.openingPosition;
-            testCase.verifyEqual(f([1 1 1920 1080]), [60 60 1400 850]);
-            testCase.verifyEqual(f([1 1 2560 1440]), [60 60 1400 850]);
+            testCase.verifyEqual(f([1 1 1920 1080]), [60 60 1450 850]);
+            testCase.verifyEqual(f([1 1 2560 1440]), [60 60 1450 850]);
             for screen = {[1 1 1440 900], [1 1 1536 864], [1 1 1280 720]}
                 s = screen{1};
                 p = f(s);

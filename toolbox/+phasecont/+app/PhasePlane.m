@@ -40,8 +40,10 @@ classdef PhasePlane < handle
     %                 iterates N; XPPAUT reads a longer name that starts
     %                 with total, such as totaltime, in the same way. Without
     %                 it an ODE runs with T = 20, which the box shows and
-    %                 marks "(default)"; the field N of a map is empty and a
-    %                 click asks for a value instead of running.
+    %                 marks "(default)". The field N of a map is empty in a
+    %                 window that a script opens, and a click asks for a
+    %                 value instead of running; a map opened in the window
+    %                 (editor, file or example) gets N = 100 in that field.
     %   @ meth, dt, bound
     %                 not used. The app integrates with the Dormand-Prince
     %                 5(4) pair, or iterates a map one step at a time, and a
@@ -308,12 +310,17 @@ classdef PhasePlane < handle
         LabelOffset3D = 0.07
         % The T of an ODE that sets no @ total.
         DefaultT = 20
+        % The N of a map that the window itself filled in (MapDefault).
+        DefaultN = 100
         % simulate's own MaxSteps, which the Max steps box shows while the
         % user types none.
         DefaultMaxSteps = 100000
     end
 
     properties (SetAccess = private, Hidden)
+        % DefaultN on a map that was typed or opened in the window and sets
+        % no @ total, else empty: scripts give their own N (runTime).
+        MapDefault double {mustBeScalarOrEmpty} = []
         % The MaxSteps of the runs of the plane as the user typed it in the
         % Max steps box, or empty: then simulate's default applies.
         MaxSteps double {mustBeScalarOrEmpty} = []
@@ -1290,6 +1297,7 @@ classdef PhasePlane < handle
             % CLEAR(APP) removes every item the app holds.
             count = numel(app.Items);
             app.Generation = app.Generation + 1;
+            app.stashRuns(1:numel(app.Items));
             app.Items = cell(1, 0);
             app.OpeningRuns = cell(1, 0);
             app.Marks = bitand(app.Marks, bitcmp(bitor(app.PendingBit, app.DroppedBit)));
@@ -1511,6 +1519,121 @@ classdef PhasePlane < handle
             if app.OwnsModel && ~isempty(app.Model) && isvalid(app.Model)
                 delete(app.Model);
             end
+        end
+    end
+
+    properties (Constant, Access = private)
+        % Removals that restoreRemovedRuns can still take back.
+        MostRemovals = 20
+    end
+
+    properties (Access = private, Transient)
+        % What clear and removeLastRun took away, the last removal last.
+        Removed (1,:) cell = cell(1, 0)
+    end
+
+    methods (Hidden)
+        function removeLastRun(app)
+            % Remove the last run; with the run goes the one of the other
+            % time direction from the same start. restoreRemovedRuns brings
+            % it back. Equilibria stay.
+            app.requireStudioIdle();
+            isRun = @(c) isa(c, "phasecont.Trajectory");
+            k = find(cellfun(isRun, app.Items), 1, "last");
+            if isempty(k)
+                app.setStatus("There is no run to remove.");
+                return
+            end
+            last = app.Items{k};
+            take = k;
+            if k > 1 && isRun(app.Items{k-1}) && isequaln(app.Items{k-1}.X0, last.X0) ...
+                    && diff(app.Items{k-1}.TSpan) * diff(last.TSpan) < 0
+                take = [k-1 k];
+            end
+            from = app.coordText(last.X0, "%.4g");
+            app.stashRuns(take);
+            app.Items(take) = [];
+            app.Generation = app.Generation + 1;
+            app.redrawItems();
+            note = app.tellPanels("values");
+            app.setStatus("Removed the last run, from " + from ...
+                + ". Shift+F8 brings it back." + note);
+        end
+
+        function restoreRemovedRuns(app)
+            % Put back what the last clear or removeLastRun took away, with
+            % its colors. Nothing is computed again, so it is only put back
+            % while the model, the parameters and the slice values are those
+            % it was made with.
+            app.requireStudioIdle();
+            if isempty(app.Removed)
+                app.setStatus("There is nothing to bring back.");
+                return
+            end
+            b = app.Removed{end};
+            if ~(isvalid(b.Model) && b.Model == app.Model)
+                app.Removed = cell(1, 0);
+                app.setStatus("Nothing is brought back: what was removed is of another model.");
+                return
+            end
+            off = app.offAxes();
+            if ~(isequal(b.Params, app.Params) && isequaln(b.Slice(off), app.Slice(off)))
+                app.setStatus("Nothing is brought back: what was removed was made with " ...
+                    + "other parameter or slice values. Set them again first.");
+                return
+            end
+            app.Removed(end) = [];
+            for k = 1:numel(b.Items)
+                it = b.Items{k};
+                if b.Slots(k) > 0 && isempty(runAt(app.ColorRuns, it))
+                    app.ColorRuns{end+1} = it;
+                    app.ColorSlots(end+1) = b.Slots(k);
+                end
+            end
+            app.Items = [app.Items, b.Items];
+            app.OpeningRuns = [app.OpeningRuns, b.Opening];
+            % A Run made since the removal keeps the start values.
+            if isempty(app.InitialRuns)
+                app.InitialRuns = b.Initial;
+            end
+            app.Generation = app.Generation + 1;
+            app.redrawItems();
+            note = app.tellPanels("values");
+            noun = "1 item";
+            if numel(b.Items) > 1
+                noun = numel(b.Items) + " items";
+            end
+            app.setStatus("Brought back " + noun + "." + note);
+        end
+    end
+
+    methods (Access = private)
+        function stashRuns(app, at)
+            % Keep the items AT for restoreRemovedRuns.
+            if isempty(at)
+                return
+            end
+            items = app.Items(at);
+            slots = zeros(1, numel(items));
+            for k = 1:numel(items)
+                i = [];
+                if isa(items{k}, "phasecont.Trajectory")
+                    i = runAt(app.ColorRuns, items{k});
+                end
+                if ~isempty(i)
+                    slots(k) = app.ColorSlots(i);
+                end
+            end
+            listed = @(list) list(cellfun(@(c) ~isempty(runAt(items, c)), list));
+            app.Removed{end+1} = struct("Items", {items}, "Slots", slots, ...
+                "Opening", {listed(app.OpeningRuns)}, "Initial", {listed(app.InitialRuns)}, ...
+                "Model", app.Model, "Params", app.Params, "Slice", app.Slice);
+            app.Removed(1:end - app.MostRemovals) = [];
+            % The lists of start runs let go of what is removed, so that
+            % putting it back lists each run once.
+            kept = @(list) list(cellfun(@(c) isempty(runAt(items, c)), list));
+            app.OpeningRuns = kept(app.OpeningRuns);
+            app.InitialRuns = kept(app.InitialRuns);
         end
     end
 
@@ -2583,11 +2706,11 @@ classdef PhasePlane < handle
         function tr = iterateState(app, x0)
             % Iterate a map N steps from the full start state X0 and draw
             % the iterates.
-            if isempty(app.T)
+            N = app.runTime();
+            if isempty(N)
                 error("phasecont:app:missingTime", ...
                     "The model has no @ total. Enter the number of iterates N first.");
             end
-            N = app.T;
             ws = [warning("off", "phasecont:simulate:stoppedEarly"), ...
                 warning("off", "phasecont:simulate:ignoredOption")];
             restore = onCleanup(@() warning(ws));
@@ -5490,7 +5613,8 @@ classdef PhasePlane < handle
             crow = uigridlayout(left, [1 1], Padding = [0 0 0 0]);
             place(crow, 13, 2);
             ui.CoordDrop = uidropdown(crow, Tag = "pc-coordinates", ...
-                Items = {'euclidean', 'polar', 'cylindrical', 'spherical'}, ...
+                Items = {'Euclidean', 'Polar', 'Cylindrical', 'Spherical'}, ...
+                ItemsData = {'euclidean', 'polar', 'cylindrical', 'spherical'}, ...
                 Tooltip = "The coordinates the model is written in. The plot is Cartesian.", ...
                 ValueChangedFcn = @(~, ~) app.onCoordinates());
             ui.GridLab = uilabel(left, Text = "Grid");
@@ -5498,7 +5622,8 @@ classdef PhasePlane < handle
             grow = uigridlayout(left, [1 1], Padding = [0 0 0 0]);
             place(grow, 14, 2);
             ui.GridDrop = uidropdown(grow, Tag = "pc-grid-list", ...
-                Items = {'none', 'polar', 'cylindrical', 'spherical'}, ...
+                Items = {'None', 'Polar', 'Cylindrical', 'Spherical'}, ...
+                ItemsData = {'none', 'polar', 'cylindrical', 'spherical'}, ...
                 Tooltip = "Guide grid and click readout in these coordinates (any model).", ...
                 ValueChangedFcn = @(~, ~) app.onGrid());
             ui.ConvDrop = uidropdown(left, Tag = "pc-convention", ...
@@ -5879,7 +6004,11 @@ classdef PhasePlane < handle
             app.showT();
             isDefault = isempty(app.T) && ~isempty(T);
             if isDefault
-                tip = sprintf("T = %g is the default: the model sets no @ total. Type your own value.", T);
+                name = "T";
+                if m.IsMap
+                    name = "N";
+                end
+                tip = sprintf("%s = %g is the default: the model sets no @ total. Type your own value.", name, T);
             elseif m.IsMap
                 tip = "Number of iterates N. A change here computes the runs on screen again.";
             else
@@ -5985,7 +6114,7 @@ classdef PhasePlane < handle
                 ui.Run.Tooltip = 'A delay model starts runs in the Run tab.';
             else
                 ui.Run.Tooltip = ['Integrate from the start values with T (iterate a map N ' ...
-                    'times). A click in the plot starts from the point you click.'];
+                    'times). A click in the plot starts from the point you click. Key: F5.'];
             end
             ui.FieldBox.Enable = app.View == "ode" && auto && ~m.IsDelay;
             ui.NullBox.Enable = ~app.oneAxis() && auto && app.ZIndex == 0 && ~m.IsDelay;
@@ -6287,11 +6416,32 @@ classdef PhasePlane < handle
 
         function T = runTime(app)
             % The T of a run: what the model or the user gave, else DefaultT
-            % on an ODE that sets no @ total, else [] (a map, or a @ total
-            % that is not usable).
+            % on an ODE that sets no @ total, and MapDefault on a map that
+            % sets none; else [] (a map of a script, or a @ total that is
+            % not usable).
             T = app.T;
-            if isempty(T) && ~app.Model.IsMap && totalOption(app.Model.Options) == ""
-                T = app.DefaultT;
+            if isempty(T) && totalOption(app.Model.Options) == ""
+                if app.Model.IsMap
+                    T = app.MapDefault;
+                else
+                    T = app.DefaultT;
+                end
+            end
+        end
+
+        function fillMapN(app)
+            % A map that the window opened and that sets no @ total gets
+            % N = 100, shown in the box and marked "(default)".
+            if ~app.Model.IsMap || ~isempty(app.runTime()) ...
+                    || totalOption(app.Model.Options) ~= ""
+                return
+            end
+            app.MapDefault = app.DefaultN;
+            app.refreshControls();
+            app.updateColorLine();
+            app.tellPanels("values");
+            if app.Status == "Give N, then click in the plot."
+                app.setStatus(sprintf("Click in the plot to iterate %d steps.", app.DefaultN));
             end
         end
 
@@ -6326,6 +6476,7 @@ classdef PhasePlane < handle
                 app.setStatus(app.delayText());
                 return
             end
+            app.fillMapN();
             said = strings(1, 0);
             if app.View == "line"
                 said(end+1) = "One variable: no direction field or nullclines.";
@@ -6604,6 +6755,10 @@ classdef PhasePlane < handle
             [~, newTotal] = totalOption(m.Options);
             if isequal(oldTotal, newTotal)
                 app.T = s.T;
+            end
+            % An edit in the window: a map without @ total keeps an N.
+            if m.IsMap && newTotal == ""
+                app.MapDefault = app.DefaultN;
             end
             app.Direction = s.Direction;
             app.MaxSteps = s.MaxSteps;

@@ -1,0 +1,9 @@
+# Van der Pol oscillator, x'' - mu (1 - x^2) x' + x = 0, written as two
+# equations. Written for PhaseCont. For mu > 0 the orbits settle on one
+# closed curve around the unstable equilibrium at the origin.
+par mu=1
+x'=y
+y'=mu*(1-x^2)*y-x
+init x=0.5,y=0
+@ total=30,xlo=-3,xhi=3,ylo=-4,yhi=4
+done

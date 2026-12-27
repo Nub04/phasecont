@@ -245,23 +245,22 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(testCase.one(st2, "pc-run-remin").Value), "-1");
         end
 
-        function aModelFileGivenToOpenSaysToUseOpenFile(testCase)
+        function aModelFileGivenToOpenIsOpenedAsAModel(testCase)
             st = testCase.open(testCase.Hopf);
-            f = testCase.write("m.ode", "x'=-x" + newline + "done" + newline);
+            f = testCase.write("m.ode", "u'=-u" + newline + "done" + newline);
             testCase.verifyWarningFree(@() st.openAsked(f));
-            testCase.verifySubstring(st.Status, "not a session");
-            testCase.verifySubstring(st.Status, "Open file");
-            testCase.verifyEqual(st.Model.Variables, ["x" "y"]);
+            testCase.verifyEqual(st.Model.Variables, "u");
             % The button passes a path of chars, as uigetfile gives it.
-            st.setStatus("");
-            testCase.verifyWarningFree(@() st.openAsked(char(f)));
-            testCase.verifySubstring(st.Status, "m.ode is not a session file.");
+            g = testCase.write("n.ode", "v'=-v" + newline + "done" + newline);
+            testCase.verifyWarningFree(@() st.openAsked(char(g)));
+            testCase.verifyEqual(st.Model.Variables, "v");
         end
 
-        function bothOpenButtonsSayThatAModelFileIsNotASession(testCase)
+        function bothOpenButtonsOpenAModelFile(testCase)
             st = testCase.open(testCase.Hopf);
-            f = testCase.write("m.ode", "x'=-x" + newline + "done" + newline);
-            % No dialog comes up: a uigetfile of this test names the file.
+            f = testCase.write("m.ode", "u'=-u" + newline + "done" + newline);
+            % No dialog comes up: GetFile of the window names the file for the
+            % top bar, and a uigetfile of this test for the settings.
             [folder, name, ext] = fileparts(f);
             stand = testCase.write("uigetfile.m", ...
                 "function [f, d] = uigetfile(varargin)" + newline ...
@@ -272,12 +271,16 @@ classdef StudioRestTest < matlab.unittest.TestCase
             buttons = [findall(st.Figure, "Tag", "pc-tool-open"); ...
                 findall(st.Figure, "-isa", "matlab.ui.control.Button", "Tooltip", "Open session")];
             testCase.assertNumElements(buttons, 2, "one in the top bar, one in the settings");
-            for b = reshape(buttons, 1, [])
-                st.setStatus("");
-                b.ButtonPushedFcn(b, struct());
-                testCase.verifySubstring(st.Status, "m.ode is not a session file.", b.Tooltip);
-            end
-            testCase.verifyEqual(st.Model.Variables, ["x" "y"]);
+            % The button of the top bar asks through GetFile, which tests set.
+            st.GetFile = @(varargin) deal(char(name + ext), char(folder + filesep));
+            top = buttons(1);
+            top.ButtonPushedFcn(top, struct());
+            testCase.verifyEqual(st.Model.Variables, "u");
+            % The model of the window is another now, so put the first back.
+            st.openModel(phasecont.Model.fromSource(testCase.Hopf));
+            settings = findall(st.Figure, "-isa", "matlab.ui.control.Button", "Tooltip", "Open session");
+            settings.ButtonPushedFcn(settings, struct());
+            testCase.verifyEqual(st.Model.Variables, "u");
         end
 
         function aClickOutsideTheWindowOfThePlaneIsSaid(testCase)

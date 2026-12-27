@@ -28,8 +28,11 @@ classdef StudioScript
     % The runs take the Hmax, the tolerances and the step limit of the run in
     % the window. The equilibria that the window marks by itself are plotted as
     % numbers, the window limits are set on a 2D plot, and a map with one
-    % variable is drawn with phasecont.cobweb. The nullclines, the arrows, the
-    % ensemble and the fit are not in the script; it says so.
+    % variable is drawn with phasecont.cobweb. For a two-variable ODE in
+    % Euclidean coordinates the nullclines and the arrows that the window
+    % shows are drawn from a plain grid (the window refines its nullclines, so
+    % the script's curves can differ). In other views they are not in the
+    % script, and it says so. The ensemble and the fit are not in it either.
     %
     % The script silences phasecont:simulate:stoppedEarly and
     % phasecont:simulate:ignoredOption around the trajectories, as the phase
@@ -360,7 +363,8 @@ classdef StudioScript
             nEq = nnz(cellfun(@(c) isa(c, "phasecont.Point"), plane.Items));
             L = strings(0, 1);
             auto = plane.AutoEquilibria;
-            if nTr + nEq + numel(auto) > 0
+            fromGrid = phasecont.app.StudioScript.gridLines(plane, m);
+            if nTr + nEq + numel(auto) > 0 || ~isempty(fromGrid)
                 shown = vars([plane.XIndex plane.YIndex]);
                 if numel(vars) == 1
                     shown = vars;
@@ -370,9 +374,14 @@ classdef StudioScript
                 [~, idx] = ismember(shown, vars);
                 cobweb = m.IsMap && numel(vars) == 1 && m.Autonomous;
                 L(end+1, 1) = "";
-                L(end+1, 1) = "% The runs and points of the plane.";
+                if nTr + nEq + numel(auto) > 0
+                    L(end+1, 1) = "% The runs and points of the plane.";
+                else
+                    L(end+1, 1) = "% The plane.";
+                end
                 L(end+1, 1) = "figure;";
                 L(end+1, 1) = "hold on";
+                L = [L; fromGrid];
                 if nTr > 0 && cobweb
                     L(end+1, 1) = "ws = [warning(""off"", ""phasecont:simulate:stoppedEarly""), ...";
                     L(end+1, 1) = "    warning(""off"", ""phasecont:simulate:ignoredOption"")];";
@@ -419,7 +428,7 @@ classdef StudioScript
                         L(end+1, 1) = "plot3(marked(1, :), marked(2, :), marked(3, :), ""o"");";
                     end
                 end
-                if ~m.IsMap && ~m.IsDelay && numel(vars) > 1
+                if ~m.IsMap && ~m.IsDelay && numel(vars) > 1 && isempty(fromGrid)
                     L(end+1, 1) = "% The nullclines and arrows of the window are not in this script.";
                 end
                 if cobweb || (numel(shown) == 2 && numel(vars) > 1 && plane.Coordinates == "euclidean")
@@ -442,6 +451,97 @@ classdef StudioScript
                     L(end+1, 1) = sprintf("plot(branches{%d});", k); %#ok<AGROW>
                 end
                 L(end+1, 1) = "hold off"; %#ok<AGROW>
+            end
+        end
+
+        function L = gridLines(plane, m)
+            % The nullclines and arrows that the window shows for a
+            % two-variable ODE in Euclidean coordinates, as code on a plain
+            % grid; empty when it shows neither or in another view.
+            val = @phasecont.app.StudioScript.value;
+            L = strings(0, 1);
+            if m.IsMap || m.IsDelay || numel(m.Variables) ~= 2 ...
+                    || plane.ZIndex > 0 || plane.Coordinates ~= "euclidean"
+                return
+            end
+            curves = ~isempty(findobj(plane.Axes, "Tag", "pc-nullcline"));
+            arrows = ~isempty(findobj(plane.Axes, "Tag", "pc-field"));
+            if ~(curves || arrows)
+                return
+            end
+            w = plane.Window;
+            ix = plane.XIndex;
+            iy = plane.YIndex;
+            % One row per variable, in the order of the model.
+            states = "[X(:).'; Y(:).']";
+            if ix == 2
+                states = "[Y(:).'; X(:).']";
+            end
+            meshLine = @(n) "[X, Y] = meshgrid(linspace(" + val(w(1)) + ", " + val(w(2)) + ", " + n ...
+                + "), linspace(" + val(w(3)) + ", " + val(w(4)) + ", " + n + "));";
+            if arrows
+                wx = w(2) - w(1);
+                wy = w(4) - w(3);
+                grey = "Color = [0.55 0.55 0.55]";
+                L(end+1, 1) = "% The arrows, on a plain grid of 20 by 20 points, all of one length.";
+                [call, note] = phasecont.app.StudioScript.gridCall(m, plane, states, 20);
+                L = [L; note];
+                L(end+1, 1) = meshLine(20);
+                L(end+1, 1) = "F = " + call + ";";
+                L(end+1, 1) = "u = F(" + ix + ", :) / " + val(wx) + ";  % on the screen: per width and height";
+                L(end+1, 1) = "v = F(" + iy + ", :) / " + val(wy) + ";";
+                L(end+1, 1) = "n = hypot(u, v);";
+                L(end+1, 1) = "u = u ./ n;";
+                L(end+1, 1) = "v = v ./ n;";
+                L(end+1, 1) = "dx = " + val(0.8 * wx / 19) + " * u;";
+                L(end+1, 1) = "dy = " + val(0.8 * wy / 19) + " * v;";
+                L(end+1, 1) = "quiver(X, Y, reshape(dx, size(X)), reshape(dy, size(Y)), ""off"", ShowArrowHead = ""off"", " + grey + ");";
+                % The heads are built here: those of quiver become long
+                % lines on axes whose ranges differ a lot.
+                L(end+1, 1) = "% The heads, sized to the window: those of quiver stretch on unequal axes.";
+                L(end+1, 1) = "c = 0.3 * " + val(0.8 / 19) + " * cosd(25);";
+                L(end+1, 1) = "s = 0.3 * " + val(0.8 / 19) + " * sind(25);";
+                L(end+1, 1) = "tx = X(:).' + dx;";
+                L(end+1, 1) = "ty = Y(:).' + dy;";
+                L(end+1, 1) = "hx = [tx - " + val(wx) + " * (c*u + s*v); tx; tx - " + val(wx) + " * (c*u - s*v); NaN(size(tx))];";
+                L(end+1, 1) = "hy = [ty - " + val(wy) + " * (c*v - s*u); ty; ty - " + val(wy) + " * (c*v + s*u); NaN(size(ty))];";
+                L(end+1, 1) = "line(hx(:), hy(:), " + grey + ");";
+            end
+            if curves
+                L(end+1, 1) = "% The nullclines, from a plain grid of 101 by 101 points. They are not the";
+                L(end+1, 1) = "% refined curves of the window: a jump through a pole can show as a line.";
+                [call, note] = phasecont.app.StudioScript.gridCall(m, plane, states, 101);
+                L = [L; note];
+                L(end+1, 1) = meshLine(101);
+                L(end+1, 1) = "F = " + call + ";";
+                L(end+1, 1) = "contour(X, Y, reshape(F(" + ix + ", :), size(X)), [0 0], LineColor = [0.85 0.33 0.1]);";
+                L(end+1, 1) = "contour(X, Y, reshape(F(" + iy + ", :), size(X)), [0 0], LineColor = [0 0.45 0.74], LineStyle = ""--"");";
+                L(end+1, 1) = "xlabel(" + val(m.Variables(ix)) + ");";
+                L(end+1, 1) = "ylabel(" + val(m.Variables(iy)) + ");";
+            end
+        end
+
+        function [call, note] = gridCall(m, plane, states, n)
+            % The call that evaluates the model on the N by N grid of the
+            % script, its states written as STATES. The engine refuses a
+            % grid with a value that is not finite (a pole); rhsGaps leaves a
+            % gap at such a point instead, and NOTE says so.
+            val = @phasecont.app.StudioScript.value;
+            w = plane.Window;
+            [X, Y] = meshgrid(linspace(w(1), w(2), n), linspace(w(3), w(4), n));
+            S = zeros(2, numel(X));
+            S(plane.XIndex, :) = X(:).';
+            S(plane.YIndex, :) = Y(:).';
+            call = "m.rhs(" + states + ", params)";
+            note = strings(0, 1);
+            try
+                m.rhs(S, plane.Params(:));
+            catch err
+                if err.identifier ~= "phasecont:engine:numeric"
+                    rethrow(err);
+                end
+                call = "phasecont.internal.rhsGaps(m, " + states + ", m.paramVector(params))";
+                note = "% rhsGaps leaves a gap where the right-hand side is not finite.";
             end
         end
 
