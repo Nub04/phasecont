@@ -300,5 +300,20 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             % -0.04742 was cut in a box of 52.5 pixels.
             testCase.verifyGreaterThanOrEqual(place(3), 57);
         end
+
+        % ---- a value that is zero within rounding ----
+
+        function aRoundingZeroDoesNotWidenASlider(testCase)
+            [st, p] = testCase.open(testCase.OneRun);
+            p.moveTo("mu", -4.6e-15, [0; 0]);
+            testCase.verifyEqual(p.Params, -4.6e-15);
+            testCase.verifyEqual(testCase.one(st, "pc-slider-from-1").Value, 0);
+            testCase.verifyEqual(testCase.one(st, "pc-slider-value-1").Value, 0);
+            testCase.verifyEqual(testCase.one(st, "pc-slider-1").Limits, [0 2]);
+            % A value outside the range by more than that widens it.
+            p.moveTo("mu", -1e-6, [0; 0]);
+            testCase.verifyEqual(testCase.one(st, "pc-slider-from-1").Value, -1e-6);
+            testCase.verifyEqual(testCase.one(st, "pc-slider-value-1").Value, -1e-6);
+        end
     end
 end

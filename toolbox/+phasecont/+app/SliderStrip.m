@@ -225,7 +225,7 @@ classdef SliderStrip < handle
             end
             r = obj.rangeFor(codes(1), v);
             held = obj.valueOf(codes(1));
-            if isfinite(held)
+            if isfinite(held) && ~obj.pastByRounding(r, held)
                 r = [min(r(1), held), max(r(2), held)];
             end
             s = struct("Codes", codes(1), "Ranges", r);
@@ -323,10 +323,32 @@ classdef SliderStrip < handle
             end
         end
 
+        function tf = pastByRounding(~, r, v)
+            % True when V lies outside the range R by no more than rounding:
+            % 1e-12 of its length, as for an axis of the plane.
+            past = max(r(1) - v, v - r(2));
+            tf = past > 0 && past <= 1e-12 * (r(2) - r(1));
+        end
+
+        function v = shownValue(obj, k)
+            % The value that row K shows: 0 for one that is zero but for
+            % rounding and lies past an end. The plane computes with the
+            % value as it is.
+            v = obj.Last(k);
+            r = obj.Ranges(k, :);
+            if obj.pastByRounding(r, v) && abs(v) <= 1e-12 * (r(2) - r(1))
+                v = 0;
+            end
+        end
+
         function widen(obj, k, v)
             r = obj.Ranges(k, :);
             if any(isnan(r))
                 obj.Ranges(k, :) = obj.rangeFor(obj.Codes(k), v);
+                return
+            end
+            % A value that rounding alone put past an end leaves the range.
+            if obj.pastByRounding(r, v)
                 return
             end
             if v < r(1)
@@ -447,7 +469,7 @@ classdef SliderStrip < handle
                 ui.Value.Value = [];
                 ui.Value.Tooltip = 'The value now. Type one to set it.';
             else
-                ui.Value.Value = v;
+                ui.Value.Value = obj.shownValue(k);
                 % A tip is not rewritten while the knob is held: each new one
                 % is drawn. It follows when the move ends.
                 if obj.Grip == 0
@@ -486,7 +508,7 @@ classdef SliderStrip < handle
             % the thumb no width changes, or the thumb would move under the
             % pointer.
             box = obj.Ui(k).Value;
-            v = obj.Last(k);
+            v = obj.shownValue(k);
             format = "%11.4g";
             if contains(sprintf("%.4g", v), "e")
                 format = "%.2g";
