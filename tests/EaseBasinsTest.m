@@ -122,6 +122,15 @@ classdef EaseBasinsTest < matlab.unittest.TestCase
             testCase.verifyNotEmpty(findobj(st.Plane.Axes, "Tag", "pc-ensemble-basin"));
         end
 
+        function aModelThatUsesTimeSaysWhyEveryStartIsGrey(testCase)
+            % There is no equilibrium to search for, or to click.
+            st = testCase.open("x'=-x+sin(t)" + newline + "y'=-y" + newline ...
+                + "init x=1, y=1" + newline + "done" + newline);
+            testCase.basins(st, 5);
+            testCase.verifySubstring(st.Status, "a model that uses t has no equilibria");
+            testCase.verifyFalse(contains(st.Status, "Find equilibria"));
+        end
+
         function aSessionKeepsBasins(testCase)
             st = testCase.open(testCase.Bistable);
             st.Ensembler.setShow("Basins");

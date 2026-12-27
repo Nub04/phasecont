@@ -1189,6 +1189,10 @@ classdef EnsemblePanel < handle
         function text = basinText(obj)
             % What Basins found, with a space in front.
             [cls, E] = obj.basinClasses();
+            if ~obj.Model.Autonomous
+                text = " Basins: a model that uses t has no equilibria to color by, so every start is grey.";
+                return
+            end
             if isempty(E)
                 how = " Check Find equilibria above the plane, or click one with Equilibrium mode.";
                 if obj.Model.IsMap && isscalar(obj.Model.Variables)
