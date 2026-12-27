@@ -141,6 +141,18 @@ classdef StudioDiagramSpeedTest < matlab.unittest.TestCase
             testCase.verifyEqual(drawn, testCase.picture(ax));
         end
 
+        function atMostTwentyBranchPointsAreFollowedInOnePress(testCase)
+            st = testCase.open(StudioDiagramSpeedTest.Ovals);
+            st.Plane.setWindow([-2 2 -1 1]);
+            testCase.range(st, 0.5, 22.5);
+            st.Runner.setSteps(300);
+            testCase.press(st);
+            testCase.assertEqual(phasecont.app.RunPanel.DiagramBranchPoints, 20);
+            testCase.verifySubstring(st.Status, "and 20 branch points");
+            testCase.verifySubstring(st.Status, "At most 20 branch points are followed " ...
+                + "in one press, and 2 more were left out");
+        end
+
         function aClosedLoopIsSaidToBeCompleteAndItsPointsAreDrawnOnce(testCase)
             st = testCase.open(StudioDiagramSpeedTest.Circle);
             st.Plane.setWindow([-2 2 -1 1]);
