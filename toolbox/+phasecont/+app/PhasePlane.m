@@ -1567,7 +1567,8 @@ classdef PhasePlane < handle
                 app.setStatus("Nothing is brought back: what was removed is of another model.");
                 return
             end
-            if ~(isequal(b.Params, app.Params) && isequaln(b.Slice, app.Slice))
+            off = app.offAxes();
+            if ~(isequal(b.Params, app.Params) && isequaln(b.Slice(off), app.Slice(off)))
                 app.setStatus("Nothing is brought back: what was removed was made with " ...
                     + "other parameter or slice values. Set them again first.");
                 return
@@ -1582,7 +1583,10 @@ classdef PhasePlane < handle
             end
             app.Items = [app.Items, b.Items];
             app.OpeningRuns = [app.OpeningRuns, b.Opening];
-            app.InitialRuns = [app.InitialRuns, b.Initial];
+            % A Run made since the removal keeps the start values.
+            if isempty(app.InitialRuns)
+                app.InitialRuns = b.Initial;
+            end
             app.Generation = app.Generation + 1;
             app.redrawItems();
             note = app.tellPanels("values");
@@ -1616,6 +1620,11 @@ classdef PhasePlane < handle
                 "Opening", {listed(app.OpeningRuns)}, "Initial", {listed(app.InitialRuns)}, ...
                 "Model", app.Model, "Params", app.Params, "Slice", app.Slice);
             app.Removed(1:end - app.MostRemovals) = [];
+            % The lists of start runs let go of what is removed, so that
+            % putting it back lists each run once.
+            kept = @(list) list(cellfun(@(c) isempty(runAt(items, c)), list));
+            app.OpeningRuns = kept(app.OpeningRuns);
+            app.InitialRuns = kept(app.InitialRuns);
         end
     end
 

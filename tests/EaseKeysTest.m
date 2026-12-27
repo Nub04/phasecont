@@ -157,6 +157,67 @@ classdef EaseKeysTest < matlab.unittest.TestCase
             testCase.verifyEqual(numel(st.Plane.Items), 1);
         end
 
+        function aBroughtBackRunFollowsTheStartSlider(testCase)
+            st = testCase.window();
+            st.openModel(testCase.oscillator());
+            p = st.Plane;
+            p.clear();
+            p.runInitial();
+            p.clear();
+            testCase.press(st, "f8", "shift");
+            p.dragStart("x", 1.3);
+            testCase.verifyNumElements(p.Items, 1);
+            testCase.verifyEqual(p.Items{1}.X0(1), 1.3);
+            testCase.press(st, "f8");
+            testCase.press(st, "f8", "shift");
+            p.dragStart("x", 1.6);
+            testCase.verifyNumElements(p.Items, 1);
+            testCase.verifyEqual(p.Items{1}.X0(1), 1.6);
+        end
+
+        function aRunMadeSinceTheRemovalStaysTheStartRun(testCase)
+            st = testCase.window();
+            st.openModel(testCase.oscillator());
+            p = st.Plane;
+            p.clear();
+            p.runInitial();
+            testCase.press(st, "f8");
+            p.setStart("x", 2);
+            p.runInitial();
+            testCase.press(st, "f8", "shift");
+            testCase.assertNumElements(p.Items, 2);
+            p.dragStart("x", 1.2);
+            x0 = sort(cellfun(@(c) c.X0(1), p.Items));
+            testCase.verifyEqual(x0, [1 1.2]);
+        end
+
+        function aTypedStartValueDoesNotHoldBackTheRemovedRun(testCase)
+            st = testCase.window();
+            st.openModel(testCase.oscillator());
+            p = st.Plane;
+            p.clear();
+            p.runInitial();
+            testCase.press(st, "f8");
+            p.setStart("x", 2.2);
+            testCase.press(st, "f8", "shift");
+            testCase.verifyNumElements(p.Items, 1);
+            testCase.verifyEqual(st.Status, "Brought back 1 item.");
+        end
+
+        function nothingComesBackAtOtherSliceValues(testCase)
+            st = testCase.window();
+            st.openModel(phasecont.Model.fromSource("x'=y" + newline + "y'=-x" + newline ...
+                + "z'=-z" + newline + "init x=1,y=0,z=1" + newline + "done"));
+            p = st.Plane;
+            p.clear();
+            p.runInitial();
+            testCase.press(st, "f8");
+            p.setStart("z", 3);
+            testCase.press(st, "f8", "shift");
+            testCase.verifyEmpty(p.Items);
+            testCase.verifySubstring(st.Status, "other parameter or slice values");
+        end
+
         function nothingComesBackForAnotherModel(testCase)
             st = testCase.window();
             st.openModel(testCase.oscillator());
