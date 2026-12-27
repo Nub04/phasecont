@@ -114,6 +114,23 @@ classdef EaseCheckTest < matlab.unittest.TestCase
             testCase.verifyNotEmpty(findobj(ax, "Tag", "pc-diagram-seed"));
         end
 
+        function theKeyNamesTheMarks(testCase)
+            st = testCase.open(EaseCheckTest.Brusselator);
+            st.Plane.selectPoint(1);
+            r = st.Runner;
+            r.setSeed(st.Plane.SelectedPoint);
+            r.setFree("b");
+            r.setBounds([1 2.4]);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            key = testCase.one(st, "pc-diagram-key");
+            testCase.verifyFalse(contains(string(key.Text), "diamonds"));
+            r.setMarks("1.5");
+            testCase.verifySubstring(string(key.Text), "diamonds: Marks");
+            r.setMarks("");
+            testCase.verifyFalse(contains(string(key.Text), "diamonds"));
+        end
+
         function aPressFromTheEndOfTheRangeFollowsEveryEquilibrium(testCase)
             % The value of now is From, so one direction of every start gives
             % a branch of one point.

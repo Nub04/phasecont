@@ -4347,6 +4347,9 @@ classdef RunPanel < handle
                 if ~isempty(findobj(ax, "Tag", "pc-diagram-seed"))
                     text = text + ", ring: next start";
                 end
+                if ~isempty(findobj(ax, "Tag", "pc-diagram-mark"))
+                    text = text + ", diamonds: Marks";
+                end
                 if ~isempty(findobj(ax, "Tag", "pc-diagram-now"))
                     text = text + ", pink: " + obj.DiagramFree + " now";
                 end
