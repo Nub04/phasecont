@@ -9549,8 +9549,11 @@ classdef PhasePlane < handle
             % Of the type labels with one word, and of the point names, show
             % only those clear of the ones before: the points of a line of
             % equilibria would stack them, and there a label hides any that
-            % would lie on it. The marks all stay. The boxes are estimates in
-            % pixels, since reading Extent draws the figure.
+            % would lie on it. The marks all stay. Elsewhere a type label
+            % whose word would lie on another word goes to another corner of
+            % its point, if one is free, and a name keeps off a label that
+            % did. The boxes are estimates in pixels, since reading Extent
+            % draws the figure.
             ax = app.Axes;
             ip = ax.InnerPosition;
             app.LabelSize = ip(3:4);
@@ -9566,34 +9569,98 @@ classdef PhasePlane < handle
             line = app.notIsolated();
             boxes = zeros(0, 4);
             words = strings(0, 1);
-            for tag = ["pc-auto-label" "pc-point-name"]
-                if ~line
+            labels = reshape(flip(findobj(ax, "Tag", "pc-auto-label")), 1, []);
+            % The points that have a label, in pixels. A label whose word
+            % would reach over another point comes last: it is the one to
+            % move, since beside that point it reads as its word.
+            points = zeros(0, 2);
+            if ~line
+                for t = labels
+                    if numel(t.UserData) == 2
+                        points(end+1, :) = (t.UserData - [ax.XLim(1) ax.YLim(1)]) .* scale; %#ok<AGROW>
+                    end
+                end
+                over = false(size(labels));
+                for k = 1:numel(labels)
+                    t = labels(k);
+                    if numel(t.UserData) == 2
+                        anchor = (t.UserData - [ax.XLim(1) ax.YLim(1)]) .* scale;
+                        natural = wordBox(anchor, app.LabelOffset, ...
+                            [2 * (t.HorizontalAlignment == "left") - 1, 2 * (t.VerticalAlignment == "bottom") - 1], ...
+                            app.CharPixels * strlength(strtrim(t.String)), app.LabelPixels);
+                        over(k) = reachesOver(natural, anchor, points);
+                    end
+                end
+                [~, order] = sort(over);
+                labels = labels(order);
+            end
+            % The words of the type labels shown, and of those that changed
+            % their corner.
+            types = zeros(0, 4);
+            turned = zeros(0, 4);
+            names = reshape(flip(findobj(ax, "Tag", "pc-point-name")), 1, []);
+            stack = [labels, names];
+            for k = 1:numel(stack)
+                t = stack(k);
+                type = k <= numel(labels);
+                if ~line && k == numel(labels) + 1
                     boxes = zeros(0, 4);
                     words = strings(0, 1);
                 end
-                for t = reshape(flip(findobj(ax, "Tag", tag)), 1, [])
-                    at = (t.Position(1:2) - [ax.XLim(1) ax.YLim(1)]) .* scale;
-                    wide = app.CharPixels * strlength(t.String) + 4;
-                    left = at(1) - wide * (t.HorizontalAlignment == "right");
-                    low = at(2) - app.LabelPixels * (t.VerticalAlignment == "top");
-                    box = [left, left + wide, low, low + app.LabelPixels];
-                    word = "";
-                    if tag == "pc-auto-label"
-                        word = string(t.String);
+                at = (t.Position(1:2) - [ax.XLim(1) ax.YLim(1)]) .* scale;
+                wide = app.CharPixels * strlength(t.String) + 4;
+                left = at(1) - wide * (t.HorizontalAlignment == "right");
+                low = at(2) - app.LabelPixels * (t.VerticalAlignment == "top");
+                box = [left, left + wide, low, low + app.LabelPixels];
+                word = "";
+                if type
+                    word = string(t.String);
+                end
+                if line && type
+                    % The margin of the text moves its letters away from
+                    % the point.
+                    box = box + [0, 6, -5 * (t.VerticalAlignment == "top"), ...
+                        5 * (t.VerticalAlignment == "bottom")];
+                end
+                same = words == word | line;
+                crowded = any(same & box(1) < boxes(:, 2) & box(2) > boxes(:, 1) ...
+                    & box(3) < boxes(:, 4) & box(4) > boxes(:, 3));
+                corner = [2 * (t.HorizontalAlignment == "left") - 1, 2 * (t.VerticalAlignment == "bottom") - 1];
+                long = app.CharPixels * strlength(strtrim(t.String));
+                moved = false;
+                if ~line && ~crowded && numel(t.UserData) == 2
+                    anchor = (t.UserData - [ax.XLim(1) ax.YLim(1)]) .* scale;
+                    if type && overlapsAny(wordBox(anchor, app.LabelOffset, corner, long, app.LabelPixels), types)
+                        off = app.LabelOffset;
+                        other = freeCorner(anchor, off, [wide app.LabelPixels], long, types, points, ip(3:4));
+                        moved = ~isempty(other);
+                    elseif ~type && overlapsAny(box, turned)
+                        off = 0.6 * app.LabelOffset;
+                        other = freeCorner(anchor, off, [wide app.LabelPixels], [], ...
+                            [types; boxes], zeros(0, 2), ip(3:4));
+                        moved = ~isempty(other);
                     end
-                    if line && tag == "pc-auto-label"
-                        % The margin of the text moves its letters away from
-                        % the point.
-                        box = box + [0, 6, -5 * (t.VerticalAlignment == "top"), ...
-                            5 * (t.VerticalAlignment == "bottom")];
-                    end
-                    same = words == word | line;
-                    crowded = any(same & box(1) < boxes(:, 2) & box(2) > boxes(:, 1) ...
-                        & box(3) < boxes(:, 4) & box(4) > boxes(:, 3));
-                    t.Visible = ~crowded;
-                    if ~crowded
-                        boxes(end+1, :) = box; %#ok<AGROW>
-                        words(end+1, 1) = word; %#ok<AGROW>
+                end
+                if moved
+                    corner = other;
+                    low = anchor + corner * off - [wide app.LabelPixels] .* (corner < 0);
+                    box = [low(1), low(1) + wide, low(2), low(2) + app.LabelPixels];
+                    t.Position(1:2) = t.UserData + corner * off ./ scale;
+                    sides = ["right" "left"];
+                    stands = ["top" "bottom"];
+                    t.HorizontalAlignment = sides(1 + (corner(1) > 0));
+                    t.VerticalAlignment = stands(1 + (corner(2) > 0));
+                end
+                t.Visible = ~crowded;
+                if ~crowded
+                    boxes(end+1, :) = box; %#ok<AGROW>
+                    words(end+1, 1) = word; %#ok<AGROW>
+                    if type && ~line && numel(t.UserData) == 2
+                        anchor = (t.UserData - [ax.XLim(1) ax.YLim(1)]) .* scale;
+                        types(end+1, :) = wordBox(anchor, app.LabelOffset, corner, long, app.LabelPixels); %#ok<AGROW>
+                        if moved
+                            turned(end+1, :) = types(end, :); %#ok<AGROW>
+                        end
                     end
                 end
             end
@@ -10751,6 +10818,61 @@ classdef PhasePlane < handle
         end
     end
 
+end
+
+function tf = overlapsAny(box, taken)
+% True when BOX, [left right low high], lies on one of the rows of TAKEN.
+tf = any(box(1) < taken(:, 2) & box(2) > taken(:, 1) ...
+    & box(3) < taken(:, 4) & box(4) > taken(:, 3));
+end
+
+function box = wordBox(anchor, off, corner, long, high)
+% The box of the word of a type label, LONG by HIGH pixels, that stands OFF
+% pixels from ANCHOR in the CORNER, the signs of the two offsets. The text
+% has a margin of 5 pixels, and two blanks start it at its left. A few
+% pixels more on both sides keep two words apart.
+left = anchor(1) + off + 11;
+if corner(1) < 0
+    left = anchor(1) - off - 5 - long;
+end
+low = anchor(2) + corner(2) * off - high * (corner(2) < 0);
+box = [left - 3, left + long + 3, low, low + high];
+end
+
+function tf = reachesOver(box, anchor, points)
+% True when BOX reaches over or under the mark of another of POINTS, one in
+% the height of the label of the point at ANCHOR.
+others = any(abs(points - anchor) > 1, 2);
+tf = any(others & points(:, 1) > box(1) - 5 & points(:, 1) < box(2) + 5 ...
+    & points(:, 2) > box(3) - 18 & points(:, 2) < box(4) + 18);
+end
+
+function corner = freeCorner(anchor, off, extent, long, taken, points, room)
+% The corner of the point at ANCHOR at which a text of the width and height
+% EXTENT, OFF pixels across and up or down, lies inside the axes of the size
+% ROOM and on none of TAKEN: the signs of the two offsets, or [] when none
+% of the four corners is free. For a type label, LONG is the length of its
+% word, and a corner from which the word does not reach over one of POINTS
+% comes first.
+corners = [1 -1 1 -1; 1 1 -1 -1];
+for clear = [true false]
+    for c = corners
+        corner = c.';
+        low = anchor + corner * off - extent .* (corner < 0);
+        if ~(all(low >= 0) && all(low + extent <= room))
+            continue
+        end
+        if isempty(long)
+            box = [low(1), low(1) + extent(1), low(2), low(2) + extent(2)];
+        else
+            box = wordBox(anchor, off, corner, long, extent(2));
+        end
+        if ~overlapsAny(box, taken) && ~(clear && reachesOver(box, anchor, points))
+            return
+        end
+    end
+end
+corner = [];
 end
 
 function tf = holds(list, item)

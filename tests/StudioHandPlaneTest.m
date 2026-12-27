@@ -372,5 +372,44 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
                 testCase.verifyNumElements(findobj(ax, "Tag", "pc-time-equilibrium"), 3);
             end
         end
+
+        % ---- labels of two types that would overlap ----
+
+        function typeLabelsOfTwoTypesDoNotOverlap(testCase)
+            [~, p] = testCase.open("x'=x^2-0.01" + newline + "y'=-y" + newline ...
+                + "@ xlo=-2,xhi=2,ylo=-1,yhi=1" + newline + "done" + newline);
+            p.setWindow([-2 2 -1 1]);
+            testCase.assertNumElements(p.AutoEquilibria, 2);
+            drawnow;
+            labels = findobj(p.Axes, "Tag", "pc-auto-label");
+            testCase.assertNumElements(labels, 2);
+            testCase.verifyTrue(all([labels.Visible] == "on"));
+            pix = p.Axes.InnerPosition(3);
+            blank = 13 / pix * diff(p.Axes.XLim);
+            a = labels(1).Extent;
+            b = labels(2).Extent;
+            a = [a(1) + blank, a(1) + a(3), a(2), a(2) + a(4)];
+            b = [b(1) + blank, b(1) + b(3), b(2), b(2) + b(4)];
+            testCase.verifyFalse(a(1) < b(2) && a(2) > b(1) && a(3) < b(4) && a(4) > b(3), ...
+                "the two type labels overlap");
+            % Each word stands on the side of its own point: no word of one
+            % lies over or under the marker of the other.
+            for label = labels.'
+                e = label.Extent;
+                other = -label.UserData(1);
+                testCase.verifyFalse(other > e(1) + blank && other < e(1) + e(3), ...
+                    strtrim(string(label.String)) + " lies over the other point");
+                word = [e(1) + blank, e(1) + e(3)];
+                testCase.verifyGreaterThan(sign(label.UserData(1)) * (mean(word) - label.UserData(1)), 0);
+            end
+            for name = reshape(findobj(p.Axes, "Tag", "pc-point-name"), 1, [])
+                n = name.Extent;
+                n = [n(1), n(1) + n(3), n(2), n(2) + n(4)];
+                for box = [a; b].'
+                    testCase.verifyFalse(n(1) < box(2) && n(2) > box(1) && n(3) < box(4) ...
+                        && n(4) > box(3), "the name " + name.String + " lies on a type label");
+                end
+            end
+        end
     end
 end
