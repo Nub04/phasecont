@@ -639,9 +639,12 @@ classdef PhasePlane < handle
             app.drawSelection();
             if k > 0
                 pt = app.AutoEquilibria(k);
-                app.setStatus(sprintf("Point %d of %d: %s at %s.", k, ...
-                    numel(app.AutoEquilibria), app.autoTypeOf(pt), ...
-                    app.pointText(pt)) + eigenText(pt.Eigenvalues, app.Model.IsMap));
+                % By the name of the point, which a new list can put on
+                % another row.
+                names = app.pointNames(numel(app.AutoEquilibria));
+                app.setStatus(sprintf("Point %s: %s at %s.", names(k), ...
+                    app.autoTypeOf(pt), app.pointText(pt)) ...
+                    + eigenText(pt.Eigenvalues, app.Model.IsMap));
                 if ~isempty(app.Studio) && isvalid(app.Studio)
                     app.Studio.planePicked();
                 end

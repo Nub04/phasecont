@@ -464,7 +464,7 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             testCase.assertNotEmpty(h.ButtonDownFcn);
             h.ButtonDownFcn(h, struct());
             testCase.verifyEqual(p.SelectedIndex, 2);
-            testCase.verifySubstring(p.Status, "Point 2 of 3");
+            testCase.verifySubstring(p.Status, "Point P2");
             tbl = testCase.one(st, "pc-td-table");
             testCase.assertNotEmpty(tbl.CellSelectionCallback);
             tbl.CellSelectionCallback(tbl, struct("Indices", [3 2]));

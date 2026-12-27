@@ -315,5 +315,22 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             testCase.verifyEqual(testCase.one(st, "pc-slider-from-1").Value, -1e-6);
             testCase.verifyEqual(testCase.one(st, "pc-slider-value-1").Value, -1e-6);
         end
+
+        % ---- the status names a point by its name ----
+
+        function theStatusNamesThePointByItsName(testCase)
+            [st, p] = testCase.open("par r=-1" + newline + "x'=r*x-x^3" + newline + "y'=-y" ...
+                + newline + "@ xlo=-2,xhi=2,ylo=-1,yhi=1" + newline + "done" + newline);
+            p.setWindow([-2 2 -1 1]);
+            p.editParameter("r", 1);
+            tbl = testCase.one(st, "pc-auto-table");
+            names = string(tbl.RowName).';
+            testCase.assertNumElements(names, 3);
+            k = find(names ~= "P" + (1:3), 1);
+            testCase.assertNotEmpty(k, strjoin(names, " "));
+            p.selectPoint(k);
+            testCase.verifySubstring(p.Status, "Point " + names(k) + ": ");
+            testCase.verifyFalse(contains(p.Status, "of 3"), p.Status);
+        end
     end
 end
