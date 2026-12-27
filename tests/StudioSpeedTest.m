@@ -43,13 +43,28 @@ classdef StudioSpeedTest < matlab.unittest.TestCase
                 testCase.assertTrue(r.waitRun(60));
             end
             testCase.assertNotEmpty(r.Branches);
-            drawnow;
-            % A hidden window lays the diagram out only after it changed:
-            % drawn once more, its labels are placed for the size it has.
-            r.setYAxis(r.YAxis);
-            drawnow;
-            r.setYAxis(r.YAxis);
-            drawnow;
+            testCase.layOut(st, r);
+        end
+
+        function layOut(testCase, st, r)
+            % A hidden window lays the diagram axes out late, at times after
+            % the last draw, and a seed pick then draws again for the new
+            % size. Draw until the size of the axes stays.
+            st.applyLayout();
+            ax = ancestor(findobj(st.Figure, "Tag", "pc-diagram-stable"), "axes");
+            if iscell(ax), ax = ax{1}; end
+            for k = 1:40
+                was = getpixelposition(ax);
+                drawnow;
+                r.setYAxis(r.YAxis);
+                drawnow;
+                now_ = getpixelposition(ax);
+                if isequal(now_, was) && all(now_(3:4) >= 100)
+                    return
+                end
+                pause(0.1);
+            end
+            testCase.assertFail("the hidden window did not lay the diagram out");
         end
 
         function h = tagged(~, st, tag)
