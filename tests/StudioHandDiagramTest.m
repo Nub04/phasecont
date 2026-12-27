@@ -184,13 +184,15 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
             testCase.assertNotEmpty(hit);
             testCase.verifyEqual(string(hit.Label), "BP", st.Status);
             testCase.verifyFalse(contains(st.Status, "Free 2"), st.Status);
-            testCase.start(st);
-            testCase.verifyFalse(contains(st.Status, "Free 2"), st.Status);
-            testCase.verifyFalse(contains(st.Status, "run failed"), st.Status);
-            % A second click there is the LP, which starts nothing here.
+            % A second click there is the LP, which starts nothing here, and
+            % a third the BP again.
             r.clickDiagram(0, 0);
             testCase.verifySubstring(st.Status, ...
                 "LP point: no run starts from it, as an LP curve needs two parameters and this model has one.");
+            r.clickDiagram(0, 0);
+            testCase.start(st);
+            testCase.verifyFalse(contains(st.Status, "Free 2"), st.Status);
+            testCase.verifyFalse(contains(st.Status, "run failed"), st.Status);
         end
 
         function theStartOfACurveWithOneParameterSaysWhy(testCase)
@@ -263,11 +265,19 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
 
         function greyStartsAreSaidToHaveNotReachedOneByT(testCase)
             st = testCase.open(testCase.Bistable);
-            testCase.basins(st, 0.1);
-            testCase.verifyTrue(startsWith(st.Status, "Basins: 2 of 25 starts"), st.Status);
+            % Four starts per axis, so that none lies on the separatrix x = 0.
+            e = st.Ensembler;
+            e.setShow("Basins");
+            e.setGrid(4);
+            e.setT(0.1);
+            e.start();
+            testCase.assertTrue(e.waitRun(120));
+            testCase.verifyTrue(startsWith(st.Status, "Basins: 0 of 16 starts"), st.Status);
             testCase.verifySubstring(st.Status, ...
                 "the others are grey: they had not reached one by t = 0.1, and a larger T may help.");
-            testCase.basins(st, 20);
+            e.setT(20);
+            e.start();
+            testCase.assertTrue(e.waitRun(120));
             testCase.verifyFalse(contains(st.Status, "larger T"), st.Status);
         end
 
