@@ -1330,6 +1330,13 @@ classdef PhasePlane < handle
             if ~isempty(fieldnames(run))
                 settings.run = run;
             end
+            if ~isempty(app.Studio) && isvalid(app.Studio) && ~isempty(app.Studio.Ensembler) ...
+                    && isvalid(app.Studio.Ensembler)
+                boxes = app.Studio.Ensembler.fieldsToSave();
+                if ~isempty(fieldnames(boxes))
+                    settings.ensemble = boxes;
+                end
+            end
             % One write: the file never holds the runs without the settings.
             s.saveWithApp(file, settings);
             % The branches of the diagram are in a file now.
@@ -2865,6 +2872,13 @@ classdef PhasePlane < handle
             % The boxes of the Run tab that the session file F (from
             % readApp, or empty) keeps under run. Without the key they stay
             % as a new model has them.
+            if isfield(f, "ensemble") && ~isempty(app.Studio) && isvalid(app.Studio) ...
+                    && ~isempty(app.Studio.Ensembler) && isvalid(app.Studio.Ensembler)
+                note = app.Studio.Ensembler.loadFields(f.ensemble);
+                if note ~= ""
+                    app.setStatus(app.Status + " " + note);
+                end
+            end
             if ~isfield(f, "run") || isempty(app.Studio) || ~isvalid(app.Studio) ...
                     || isempty(app.Studio.Runner) || ~isvalid(app.Studio.Runner)
                 return

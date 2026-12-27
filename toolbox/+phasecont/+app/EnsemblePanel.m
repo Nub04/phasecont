@@ -409,6 +409,62 @@ classdef EnsemblePanel < handle
             end
         end
 
+        function s = fieldsToSave(obj)
+            % The texts of the boxes that a session keeps: those that differ
+            % from what a new tab of this plane would show.
+            s = struct();
+            usual = obj.openingTexts();
+            for name = fieldnames(usual).'
+                box = char(name);
+                v = char(obj.Ui.(box).Value);
+                if box == "T"
+                    if ~bitand(obj.Filled, obj.TBit) && ~isempty(v)
+                        s.T = v;
+                    end
+                elseif ~strcmp(v, usual.(box))
+                    s.(box) = v;
+                end
+            end
+        end
+
+        function note = loadFields(obj, s)
+            % NOTE = loadFields(obj, S) puts the texts of fieldsToSave into
+            % the boxes; a box that S does not name gets what the tab opens
+            % with. NOTE is "" or says that something of S was not read.
+            obj.Studio.requireIdle();
+            note = "";
+            bad = "Some Ensemble settings of the session were not read. Check the boxes of the Ensemble tab.";
+            usual = obj.openingTexts();
+            for name = fieldnames(usual).'
+                obj.Ui.(char(name)).Value = usual.(char(name));
+            end
+            obj.fillUsual();
+            if ~isstruct(s) || ~isscalar(s)
+                note = bad;
+                return
+            end
+            typedBoxes = ["T" "Precision" "Rtol" "Atol"];
+            for name = fieldnames(usual).'
+                box = char(name);
+                if ~isfield(s, box)
+                    continue
+                end
+                v = s.(box);
+                e = obj.Ui.(box);
+                text = (ischar(v) && (isrow(v) || isempty(v))) || (isstring(v) && isscalar(v));
+                if ~text || (isprop(e, "Items") && ~any(strcmp(char(v), e.Items)))
+                    note = bad;
+                    continue
+                end
+                e.Value = char(v);
+                if any(typedBoxes == box)
+                    obj.typed(box);
+                end
+            end
+            obj.syncUsual();
+            obj.showChanged();
+        end
+
         function s = boxState(obj)
             % What the boxes hold and which of them are still filled in, for
             % the panel of the same model after an edit (Studio.openEdited).
@@ -651,6 +707,40 @@ classdef EnsemblePanel < handle
                         + " in place of the box (" + box + ").";
                 end
             end
+        end
+
+        function s = openingTexts(obj)
+            % What the boxes hold in a new tab, T aside: the values the panel
+            % fills in, which leave a box as syncUsual does.
+            tol = [string(obj.UsualRtol) string(obj.UsualAtol)];
+            if obj.Model.IsMap
+                tol = ["" ""];
+            end
+            more = strings(1, 0);
+            try
+                args = phasecont.internal.toleranceMore( ...
+                    phasecont.app.RunPanel.parseMore(string(obj.Ui.More.Value)));
+                more = string(args(1:2:end));
+            catch
+                % More cannot be read: the run says why.
+            end
+            named = @(n) any(arrayfun(@(g) startsWith(n, g, IgnoreCase = true), more));
+            if strtrim(string(obj.Ui.Dt.Value)) ~= "" || named("Dt")
+                tol = ["" ""];
+            end
+            if named("Rtol")
+                tol(1) = "";
+            end
+            if named("Atol")
+                tol(2) = "";
+            end
+            prec = string(obj.UsualPrecision);
+            if named("Precision")
+                prec = "";
+            end
+            s = struct("Grid", num2str(obj.DefaultGrid), "T", '', "Samples", '', ...
+                "Precision", char(prec), "Dt", '', "Rtol", char(tol(1)), "Atol", char(tol(2)), ...
+                "Backend", 'auto', "Device", '', "More", '', "Show", 'End states');
         end
 
         function fillUsual(obj)
