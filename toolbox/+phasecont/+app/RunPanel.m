@@ -160,6 +160,9 @@ classdef RunPanel < handle
         % What drawAll drew the branches from, for redrawSeed; [] while it
         % draws.
         DrawnAs = []
+        % The view, the parameter and the y axis that drawAll drew last: a run of
+        % a press of Diagram only adds to a drawing of the same ones.
+        DrawnFor = strings(1, 0)
     end
 
     properties (SetAccess = private)
@@ -338,6 +341,9 @@ classdef RunPanel < handle
         FramedBit = uint8(16)
         % A pick has moved the plane and its runs are not computed yet.
         OwedBit = uint8(32)
+        % Branches that a run of a press of Diagram added are drawn, and their
+        % labels have no places yet: the redraw at the end of the press does that.
+        PartBit = uint8(64)
         % MaxSteps of a run of the button Diagram while Steps is empty
         % (owner, 2026-12-23).
         DiagramSteps = 5000
@@ -755,6 +761,8 @@ classdef RunPanel < handle
             end
             run.PullBudget = obj.PullBudget;
             obj.Current = run;
+            % A failure from here on leaves no run that no timer would end.
+            undo = onCleanup(@() obj.dropStarting(run));
             obj.LastCall = run.Call;
             obj.Progress = 0;
             obj.Before = [];
@@ -769,7 +777,9 @@ classdef RunPanel < handle
                 obj.View = "branches";
                 obj.DiagramFree = obj.Free;
                 obj.refreshViews();
-                obj.drawAll();
+                if ~obj.drawnInPart()
+                    obj.drawAll();
+                end
             end
             obj.Busy = true;
             obj.Studio.setBusy(true);
@@ -1622,7 +1632,10 @@ classdef RunPanel < handle
                 return
             end
             obj.InTick = true;
-            tickStart = tic;
+            % However this step ends, the next one must not take it for one
+            % that is still going.
+            t0 = tic;
+            left = onCleanup(@() obj.leaveTick(t0));
             try
                 st = obj.Current.poll();
                 obj.Progress = st.Points;
@@ -1635,16 +1648,19 @@ classdef RunPanel < handle
                 end
             catch err
                 if isvalid(obj)
-                    obj.failRun(err);
+                    try
+                        obj.failRun(err);
+                    catch
+                        % What failed once failed again while it was handled.
+                        obj.abandonRun(err);
+                    end
                 end
             end
-            if isvalid(obj)
-                dt = toc(tickStart);
-                obj.TickCount = obj.TickCount + 1;
-                obj.TickMost = max(obj.TickMost, dt);
-                obj.TickLog(end+1) = dt;
-                obj.InTick = false;
-            end
+        end
+
+        function tf = inTick(obj)
+            % Whether a step of the timer is going.
+            tf = obj.InTick;
         end
     end
 
@@ -2626,6 +2642,87 @@ classdef RunPanel < handle
             end
         end
 
+        function first = firstVisits(obj, br)
+            % For each special point of the equilibrium branch BR the number
+            % of the first one of its name at its place, within SameBranch:
+            % its own number, but for a branch that passes a point again.
+            sp = br.Specials;
+            first = (1:numel(sp)).';
+            if br.Type ~= "EP" || numel(sp) < 2
+                return
+            end
+            label = reshape(string({sp.Label}), [], 1);
+            p = arrayfun(@(s) s.P(br.FreeIndex), sp(:));
+            U = reshape([sp.U], [], numel(sp)).';
+            long = 1;
+            plane = obj.Studio.Plane;
+            if ~isempty(plane) && isvalid(plane)
+                long = arrayfun(@(v) 1e12 * plane.roundingOf(v), reshape(obj.Model.Variables, 1, []));
+            end
+            for k = 2:numel(sp)
+                j = find(first(1:k-1) == (1:k-1).' & label(1:k-1) == label(k) ...
+                    & abs(p(1:k-1) - p(k)) <= obj.SameBranch * max(1, abs(p(k))));
+                near = abs(U(j, :) - U(k, :)) ...
+                    <= obj.SameBranch * max(max(abs(U(j, :)), abs(U(k, :))), long);
+                hit = find(all(near, 2), 1);
+                if ~isempty(hit)
+                    first(k) = j(hit);
+                end
+            end
+        end
+
+        function tf = closedLoop(obj, br)
+            % Whether the equilibrium branch BR went round a closed curve:
+            % it passed a special point of its own, or its start, again, after
+            % its parameter turned back twice or more in between.
+            tf = false;
+            N = size(br.U, 1);
+            if br.Type ~= "EP" || N < 4
+                return
+            end
+            a = br.Alpha(:, 1);
+            sp = br.Specials;
+            first = obj.firstVisits(br);
+            for k = find(first ~= (1:numel(first)).').'
+                i = min(max(sp(first(k)).Index, 1), N);
+                j = min(max(sp(k).Index, 1), N);
+                % Two branches cross at a BP: there the direction must be
+                % the same as well.
+                if turnsBack(a(i:j)) >= 2 && (sp(k).Label ~= "BP" || sameWay(br, i, j))
+                    tf = true;
+                    return
+                end
+            end
+            % A curve with no special point, as with Detect = [] under More.
+            d = a - a(1);
+            u0 = br.U(1, :).';
+            p = br.P;
+            p(br.FreeIndex) = a(1);
+            more = cell(1, 0);
+            if obj.Model.IsMap && br.Iterate > 1
+                more = {"Iterate", br.Iterate};
+            end
+            for i = reshape(find(d(2:end-1) .* d(3:end) <= 0), 1, []) + 1
+                if turnsBack(a(1:i)) < 2 || d(i + 1) == d(i)
+                    continue
+                end
+                step = br.U(i + 1, :).' - br.U(i, :).';
+                x = br.U(i, :).' + d(i) / (d(i) - d(i + 1)) * step;
+                if norm(x - u0) > norm(step) && ~obj.sameState(x, u0)
+                    continue
+                end
+                try
+                    found = phasecont.equilibrium(obj.Model, x, "Params", p, more{:});
+                    x = found.U(:);
+                catch
+                end
+                if obj.sameState(x, u0) && sameWay(br, 1, i)
+                    tf = true;
+                    return
+                end
+            end
+        end
+
         function tf = sameState(obj, x, u)
             % Equal within SameBranch of the larger of the two values and of
             % the length of the axis of the variable.
@@ -2656,6 +2753,7 @@ classdef RunPanel < handle
             advice = strings(1, 0);
             warnings = strings(0, 1);
             limit = 0;
+            loops = 0;
             points = 0;
             for k = mine
                 br = obj.Branches{k};
@@ -2664,7 +2762,13 @@ classdef RunPanel < handle
                 end
                 [advice(end+1), held] = stopAdvice(br); %#ok<AGROW>
                 warnings = [warnings; br.Warnings(~ismember(br.Warnings(:), held))]; %#ok<AGROW>
-                limit = limit + (br.Stop == "MaxSteps");
+                if br.Stop == "MaxSteps"
+                    if obj.closedLoop(br)
+                        loops = loops + 1;
+                    else
+                        limit = limit + 1;
+                    end
+                end
                 points = points + size(br.Alpha, 1);
             end
             text = "Diagram: followed " + counted(c.Followed, one, many) + " in " + press.Free;
@@ -2719,6 +2823,10 @@ classdef RunPanel < handle
             end
             if ~isempty(press.Failed)
                 text = text + " A run failed, " + strjoin(press.Failed, "; ");
+            end
+            if loops > 0
+                text = text + " " + counted(loops, "branch is a closed loop and is complete", ...
+                    "branches are closed loops and are complete") + ".";
             end
             if limit > 0
                 text = text + " " + counted(limit, "branch", "branches") ...
@@ -3645,7 +3753,13 @@ classdef RunPanel < handle
             end
             obj.refreshViews();
             obj.refreshControls();
-            obj.drawAll();
+            if ~isempty(obj.Pressing) && state ~= "cancelled" ...
+                    && (~isempty(after) || ~isempty(obj.Queue))
+                % The press goes on: only the new branches are drawn.
+                obj.drawNew(numel(obj.Branches) - numel(br) + 1);
+            else
+                obj.drawAll();
+            end
             if ~isempty(after)
                 obj.Queue = [];
                 obj.Earlier = "";
@@ -3854,6 +3968,8 @@ classdef RunPanel < handle
                     obj.viewBack();
                     obj.refreshViews();
                     obj.drawAll();
+                elseif bitand(obj.Flags, obj.PartBit) ~= 0
+                    obj.drawAll();
                 end
                 obj.refreshControls();
                 text = "The run failed: " + phasecont.app.RunPanel.plainError(err, true, obj.Type);
@@ -3865,6 +3981,80 @@ classdef RunPanel < handle
             end
             obj.Reach = [];
             obj.Before = [];
+        end
+
+        function dropStarting(obj, run)
+            % The end of start: a run that no timer follows, as start failed
+            % after the engine had it, is freed, so that the next one starts.
+            if ~isvalid(obj) || isempty(obj.Current) || obj.Current ~= run ...
+                    || (~isempty(obj.Timer) && isvalid(obj.Timer) && obj.Timer.Running == "on")
+                return
+            end
+            obj.stopTimer();
+            obj.Current = [];
+            delete(run);
+            obj.Busy = false;
+            steps = {@() delete(obj.Live(isgraphics(obj.Live))), ...
+                @() obj.Studio.setBusy(false), @() obj.viewBack(), @() obj.refreshControls()};
+            for k = 1:numel(steps)
+                try
+                    steps{k}();
+                catch
+                end
+            end
+            obj.Before = [];
+        end
+
+        function leaveTick(obj, t0)
+            % The end of a step of the timer that began at T0.
+            if isvalid(obj)
+                dt = toc(t0);
+                obj.TickCount = obj.TickCount + 1;
+                obj.TickMost = max(obj.TickMost, dt);
+                obj.TickLog(end+1) = dt;
+                obj.InTick = false;
+            end
+        end
+
+        function abandonRun(obj, err)
+            % End the run and the press of Diagram after a failure that could
+            % not be handled: the branches drawn so far stay. Each step is
+            % tried by itself, as what failed may fail again.
+            try
+                obj.stopTimer();
+                run = obj.Current;
+                obj.Current = [];
+                if ~isempty(run) && isvalid(run)
+                    delete(run);
+                end
+                delete(obj.Live(isgraphics(obj.Live)));
+            catch
+            end
+            obj.Current = [];
+            obj.Live = gobjects(0, 1);
+            obj.Busy = false;
+            obj.Queue = [];
+            obj.Earlier = "";
+            obj.Took = "";
+            obj.Reach = [];
+            obj.Before = [];
+            text = "The run failed: " + phasecont.app.RunPanel.plainError(err, true, obj.Type);
+            if ~isempty(obj.Pressing)
+                obj.LastPress = struct("Free", obj.Pressing.Free, ...
+                    "Runs", [obj.Pressing.Old, obj.Pressing.Runs], "Used", false);
+                obj.Pressing = [];
+                text = text + " Diagram stopped. The branches drawn so far stay: " ...
+                    + "press Diagram again.";
+            end
+            steps = {@() obj.Studio.setBusy(false), @() obj.refreshViews(), ...
+                @() obj.refreshControls(), @() obj.drawAll(), ...
+                @() obj.Studio.diagramChanged(), @() obj.setStatus(text)};
+            for k = 1:numel(steps)
+                try
+                    steps{k}();
+                catch
+                end
+            end
         end
 
         function viewBack(obj)
@@ -3932,7 +4122,15 @@ classdef RunPanel < handle
                     kind = " curve in ";
                 end
                 what = br(k).Type + kind + strjoin(br(k).Free, ", ");
-                if br(k).Stop == "MaxSteps"
+                if br(k).Stop == "MaxSteps" && obj.closedLoop(br(k))
+                    once = obj.firstVisits(br(k)) == (1:numel(br(k).Specials)).';
+                    if ~isempty(labels)
+                        spec = strjoin(labels(once), " ");
+                    end
+                    parts(end+1) = sprintf("%s: %s, %s, a closed loop that came back " ...
+                        + "to its start, so it is complete", what, ...
+                        counted(size(br(k).Alpha, 1), "point", "points"), spec); %#ok<AGROW>
+                elseif br(k).Stop == "MaxSteps"
                     hint = "set From and To to limit the range, or raise Steps to go further";
                     if bounded
                         hint = "raise Steps to go further";
@@ -4135,7 +4333,9 @@ classdef RunPanel < handle
                 ylabel(ax, parts(2), Interpreter = "none");
             else
                 xlabel(ax, obj.Free, Interpreter = "none");
-                ylabel(ax, obj.yLabel(obj.Type == "LC"), Interpreter = "none");
+                % The cycles that the diagram holds stay during the run.
+                ylabel(ax, obj.yLabel(obj.Type == "LC" || obj.holdsCycles()), ...
+                    Interpreter = "none");
             end
             delete(obj.Live(isgraphics(obj.Live)));
             obj.Live = gobjects(0, 1);
@@ -4252,6 +4452,8 @@ classdef RunPanel < handle
             % is drawn now, not from the one it started at.
             panned = onCleanup(@() obj.panAnew());
             obj.DrawnAs = [];
+            obj.Flags = bitand(obj.Flags, bitcmp(obj.PartBit));
+            obj.DrawnFor = [obj.View, obj.DiagramFree, obj.YAxis];
             delete(findobj(ax, "-regexp", "Tag", "^pc-diagram-"));
             obj.Marked = cell(1, 0);
             obj.Drawn = obj.Drawn([]);
@@ -4266,8 +4468,7 @@ classdef RunPanel < handle
             drawn = 0;
             for k = 1:numel(obj.Branches)
                 br = obj.Branches{k};
-                if ~isempty(br.Alpha) && isscalar(br.Free) && br.Free == obj.DiagramFree ...
-                        && any(br.Type == ["EP" "LC"])
+                if obj.onDiagram(br)
                     obj.drawBranch(k, obj.colorOf(colors(k)));
                     drawn = drawn + 1;
                 end
@@ -4275,9 +4476,7 @@ classdef RunPanel < handle
             obj.drawSeedMark();
             if drawn > 0
                 xlabel(ax, obj.DiagramFree, Interpreter = "none");
-                cyc = any(cellfun(@(b) b.Type == "LC", obj.Branches( ...
-                    cellfun(@(b) isscalar(b.Free) && b.Free == obj.DiagramFree, obj.Branches))));
-                ylabel(ax, obj.yLabel(cyc), Interpreter = "none");
+                ylabel(ax, obj.yLabel(obj.holdsCycles()), Interpreter = "none");
                 obj.padLimits();
                 obj.keepLimits(kept);
                 % The size that the labels are placed for.
@@ -4289,6 +4488,65 @@ classdef RunPanel < handle
                 as = obj.drawnAs();
             end
             obj.DrawnAs = as;
+            obj.markNow();
+            obj.showKey();
+        end
+
+        function tf = holdsCycles(obj)
+            % Whether the diagram parameter has a branch of cycles.
+            tf = any(cellfun(@(b) b.Type == "LC" && isscalar(b.Free) ...
+                && b.Free == obj.DiagramFree, obj.Branches));
+        end
+
+        function tf = onDiagram(obj, br)
+            % Whether the branch BR is drawn on the branches of the diagram
+            % parameter.
+            tf = ~isempty(br.Alpha) && isscalar(br.Free) && br.Free == obj.DiagramFree ...
+                && any(br.Type == ["EP" "LC"]);
+        end
+
+        function tf = drawnInPart(obj)
+            % Whether a press of Diagram goes on whose branches are drawn
+            % one run after the other (drawNew).
+            tf = ~isempty(obj.Pressing) && obj.drawnForBranches() ...
+                && bitand(obj.Flags, obj.PartBit) ~= 0;
+        end
+
+        function tf = drawnForBranches(obj)
+            % Whether drawAll drew the branches that are chosen now. The view
+            % and the y axis can be chosen while a run goes.
+            tf = obj.View == "branches" ...
+                && isequal(obj.DrawnFor, [obj.View, obj.DiagramFree, obj.YAxis]);
+        end
+
+        function drawNew(obj, first)
+            % A run of a press of Diagram ended and another follows: its
+            % branches, from number FIRST of Branches on, are added to what is
+            % drawn. drawAll at the end of the press draws the whole diagram
+            % again and gives the labels their places. A redraw of everything
+            % after each run costs more than the runs of a long press.
+            if isempty(obj.Ui) || ~isfield(obj.Ui, "Axes") || ~isgraphics(obj.Ui.Axes) ...
+                    || ~obj.drawnForBranches() || isempty(obj.Drawn)
+                obj.drawAll();
+                return
+            end
+            ax = obj.Ui.Axes;
+            panned = onCleanup(@() obj.panAnew());
+            obj.DrawnAs = [];
+            obj.Flags = bitor(obj.Flags, obj.PartBit);
+            delete(findobj(ax, "Tag", "pc-diagram-seed"));
+            colors = obj.branchColors();
+            for k = first:numel(obj.Branches)
+                if obj.onDiagram(obj.Branches{k})
+                    obj.drawBranch(k, obj.colorOf(colors(k)));
+                end
+            end
+            obj.drawSeedMark();
+            obj.padLimits();
+            % Labels at one place are written once, joined, while the press
+            % goes too; the redraw at its end gives them their places.
+            [sx, sy] = obj.pixelScale();
+            oneLabelAPlace(flipud(findobj(ax, "Tag", "pc-diagram-label")), sx, sy);
             obj.markNow();
             obj.showKey();
         end
@@ -4317,6 +4575,15 @@ classdef RunPanel < handle
                 return
             end
             ax = obj.Ui.Axes;
+            if obj.drawnInPart() && isempty(obj.SeedAt)
+                % The next run of a press: its start has no ring, and the branches
+                % are drawn as they are.
+                delete(findobj(ax, "Tag", "pc-diagram-seed"));
+                ax.ColorOrderIndex = 1;
+                obj.markNow();
+                obj.showKey();
+                return
+            end
             was = obj.DrawnAs;
             same = ~isempty(was) && obj.View == "branches" && isempty(obj.SeedAt) ...
                 && isempty(was.SeedAt) && sameDrawing(was, obj.drawnAs()) ...
@@ -4493,7 +4760,9 @@ classdef RunPanel < handle
                 ry = 1;
             end
             for d = obj.Drawn
-                obj.drawSpecials(obj.Branches{d.Index}.Specials, d.SX, d.SY, rx, ry);
+                br = obj.Branches{d.Index};
+                once = obj.firstVisits(br) == (1:numel(br.Specials)).';
+                obj.drawSpecials(br.Specials(once), d.SX(once), d.SY(once), rx, ry);
             end
             obj.drawSeedMark();
             if drawn > 0
@@ -4960,7 +5229,9 @@ classdef RunPanel < handle
             end
             rx = max(x) - min(x);
             ry = max([hi; lo(~isnan(lo))]) - min([hi; lo(~isnan(lo))]);
-            obj.drawSpecials(sp, px, py, rx, ry);
+            % A point that a closed loop passes again has one ring.
+            once = obj.firstVisits(br) == (1:numel(sp)).';
+            obj.drawSpecials(sp(once), px(once), py(once), rx, ry);
             if ~isempty(obj.Marks)
                 obj.drawMarks(k, br, color);
             end
@@ -5667,23 +5938,31 @@ end
 function labels = oneLabelAPlace(labels, sx, sy)
 % Labels of points that fall on one place, within 6 pixels, are written
 % once: each text once, joined, as in "BP, LP". The marks stay.
-keep = true(numel(labels), 1);
-for k = 2:numel(labels)
-    at = labels(k).UserData;
+n = numel(labels);
+if n < 2
+    return
+end
+% The places and texts are read once: a property read per pair of labels
+% takes seconds for the labels of many branches.
+at = cell2mat(get(labels, {'UserData'}));
+words = string(get(labels, {'String'}));
+keep = true(n, 1);
+changed = false(n, 1);
+for k = 2:n
     near = [6 / sx, 6 / sy];
     if sx == 1 && sy == 1
         % The size of the axes is not known: half the offset of a label.
-        near = at(3:4) / 2;
+        near = at(k, 3:4) / 2;
     end
-    for j = find(keep(1:k-1)).'
-        first = labels(j).UserData;
-        if all(abs(at(1:2) - first(1:2)) <= near)
-            parts = [split(string(labels(j).String), ", "); string(labels(k).String)];
-            labels(j).String = char(strjoin(unique(parts, "stable"), ", "));
-            keep(k) = false;
-            break
-        end
+    j = find(keep(1:k-1) & all(abs(at(k, 1:2) - at(1:k-1, 1:2)) <= near, 2), 1);
+    if ~isempty(j)
+        words(j) = strjoin(unique([split(words(j), ", "); words(k)], "stable"), ", ");
+        changed(j) = true;
+        keep(k) = false;
     end
+end
+for j = find(changed).'
+    labels(j).String = char(words(j));
 end
 delete(labels(~keep));
 labels = labels(keep);
@@ -5723,6 +6002,25 @@ for piece = phasecont.internal.stabilityPieces(x, y, stable, sp, mx, my).'
     % data the clicks use stay complete.
     phasecont.internal.drawThin(h(end), piece.X, piece.Y, piece.Rows);
 end
+end
+
+function n = turnsBack(a)
+% How often the values A of a parameter along a branch turn back.
+step = sign(diff(a(:)));
+step = step(step ~= 0);
+n = nnz(diff(step));
+end
+
+function tf = sameWay(br, i, j)
+% Whether the branch BR runs the same way at its rows I and J: its directions
+% there, each axis in the range of the branch, differ by less than 26 degrees.
+X = [br.U, br.Alpha(:, 1)];
+long = max(X, [], 1) - min(X, [], 1);
+long(~(long > 0)) = 1;
+N = size(X, 1);
+a = (X(min(i + 1, N), :) - X(max(i - 1, 1), :)) ./ long;
+b = (X(min(j + 1, N), :) - X(max(j - 1, 1), :)) ./ long;
+tf = sum(a .* b) > 0.9 * norm(a) * norm(b);
 end
 
 function tf = sameStart(a, b)
