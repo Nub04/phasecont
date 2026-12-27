@@ -966,6 +966,13 @@ classdef Studio < handle
                     app.requireWindow();
                     app.requireIdle();
                     ok = app.Editor.openAsked(file);
+                    if ok && isvalid(app) && isvalid(app.Editor) && hasError(app.Editor.Diagnostics)
+                        % The list of problems is in the editor, which the
+                        % LaTeX tab hides.
+                        app.show("Model");
+                        app.setStatus(name + ext + " has problems, so it was not taken. " ...
+                            + "The editor lists them.");
+                    end
                     return
                 end
                 app.setStatus(name + ext + " is not a session file. Open takes " ...
@@ -3067,6 +3074,11 @@ else
     setpref("PhaseCont", "recent", list);
     list = {};
 end
+end
+
+function tf = hasError(d)
+% True when the diagnostics D hold more than warnings of the parser.
+tf = ~isempty(d) && any(string({d.Id}) ~= "phasecont:model:parseWarning");
 end
 
 function tf = startsOtherThanObject(file)

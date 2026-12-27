@@ -54,6 +54,19 @@ classdef EaseExamplesTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function aBrokenModelFileOpenedOnTheLatexTabIsSaid(testCase)
+            st = testCase.window();
+            st.openAsked(testCase.write("good.ode", "u'=-u" + newline + "done" + newline));
+            st.show("LaTeX");
+            tabs = findobj(st.Figure, "Tag", "pc-view-tabs");
+            testCase.assertEqual(string(tabs.SelectedTab.Title), "LaTeX");
+            st.openAsked(testCase.write("broken.ode", "u'=-u+" + newline + "done" + newline));
+            testCase.verifyEqual(string(tabs.SelectedTab.Title), "Workspace");
+            testCase.verifySubstring(st.Status, "broken.ode");
+            testCase.verifySubstring(st.Status, "editor");
+            testCase.verifyEqual(st.Model.Variables, "u");
+        end
+
         function theDiagramStandsBesideThePlaneAt1450(testCase)
             st = phasecont.app.Studio("Visible", "off");
             testCase.addTeardown(@() delete(st));
