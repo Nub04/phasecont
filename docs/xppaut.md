@@ -24,7 +24,8 @@ toolbar button **Open** opens a saved session or a model file.
 | Continue | Make T longer (type it, or press **x2**). The runs are computed again from their starts to the new time. |
 | Nullclines | **Nullclines**. |
 | Nullclines, Freeze, Save | No counterpart. **Pop out** copies the picture into a figure of its own, and **Copy as script** writes the nullclines and arrows of a two-variable ODE. |
-| Dir.field/flow, direction field | **Arrows**. The arrows all have one length. |
+| Dir.field/flow, Scaled Dir. Fld | **Arrows**: all arrows have one length. |
+| Dir.field/flow, Direction fields (length shows speed) | No counterpart: **Arrows** shows the direction only. |
 | Dir.field/flow, Flow | **Fill** starts runs from a grid. |
 | Dir.field/flow, Colorize | No counterpart. |
 | Window/zoom, Window | Open **More** and type the from and to values of x and y. |
