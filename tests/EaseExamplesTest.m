@@ -54,6 +54,15 @@ classdef EaseExamplesTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function theDiagramStandsBesideThePlaneAt1450(testCase)
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+            st.openExample(1);
+            st.Figure.Position = [60 60 1450 850];
+            st.applyLayout();
+            testCase.verifyEqual(string(st.LayoutMode), "wide");
+        end
+
         function theMenuLeavesTheModelNameWholeAt1100(testCase)
             st = phasecont.app.Studio("Visible", "off");
             testCase.addTeardown(@() delete(st));
