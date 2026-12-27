@@ -353,6 +353,27 @@ classdef StudioDiagramSpeedTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "The run failed");
         end
 
+        function aFailureWhileARunStartsLeavesNoRunBehind(testCase)
+            st = testCase.open(StudioDiagramSpeedTest.Brusselator);
+            r = st.Runner;
+            st.Plane.selectPoint(1);
+            r.setFree("b");
+            r.setBounds([0.5 3]);
+            % What starts a run writes the controls of the Run tab after the
+            % engine has its run: one that is gone makes that throw.
+            delete(testCase.one(st, "pc-run-cancel"));
+            failed = false;
+            try
+                r.start();
+            catch
+                failed = true;
+            end
+            testCase.assertTrue(failed);
+            testCase.verifyFalse(r.Busy, "no step of a timer would ever end this run");
+            testCase.verifyEmpty(r.engineIds());
+            testCase.verifyEmpty(timerfindall("Tag", "pc-run-timer"));
+        end
+
         function aFailureInAPressOfDiagramEndsThePress(testCase)
             st = testCase.open(StudioDiagramSpeedTest.Pitchfork);
             st.Plane.setWindow([-2 2 -1 1]);

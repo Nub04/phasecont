@@ -761,6 +761,8 @@ classdef RunPanel < handle
             end
             run.PullBudget = obj.PullBudget;
             obj.Current = run;
+            % A failure from here on leaves no run that no timer would end.
+            undo = onCleanup(@() obj.dropStarting(run));
             obj.LastCall = run.Call;
             obj.Progress = 0;
             obj.Before = [];
@@ -3978,6 +3980,28 @@ classdef RunPanel < handle
                 obj.setStatus(text);
             end
             obj.Reach = [];
+            obj.Before = [];
+        end
+
+        function dropStarting(obj, run)
+            % The end of start: a run that no timer follows, as start failed
+            % after the engine had it, is freed, so that the next one starts.
+            if ~isvalid(obj) || isempty(obj.Current) || obj.Current ~= run ...
+                    || (~isempty(obj.Timer) && isvalid(obj.Timer) && obj.Timer.Running == "on")
+                return
+            end
+            obj.stopTimer();
+            obj.Current = [];
+            delete(run);
+            obj.Busy = false;
+            steps = {@() delete(obj.Live(isgraphics(obj.Live))), ...
+                @() obj.Studio.setBusy(false), @() obj.viewBack(), @() obj.refreshControls()};
+            for k = 1:numel(steps)
+                try
+                    steps{k}();
+                catch
+                end
+            end
             obj.Before = [];
         end
 
