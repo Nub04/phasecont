@@ -107,6 +107,26 @@ classdef EaseMapNTest < matlab.unittest.TestCase
             testCase.verifyFalse(isfield(saved, "app") && isfield(saved.app, "T"));
         end
 
+        function theDefaultNCanBeSlidHalvedAndDoubled(testCase)
+            st = testCase.window();
+            st.Editor.openFile(testCase.write(testCase.Logistic));
+            b = testCase.one(st, "pc-slider-add");
+            b.ButtonPushedFcn(b, struct());
+            d = testCase.one(st, "pc-slider-target-2");
+            d.Value = 't';
+            d.ValueChangedFcn(d, struct());
+            testCase.verifyEqual(testCase.one(st, "pc-slider-value-2").Value, 100);
+            testCase.verifyEqual(testCase.one(st, "pc-slider-2").Limits, [1 200]);
+            b = testCase.one(st, "pc-t-start-double");
+            b.ButtonPushedFcn(b, struct());
+            testCase.verifyEqual(st.Plane.T, 200);
+            testCase.verifyEqual(testCase.one(st, "pc-t-start").Value, '200');
+            testCase.verifyEqual(string(testCase.one(st, "pc-t-default").Visible), "off");
+            b = testCase.one(st, "pc-t-start-half");
+            b.ButtonPushedFcn(b, struct());
+            testCase.verifyEqual(st.Plane.T, 100);
+        end
+
         function theEnsembleBoxShowsTheSameN(testCase)
             st = testCase.window();
             st.Editor.openFile(testCase.write(testCase.Logistic));

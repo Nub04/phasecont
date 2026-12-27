@@ -64,6 +64,21 @@ classdef EaseSetButtonsTest < matlab.unittest.TestCase
             end
         end
 
+        function aSetOfStartValuesAloneIsUsedByRun(testCase)
+            nl = newline;
+            st = testCase.window("par a=1" + nl + "x'=-a*x" + nl + "init x=1" + nl ...
+                + "set ic {x=2}" + nl + "done");
+            before = numel(st.Plane.Items);
+            testCase.press(st, "Set: ic");
+            testCase.verifyEqual(st.Plane.Slice, 2);
+            testCase.verifySubstring(st.Status, "Set ic of the file: start values x = 2.");
+            testCase.verifyNumElements(st.Plane.Items, before);
+            b = findobj(st.Figure, "Tag", "pc-run-initial");
+            b.ButtonPushedFcn(b, struct());
+            testCase.assertNumElements(st.Plane.Items, before + 1);
+            testCase.verifyEqual(st.Plane.Items{end}.X0, 2);
+        end
+
         function eachSetBlockHasAButton(testCase)
             st = testCase.window(testCase.Text);
             b = testCase.buttons(st);
