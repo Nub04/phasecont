@@ -232,6 +232,9 @@ classdef FitPanel < handle
             if ~isempty(st) && isvalid(st)
                 st.releaseBusy("fit");
                 obj.removeMarks(st);
+                if ~isempty(st.Plane) && isvalid(st.Plane)
+                    st.Plane.setFitSeries([]);
+                end
                 st.panelGone("Fit");
             end
         end
@@ -775,6 +778,7 @@ classdef FitPanel < handle
             end
             obj.removeMarks(obj.Studio);
             if isempty(obj.Result)
+                plane.setFitSeries([]);
                 return
             end
             idx = [plane.XIndex plane.YIndex];
@@ -814,7 +818,6 @@ classdef FitPanel < handle
             if ~isempty(ax) && isgraphics(ax)
                 delete(findobj(ax, "-regexp", "Tag", "^pc-fit-"));
             end
-            st.Plane.setFitSeries([]);
         end
 
         function setStatus(obj, text)
