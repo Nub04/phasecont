@@ -360,6 +360,8 @@ classdef RunPanel < handle
         % of the rate of the run as a whole has stalled, and a larger step
         % is no help to it.
         StallRatio = 0.5
+        % The first step of a run without H0 (phasecont.continuation).
+        FirstStep = 0.01
     end
 
     methods
@@ -1565,6 +1567,9 @@ classdef RunPanel < handle
                 "Switched", 0, "Alone", 0, "OverPoints", 0, "Again", 0, "Drawn", 0, "Skipped", 0, ...
                 "Unswitched", false);
             obj.Pressing.First = pt;
+            obj.Pressing.Point = pt;
+            % Whether the press started beside a bifurcation value.
+            obj.Pressing.Moved = false;
             obj.Pressing.Prior = cell(1, 0);
             if obj.Pressing.Given > 1
                 word = "equilibrium";
@@ -1577,9 +1582,87 @@ classdef RunPanel < handle
             try
                 obj.startWith(1, bounds);
             catch err
+                [done, err] = obj.startBeside(err);
+                if done
+                    return
+                end
                 obj.Queue = [];
                 obj.Pressing = [];
-                rethrow(err);
+                throw(err);
+            end
+        end
+
+        function [done, err] = startBeside(obj, err)
+            % A run of Diagram failed with ERR. When its start has a zero
+            % eigenvalue, the parameter is at a bifurcation value: the press
+            % goes on from a value moved into the range by the first step of
+            % the run, with the equilibrium solved there. The slider stays.
+            % DONE is true when that run started. Where it cannot, or failed
+            % as well, ERR says so and what to do.
+            done = false;
+            press = obj.Pressing;
+            if isempty(press) || press.Kind ~= "eq" || ~isempty(press.Runs) ...
+                    || err.identifier ~= "phasecont:engine:numeric" ...
+                    || ~startsWith(err.message, "singular matrix") ...
+                    || (~press.Moved && ~obj.zeroEigenvalue(press.Point))
+                return
+            end
+            name = press.Free;
+            said = MException("phasecont:app:bifurcationValue", "%s", sprintf( ...
+                "%s = %.6g is a bifurcation value: move the %s slider off it and " ...
+                + "press Diagram again.", name, press.Value, name));
+            if press.Moved
+                err = said;
+                return
+            end
+            step = lastValue(press.More, "H0");
+            if isempty(step)
+                step = obj.FirstStep;
+            end
+            p = obj.Studio.Plane.Params;
+            at = find(obj.Model.Parameters == name, 1);
+            args = cell(1, 0);
+            if obj.Model.IsMap && press.Point.Iterate > 1
+                args = {"Iterate", press.Point.Iterate};
+            end
+            for value = press.Value + [step -step]
+                if value < press.Bounds(1) || value > press.Bounds(2)
+                    continue
+                end
+                p(at) = value;
+                try
+                    pt = phasecont.equilibrium(obj.Model, press.Point.U, "Params", p, args{:});
+                catch
+                    continue
+                end
+                obj.Pressing.Moved = true;
+                obj.Pressing.First = pt;
+                obj.Pressing.Said = strip(press.Said + " " + sprintf("%s = %.6g is a " ...
+                    + "bifurcation value: the branch was started at %s = %.6g.", ...
+                    name, press.Value, name, value));
+                try
+                    obj.launch(struct("Kind", "eq", "Note", press.Note, "Point", pt, ...
+                        "Call", {{}}, "Reach", []));
+                    done = true;
+                catch
+                    obj.Pressing.Said = press.Said;
+                    err = said;
+                end
+                return
+            end
+            err = said;
+        end
+
+        function tf = zeroEigenvalue(obj, pt)
+            % Whether the Jacobian at the point PT has a zero eigenvalue, or
+            % a map a multiplier on the unit circle.
+            quiet = warning("off", "MATLAB:nearlySingularMatrix");
+            back = onCleanup(@() warning(quiet));
+            try
+                c = pt.classify();
+                tf = ~c.Hyperbolic && (obj.Model.IsMap || contains(c.Type, "zero eigenvalue"));
+            catch
+                tf = false;
             end
         end
 
@@ -2438,6 +2521,7 @@ classdef RunPanel < handle
             bounds = obj.Pressing.Bounds;
             obj.Pressing.Note = job.Note;
             obj.Pressing.Kind = job.Kind;
+            obj.Pressing.Point = job.Point;
             obj.Pressing.Reach = job.Reach;
             obj.Pressing.Halves = uint8(0);
             if job.Kind == "eq"
@@ -4126,6 +4210,14 @@ classdef RunPanel < handle
                 obj.refreshViews();
                 obj.drawAll();
             end
+            if ~isempty(obj.Pressing) && ~obj.Pressing.Stopped ...
+                    && ~isempty(obj.Studio) && isvalid(obj.Studio)
+                obj.Studio.setBusy(false);
+                [done, err] = obj.startBeside(err);
+                if done
+                    return
+                end
+            end
             if ~isempty(obj.Pressing) && obj.pressIsLong() && ~obj.Pressing.Stopped ...
                     && ~isempty(obj.Studio) && isvalid(obj.Studio)
                 % The branches made stay, and the press goes on.
@@ -4154,6 +4246,9 @@ classdef RunPanel < handle
                 end
                 obj.refreshControls();
                 text = "The run failed: " + phasecont.app.RunPanel.plainError(err, true, obj.Type);
+                if err.identifier == "phasecont:app:bifurcationValue"
+                    text = string(err.message);
+                end
                 if ~isempty(obj.Reach)
                     % In front: the line is cut where the window ends.
                     text = unreached(obj.Reach) + " " + text;
