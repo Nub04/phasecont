@@ -1,0 +1,136 @@
+classdef StudioHandDiagramTest < matlab.unittest.TestCase
+    % What testers found by hand in the Diagram, Run and Ensemble tabs: a
+    % branch that runs off, a line of equilibria, a start at a bifurcation
+    % value, models of one parameter, vertical cycles, From run, Basins and
+    % closed loops. The windows are hidden.
+
+    properties (Constant)
+        % x = 1/k: the branch towards k = 0 leaves every window.
+        Runaway = "par k=2" + newline + "x'=1-k*x" + newline + "y'=-y" + newline ...
+            + "init x=0.5,y=0" + newline + "done" + newline
+        % At a = 0 every point of the line y = 0 rests.
+        PredPrey = "par a=1, b=1" + newline + "x'=a*x-x*y" + newline + "y'=-y+b*x*y" ...
+            + newline + "init x=1,y=0.5" + newline + "done" + newline
+        Pitchfork = "par r=0" + newline + "x'=r*x-x^3" + newline + "y'=-y" + newline ...
+            + "init x=0.3,y=0" + newline + "done" + newline
+        % The Jacobian is singular at every r.
+        Flat = "par r=0" + newline + "x'=x^3+0*r" + newline + "y'=-y" + newline ...
+            + "init x=0,y=0" + newline + "done" + newline
+        % One parameter and one variable: LP and BP marks at r = 0.
+        OneParameter = "par r=-1" + newline + "x'=r*x-x^3" + newline + "init x=0.5" ...
+            + newline + "done" + newline
+        % Every cycle of the Hopf point at mu = 0 stands at mu = 0.
+        Vdp = "par mu=1" + newline + "x'=y" + newline + "y'=mu*(1-x^2)*y-x" + newline ...
+            + "init x=0.5,y=0" + newline + "done" + newline
+        Spiral = "par c=0.5" + newline + "x'=y" + newline + "y'=-x-c*y" + newline ...
+            + "init x=0.5,y=0" + newline + "done" + newline
+        Bistable = "par a=1" + newline + "x'=x-x^3" + newline + "y'=-a*y" + newline ...
+            + "init x=0.5,y=0.5" + newline + "@ xlo=-2,xhi=2,ylo=-2,yhi=2" + newline + "done" + newline
+        % The equilibria x = +-sqrt(1 - r^2) are a circle in (r, x).
+        Circle = "par r=0" + newline + "x'=1-r^2-x^2" + newline + "y'=-y" + newline ...
+            + "init x=0.5, y=0" + newline + "done" + newline
+        Line = "par r=3.2" + newline + "x(t+1)=r*x*(1-x)" + newline + "init x=0.3" ...
+            + newline + "done" + newline
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "toolbox")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue(isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+        end
+    end
+
+    methods
+        function st = open(testCase, text)
+            m = phasecont.Model.fromSource(text);
+            testCase.addTeardown(@() delete(m));
+            st = phasecont.app.Studio(Visible = "off", Model = m);
+            testCase.addTeardown(@() delete(st));
+        end
+
+        function h = one(testCase, st, tag)
+            h = findobj(st.Figure, "Tag", tag);
+            testCase.assertNumElements(h, 1, "one control " + tag);
+        end
+
+        function range(testCase, st, lo, hi)
+            names = ["pc-slider-from-1" "pc-slider-to-1"];
+            values = [lo hi];
+            if values(2) < testCase.one(st, names(1)).Value
+                order = [1 2];
+            else
+                order = [2 1];
+            end
+            for k = order
+                f = testCase.one(st, names(k));
+                f.Value = values(k);
+                f.ValueChangedFcn(f, struct());
+            end
+        end
+
+        function press(testCase, st)
+            b = testCase.one(st, "pc-slider-diagram-1");
+            b.ButtonPushedFcn(b, struct());
+            testCase.assertTrue(st.Runner.waitRun(120));
+        end
+
+        function start(testCase, st)
+            b = testCase.one(st, "pc-run-start");
+            b.ButtonPushedFcn(b, struct());
+            testCase.assertTrue(st.Runner.waitRun(120));
+        end
+
+        function ax = axesOf(testCase, st)
+            h = findobj(st.Figure, "-regexp", "Tag", "^pc-diagram-(stable|unstable)$");
+            testCase.assertNotEmpty(h);
+            ax = ancestor(h(1), "axes");
+        end
+
+        function doubleClick(~, st, ax)
+            st.Figure.SelectionType = 'open';
+            ax.ButtonDownFcn(ax, struct());
+        end
+
+        function e = basins(testCase, st, T)
+            e = st.Ensembler;
+            e.setShow("Basins");
+            e.setGrid(5);
+            e.setT(T);
+            e.start();
+            testCase.assertTrue(e.waitRun(120));
+        end
+    end
+
+    methods (Test)
+        function aCancelledPressLeavesNothingBehindTheNext(testCase)
+            n = 120;
+            eq = "v" + (2:n) + "'=v" + (1:n-1) + "-v" + (2:n);
+            st = testCase.open("par a=1" + newline + "v1'=a-v1" + newline + strjoin(eq, newline) ...
+                + newline + "init " + strjoin("v" + (1:n) + "=1", ",") + newline + "done" + newline);
+            r = st.Runner;
+            testCase.range(st, -2, 2);
+            testCase.press(st);
+            first = numel(r.Branches);
+            testCase.assertGreaterThan(first, 0);
+            testCase.range(st, -1e6, 1e6);
+            b = testCase.one(st, "pc-slider-diagram-1");
+            b.ButtonPushedFcn(b, struct());
+            t0 = tic;
+            while st.Busy && r.Progress < 5 && toc(t0) < 60
+                pause(0.05);
+            end
+            testCase.assertTrue(st.Busy);
+            r.cancel();
+            testCase.assertTrue(r.waitRun(90));
+            testCase.assertGreaterThan(numel(r.Branches), first, "the cancelled press left a branch");
+            testCase.range(st, -2, 2);
+            testCase.press(st);
+            testCase.verifyNumElements(r.Branches, first, st.Status);
+        end
+
+    end
+end

@@ -2331,7 +2331,13 @@ classdef RunPanel < handle
                     note = "Replaced the branch of the last Diagram press.";
                 end
             end
-            obj.LastPress = struct("Free", press.Free, "Runs", press.Runs, "Used", false);
+            runs = press.Runs;
+            if cancelled
+                % The older branches stay too, so the next press replaces
+                % them all, as after a run that failed.
+                runs = [press.Old, press.Runs];
+            end
+            obj.LastPress = struct("Free", press.Free, "Runs", runs, "Used", false);
         end
 
         % ---- one press of the button Diagram that follows several runs ----
