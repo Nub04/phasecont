@@ -1511,7 +1511,9 @@ classdef EnsemblePanel < handle
                 g.RowHeight = repmat({20}, 1, rows);
                 g.RowHeight{5} = 0;
             end
-            g.ColumnWidth = {34, "1x", 34, "1x", 54, "1x", 34, "1x"};
+            % The last column is wider, so that the list of the precision shows
+            % its whole word at 1100x700.
+            g.ColumnWidth = {34, "1x", 34, "1x", 54, "1x", 34, "1.35x"};
             ui = struct();
             ui.Controls = g;
             ui.Grid = field(g, 1, 1, "Grid", "pc-ens-grid", num2str(obj.DefaultGrid), ...

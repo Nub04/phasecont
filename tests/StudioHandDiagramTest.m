@@ -286,6 +286,18 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
             testCase.verifyEqual(st.Status, said);
         end
 
+        function theListOfThePrecisionShowsItsWholeWord(testCase)
+            st = testCase.open(testCase.Bistable);
+            st.Figure.Position(3:4) = [1100 700];
+            st.applyLayout();
+            st.show("Ensemble");
+            drawnow;
+            list = testCase.one(st, "pc-ens-precision");
+            testCase.verifyEqual(string(list.Value), "double");
+            box = getpixelposition(list);
+            testCase.verifyGreaterThanOrEqual(box(3), 70);
+        end
+
         function diagramSaysThatItFollowedTheEquilibriaOfTheWindow(testCase)
             st = testCase.open(testCase.Spiral);
             testCase.press(st);
