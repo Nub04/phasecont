@@ -5588,10 +5588,10 @@ classdef PhasePlane < handle
             colg.Padding = [0 0 0 0];
             colg.RowSpacing = 2;
             colg.RowHeight = {"1x", app.StatusHeight};
-            left = uigridlayout(colg, [18 2]);
+            left = uigridlayout(colg, [19 2]);
             left.Layout.Row = 1;
             left.ColumnWidth = {70, "1x"};
-            left.RowHeight = [repmat({22}, 1, 11), {0}, {22}, {22}, {0}, {22}, {0}, {28}];
+            left.RowHeight = [repmat({22}, 1, 11), {0}, {22}, {22}, {0}, {22}, {0}, {28}, {22}];
             left.Padding = [2 2 2 2];
             left.RowSpacing = 1;
             left.Scrollable = "on";
@@ -5717,22 +5717,22 @@ classdef PhasePlane < handle
             ui.AutoBox = uicheckbox(left, Text = "Find equilibria", Tag = "pc-auto-box", ...
                 ValueChangedFcn = @(~, ~) app.onAutoBox());
             place(ui.AutoBox, 16, [1 2]);
-            doing = uigridlayout(left, [1 3], Padding = [0 0 0 0]);
-            doing.ColumnSpacing = 4;
-            doing.RowHeight = {"1x"};
-            place(doing, 17, [1 2]);
-            ui.ManifoldBtn = uibutton(doing, Text = "Manifolds", Tag = "pc-btn-manifolds", ...
+            ui.ManifoldBtn = uibutton(left, Text = "Manifolds", Tag = "pc-btn-manifolds", ...
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.drawManifolds()));
-            place(ui.ManifoldBtn, 1, 1);
-            ui.SaveBtn = uibutton(doing, Text = "Save picture", Tag = "pc-save-picture", ...
+            place(ui.ManifoldBtn, 17, [1 2]);
+            left.RowHeight{17} = 22;
+            saving = uigridlayout(left, [1 2], Padding = [0 0 0 0]);
+            saving.ColumnSpacing = 4;
+            saving.RowHeight = {"1x"};
+            place(saving, 19, [1 2]);
+            ui.SaveBtn = uibutton(saving, Text = "Save picture", Tag = "pc-save-picture", ...
                 Tooltip = "Save the plot that is shown (plane or time) as a png, pdf or jpg file.", ...
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.savePicture("plot")));
-            place(ui.SaveBtn, 1, 2);
-            ui.SaveDiagramBtn = uibutton(doing, Text = "Save diagram", Tag = "pc-save-diagram", ...
+            place(ui.SaveBtn, 1, 1);
+            ui.SaveDiagramBtn = uibutton(saving, Text = "Save diagram", Tag = "pc-save-diagram", ...
                 Tooltip = "Save the bifurcation diagram as a png, pdf or jpg file.", ...
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.savePicture("diagram")));
-            place(ui.SaveDiagramBtn, 1, 3);
-            left.RowHeight{17} = 22;
+            place(ui.SaveDiagramBtn, 1, 2);
             pointsGrid = uigridlayout(host.Points, [1 1], Padding = [4 4 4 4]);
             ui.AutoTable = uitable(pointsGrid, ColumnEditable = false, Tag = "pc-auto-table", ...
                 ColumnName = {'x', 'y', 'Type'}, RowName = {}, ...
