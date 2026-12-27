@@ -7,13 +7,15 @@ function [t, x, cut] = sectionPoints(m, p, T, X, section)
 %   it falls), or the field Period, with which the points are the states at
 %   t = 0, Period, 2*Period and so on. t is the times of the points and x has
 %   one row per point. With the field Turn (2 pi for a variable drawn as an
-%   angle) the variable is cut at Value + k Turn for every whole k. A run
-%   gives at most 100000 such points; CUT is true when there were more.
+%   angle) the variable is cut at Value + k Turn for every whole k. With
+%   Period or Turn a run gives at most 100000 points; CUT is true when there
+%   were more.
 %
 %   Between two rows the state is the cubic with the states and right-hand
 %   sides of both ends (cubic Hermite interpolation: Wikipedia, "Cubic
 %   Hermite spline", interpolation on an arbitrary interval).
 cut = false;
+most = 100000;
 T = T(:);
 if numel(T) > 1 && T(end) < T(1)
     T = flipud(T);
@@ -25,7 +27,11 @@ if isfield(section, "Period")
     % one a few ulps past the last time.
     P = section.Period;
     slack = 8 * eps(max(abs(T([1 end]))));
-    t = (ceil((T(1) - slack) / P):floor((T(end) + slack) / P)).' * P;
+    first = ceil((T(1) - slack) / P);
+    last = floor((T(end) + slack) / P);
+    % A tiny period would make more points than fit in memory.
+    cut = last - first >= most;
+    t = (first:min(last, first + most - 1)).' * P;
     t = min(max(t, T(1)), T(end));
     if numel(T) < 2 || isempty(t)
         t = zeros(0, 1);
@@ -42,7 +48,6 @@ elseif isfield(section, "Turn")
     up(~(up > 0) | bitand(section.Direction, 1) == 0) = 0;
     down(~(down > 0) | bitand(section.Direction, 2) == 0) = 0;
     n1 = up + down;
-    most = 100000;
     total = cumsum(n1);
     cut = ~isempty(total) && total(end) > most;
     n1 = max(0, n1 - max(0, total - most));
@@ -67,8 +72,11 @@ end
 h = T(at + 1) - T(at);
 x0 = X(at, :);
 x1 = X(at + 1, :);
-f0 = rates(m, p, T(at), x0);
-f1 = rates(m, p, T(at + 1), x1);
+% Each row once, however many points its step holds.
+[rows, ~, where] = unique([at; at + 1]);
+f = rates(m, p, T(rows), X(rows, :));
+f0 = f(where(1:numel(at)), :);
+f1 = f(where(numel(at)+1:end), :);
 if isfield(section, "Period")
     s = (t - T(at)) ./ h;
 else

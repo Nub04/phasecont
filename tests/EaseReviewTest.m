@@ -61,6 +61,21 @@ classdef EaseReviewTest < matlab.unittest.TestCase
             testCase.verifyNumElements(findobj(p.Axes, "Tag", "pc-manifold"), 4);
         end
 
+        function aSectionWithATinyPeriodIsCut(testCase)
+            [st, p] = testCase.open(testCase.Forced);
+            p.addTrajectory(0.5, 0);
+            h = findobj(st.Figure, "Tag", "pc-section-cut");
+            h.Value = -1;
+            h.ValueChangedFcn(h, struct());
+            v = findobj(st.Figure, "Tag", "pc-section-value");
+            v.Value = "0.00005";
+            v.ValueChangedFcn(v, struct());
+            marks = findobj(p.Axes, "Tag", "pc-section");
+            testCase.assertNotEmpty(marks);
+            testCase.verifyLessThanOrEqual(numel(marks(1).UserData.T), 100000);
+            testCase.verifySubstring(p.Status, "first 100000");
+        end
+
         function aSmallRightHandSideThatIsNotPeriodicIsNotWrapped(testCase)
             [st, p] = testCase.open("x'=1e-11*x" + newline + "y'=-y" + newline ...
                 + "init x=1,y=1" + newline + "done" + newline);
