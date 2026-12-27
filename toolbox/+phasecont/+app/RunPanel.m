@@ -1674,9 +1674,12 @@ classdef RunPanel < handle
                 text = "More has no option named " + option(1) ...
                     + ". Check the name; H0, Hmax, MaxNewton and TolF are some of them.";
                 return
-            elseif contains(said, "Pass Period = ") && nargin > 1 && inRunTab
+            elseif (contains(said, "Pass Period") || contains(said, "pass Period")) ...
+                    && nargin > 1 && inRunTab
                 % A cycle run from a run of the plane: More takes the period.
-                text = replace(said, "Pass Period", "Under More type Period");
+                text = replace(said, "Pass Period = ", "Under More type Period = ");
+                text = replace(text, "Pass Period", "Under More type Period = T");
+                text = replace(text, "pass Period.", "type Period = T under More.");
                 return
             elseif contains(said, "delay time, so bounds")
                 text = "The free parameter is a delay time: set From to a number above 0, " ...

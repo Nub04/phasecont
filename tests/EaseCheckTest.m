@@ -159,6 +159,13 @@ classdef EaseCheckTest < matlab.unittest.TestCase
             testCase.verifySubstring(b.Tooltip, "two or more variables");
         end
 
+        function aPeriodThatWasNotFoundNamesTheBoxMore(testCase)
+            err = MException("phasecont:model:badStart", "The orbit never comes back " ...
+                + "to the plane through its last point. Simulate longer, or pass Period.");
+            text = phasecont.app.RunPanel.plainError(err, true, "LC");
+            testCase.verifySubstring(text, "type Period = T under More");
+        end
+
         function aWrongAxisNameListsThePeriodToo(testCase)
             st = testCase.open(EaseCheckTest.Brusselator);
             st.Plane.selectPoint(1);
