@@ -7880,7 +7880,8 @@ classdef PhasePlane < handle
             base = app.Slice;
             base(isnan(base)) = 0;
             X = base + max(1, abs(base)) .* sin((1:n).' * k * 0.7548776662 + k * 0.5698402909);
-            X(i, :) = 2 * pi * (k - 0.5) / 12;
+            % Angles that no small number of waves hits in step.
+            X(i, :) = 2 * pi * mod(k * 0.6180339887, 1);
             Y = X;
             Y(i, :) = Y(i, :) + 2 * pi;
             times = {cell(1, 0)};
@@ -7903,7 +7904,11 @@ classdef PhasePlane < handle
                 end
                 big = abs(f);
                 big(~fine) = 0;
-                if any(abs(d) > 1e-9 * (1 + max(big, [], 2)) & fine, "all")
+                % Each component in its own size, so that the units of the
+                % model do not decide; the second term covers one that is
+                % nothing but rounding.
+                tol = 1e-9 * max(big, [], 2) + 1e-14 * max(big, [], "all");
+                if any(abs(d) > tol & fine, "all")
                     return
                 end
                 seen = seen + nnz(fine);

@@ -61,6 +61,22 @@ classdef EaseReviewTest < matlab.unittest.TestCase
             testCase.verifyNumElements(findobj(p.Axes, "Tag", "pc-manifold"), 4);
         end
 
+        function aSmallRightHandSideThatIsNotPeriodicIsNotWrapped(testCase)
+            [st, p] = testCase.open("x'=1e-11*x" + newline + "y'=-y" + newline ...
+                + "init x=1,y=1" + newline + "done" + newline);
+            p.takeAngle(1, 2);
+            testCase.verifySubstring(p.Status, "was not wrapped");
+            h = findobj(st.Figure, "Tag", "pc-wrap-x");
+            testCase.verifyEqual(h.Value, 0);
+        end
+
+        function aPeriodicSideWithManyWavesIsWrapped(testCase)
+            [~, p] = testCase.open("x'=sin(12*x)" + newline + "y'=-y" + newline ...
+                + "init x=1,y=1" + newline + "done" + newline);
+            p.takeAngle(1, 2);
+            testCase.verifyFalse(contains(p.Status, "was not wrapped"), p.Status);
+        end
+
         function aSaddleLostWhileASliderIsHeldIsSaid(testCase)
             [~, p] = testCase.open("par a=1" + newline + "x'=x^2-a" + newline ...
                 + "y'=y" + newline + "init x=0,y=0" + newline + "@ total=3,xlo=-3,xhi=3,ylo=-2,yhi=2" ...
