@@ -411,5 +411,25 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
                 end
             end
         end
+
+        % ---- a run that is drawn is not brought back ----
+
+        function aRunThatIsDrawnIsNotBroughtBack(testCase)
+            [st, p] = testCase.open(testCase.OneRun);
+            testCase.assertNumElements(testCase.trajectories(p), 1);
+            % Clear, then Reset draws the opening run again.
+            p.clear();
+            testCase.push(st, "pc-btn-reset");
+            testCase.assertNumElements(testCase.trajectories(p), 1);
+            p.restoreRemovedRuns();
+            testCase.verifyNumElements(testCase.trajectories(p), 1, p.Status);
+            testCase.verifySubstring(p.Status, "Nothing is brought back");
+            % A run of another start comes back beside the one that is drawn.
+            p.addTrajectory(1, 1);
+            p.clear();
+            p.addTrajectory(0.5, 0);
+            p.restoreRemovedRuns();
+            testCase.verifyNumElements(testCase.trajectories(p), 2, p.Status);
+        end
     end
 end

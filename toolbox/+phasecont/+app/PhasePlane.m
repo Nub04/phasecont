@@ -1679,27 +1679,40 @@ classdef PhasePlane < handle
                 return
             end
             app.Removed(end) = [];
-            for k = 1:numel(b.Items)
-                it = b.Items{k};
-                if b.Slots(k) > 0 && isempty(runAt(app.ColorRuns, it))
+            % A run that was made again since is not drawn twice.
+            back = cellfun(@(c) ~drawnAlready(app.Items, c), b.Items);
+            if ~any(back)
+                app.setStatus("Nothing is brought back: what was removed is in the plane already.");
+                return
+            end
+            items = b.Items(back);
+            slots = b.Slots(back);
+            listed = @(list) list(cellfun(@(c) holds(items, c), list));
+            for k = 1:numel(items)
+                it = items{k};
+                if slots(k) > 0 && isempty(runAt(app.ColorRuns, it))
                     app.ColorRuns{end+1} = it;
-                    app.ColorSlots(end+1) = b.Slots(k);
+                    app.ColorSlots(end+1) = slots(k);
                 end
             end
-            app.Items = [app.Items, b.Items];
-            app.OpeningRuns = [app.OpeningRuns, b.Opening];
+            app.Items = [app.Items, items];
+            app.OpeningRuns = [app.OpeningRuns, listed(b.Opening)];
             % A Run made since the removal keeps the start values.
             if isempty(app.InitialRuns)
-                app.InitialRuns = b.Initial;
+                app.InitialRuns = listed(b.Initial);
             end
             app.Generation = app.Generation + 1;
             app.redrawItems();
             note = app.tellPanels("values");
             noun = "1 item";
-            if numel(b.Items) > 1
-                noun = numel(b.Items) + " items";
+            if numel(items) > 1
+                noun = numel(items) + " items";
             end
-            app.setStatus("Brought back " + noun + "." + note);
+            twice = "";
+            if ~all(back)
+                twice = " What is in the plane already was not added again.";
+            end
+            app.setStatus("Brought back " + noun + "." + twice + note);
         end
 
         function searchCobweb(app)
@@ -10884,6 +10897,13 @@ end
 function at = runAt(list, run)
 % The place of the trajectory RUN in LIST, or [].
 at = find(cellfun(@(c) isa(c, "phasecont.Trajectory") && c == run, list), 1);
+end
+
+function tf = drawnAlready(list, item)
+% True when LIST has a run with the values of the run ITEM.
+tf = isa(item, "phasecont.Trajectory") && any(cellfun(@(c) isa(c, "phasecont.Trajectory") ...
+    && isequaln(c.X0, item.X0) && isequaln(c.TSpan, item.TSpan) && isequaln(c.P, item.P) ...
+    && isequaln(c.T, item.T) && isequaln(c.X, item.X), list));
 end
 
 function h = textHeight(text, chars, minimum)
