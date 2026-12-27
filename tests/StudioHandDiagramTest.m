@@ -250,6 +250,27 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
             testCase.verifyEqual(now_.state, was.state);
         end
 
+        function theBasinAdviceDependsOnFindEquilibria(testCase)
+            st = testCase.open(testCase.Vdp);
+            testCase.basins(st, 10);
+            testCase.verifySubstring(st.Status, "No stable equilibrium lies in the window.");
+            testCase.verifyFalse(contains(st.Status, "Find equilibria"), st.Status);
+            st.Plane.showEquilibria(false);
+            testCase.basins(st, 10);
+            testCase.verifySubstring(st.Status, "Turn on Find equilibria (under More)");
+            testCase.verifyFalse(contains(st.Status, "above the plane"), st.Status);
+        end
+
+        function greyStartsAreSaidToHaveNotReachedOneByT(testCase)
+            st = testCase.open(testCase.Bistable);
+            testCase.basins(st, 0.1);
+            testCase.verifyTrue(startsWith(st.Status, "Basins: 2 of 25 starts"), st.Status);
+            testCase.verifySubstring(st.Status, ...
+                "the others are grey: they had not reached one by t = 0.1, and a larger T may help.");
+            testCase.basins(st, 20);
+            testCase.verifyFalse(contains(st.Status, "larger T"), st.Status);
+        end
+
         function diagramSaysThatItFollowedTheEquilibriaOfTheWindow(testCase)
             st = testCase.open(testCase.Spiral);
             testCase.press(st);

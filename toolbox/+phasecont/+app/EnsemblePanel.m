@@ -1198,16 +1198,38 @@ classdef EnsemblePanel < handle
                 return
             end
             if isempty(E)
-                how = " Check Find equilibria above the plane, or click one with Equilibrium mode.";
+                one = "equilibrium";
+                if obj.Model.IsMap
+                    one = "fixed point";
+                end
+                plane = obj.Studio.Plane;
                 if obj.Model.IsMap && isscalar(obj.Model.Variables)
                     % The cobweb finds no fixed points by itself.
-                    how = " Click one in Equilibrium mode, then press Run.";
+                    text = " Basins: the plane has no stable equilibrium, so every " ...
+                        + "start is grey. Click one in Equilibrium mode, then press Run.";
+                elseif plane.EquilibriaOn
+                    text = " Basins: every start is grey. No stable " + one ...
+                        + " lies in the window. Widen the window; a cycle or chaos " ...
+                        + "has no basin color.";
+                else
+                    text = " Basins: every start is grey. Turn on Find equilibria " ...
+                        + "(under More), or click one with Equilibrium mode.";
                 end
-                text = " Basins: the plane has no stable equilibrium, so every start is grey." + how;
                 return
             end
             text = sprintf(" Basins: %d of %d starts ended within 1 percent of the window of a stable equilibrium (%d in the list); the others are grey.", ...
                 nnz(cls), numel(cls), size(E, 2));
+            if nnz(cls) < numel(cls)
+                name = "t";
+                longer = "T";
+                if obj.Model.IsMap
+                    name = "n";
+                    longer = "N";
+                end
+                text = extractBefore(text, strlength(text)) + sprintf(": they had not " ...
+                    + "reached one by %s = %.6g, and a larger %s may help.", name, ...
+                    obj.Result.Times(end), longer);
+            end
         end
 
         function c = basinColor(obj, k)
