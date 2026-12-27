@@ -440,6 +440,13 @@ classdef PhasePlane < handle
         % The 3D view that was left last, as struct(Name, Range, View), for
         % the 3D tab to bring back; empty when there is none.
         Last3D = []
+        % The variables drawn as angles (the lists "Angle"), 1 for 0 to 2 pi
+        % and 2 for -pi to pi, the window each one had before, and the
+        % sentence about one that had to be taken back.
+        AngleNames (1,:) string = strings(1, 0)
+        AngleCodes (1,:) uint8 = zeros(1, 0, "uint8")
+        AngleWindows (:,4) double = zeros(0, 4)
+        AngleNote (1,1) string = ""
         % True while a copy of the plot is made only to be saved as a file.
         Exporting (1,1) logical = false
         % The widgets of the side column: a phasecont.app.TraceDetView and a
@@ -998,7 +1005,7 @@ classdef PhasePlane < handle
             app.releaseHeld();
             app.XIndex = ix;
             app.YIndex = iy;
-            app.Window = app.defaultWindow(ix, iy);
+            app.Window = app.turnWindow(app.defaultWindow(ix, iy));
             msg = sprintf("Plotting %s against %s.", yname, xname);
             if app.needsZ() && (app.ZIndex == ix || app.ZIndex == iy)
                 % Cylindrical and spherical coordinates need the z axis: it
@@ -2784,8 +2791,9 @@ classdef PhasePlane < handle
             end
             [V, ~] = eig(c.Jacobian);
             range = [app.Window(2) - app.Window(1), app.Window(4) - app.Window(3)];
-            x0 = pt.U(app.XIndex);
-            y0 = pt.U(app.YIndex);
+            at = app.toDisplay([pt.U(app.XIndex) pt.U(app.YIndex)]);
+            x0 = at(1);
+            y0 = at(2);
             ax0 = app.Axes;
             for k = 1:2
                 d = [V(app.XIndex, k), V(app.YIndex, k)];
@@ -2873,6 +2881,10 @@ classdef PhasePlane < handle
         end
 
         function setStatus(app, text)
+            if app.AngleNote ~= ""
+                text = text + " " + app.AngleNote;
+                app.AngleNote = "";
+            end
             app.Status = text;
             if isfield(app.Ui, "Status") && isvalid(app.Ui.Status)
                 app.Ui.Status.Text = char(text);
@@ -2974,7 +2986,8 @@ classdef PhasePlane < handle
             % The window in the order of the variables, or [] where the axes
             % do not show the variables themselves.
             w = [];
-            if app.Coordinates == "euclidean" && numel(app.Model.Variables) == 2
+            if app.Coordinates == "euclidean" && numel(app.Model.Variables) == 2 ...
+                    && ~any(app.angleOf([app.XIndex app.YIndex]))
                 w = app.Window;
                 if app.XIndex == 2
                     w = w([3 4 1 2]);
@@ -2985,7 +2998,8 @@ classdef PhasePlane < handle
         function ax = orbitAxes(app)
             % The axes the closed-orbit marks go on, or [].
             ax = [];
-            if app.Coordinates == "euclidean" && app.ZIndex == 0 && app.View == "ode"
+            if app.Coordinates == "euclidean" && app.ZIndex == 0 && app.View == "ode" ...
+                    && ~any(app.angleOf([app.XIndex app.YIndex]))
                 ax = app.Axes;
             end
         end
@@ -3221,6 +3235,7 @@ classdef PhasePlane < handle
                         zw = paddedRange(P(:, 3));
                     end
             end
+            w = app.turnWindow(w);
         end
 
         function pts = equilibriaOfBox(app, w, zw)
@@ -3371,6 +3386,7 @@ classdef PhasePlane < handle
                 app.SearchCount = app.SearchCount + 1;
                 try
                     [app.AutoEquilibria, noStart] = app.searchEquilibria();
+                    app.AutoEquilibria = app.onePerTurn(app.AutoEquilibria);
                     if app.Coordinates ~= "euclidean"
                         app.AutoSingular = app.searchSingular();
                         app.dropCovered();
@@ -3707,7 +3723,11 @@ classdef PhasePlane < handle
             color = [0.80 0.20 0.65];
             if ~isempty(app.Moved.Orbit)
                 idx = app.plottedIndices();
-                O = app.toDisplay(app.Moved.Orbit(:, idx));
+                if any(app.angleOf(idx))
+                    O = app.angleCurve(app.Moved.Orbit(:, idx));
+                else
+                    O = app.toDisplay(app.Moved.Orbit(:, idx));
+                end
                 c = num2cell(O, 1);
                 line(ax, c{:}, Color = color, LineWidth = 1.5, ...
                     Tag = "pc-moved-cycle", PickableParts = "none", HitTest = "off");
@@ -3987,7 +4007,7 @@ classdef PhasePlane < handle
             plain = any(textField(f, "coordinates") == ["" "euclidean"]);
             bad = strings(1, 0);
             for key = ["x" "window" "T" "direction" "field" "nullclines" "parameters" "slice" ...
-                    "sliders" "maxSteps" "clickMode" "equilibria" "manifolds"]
+                    "sliders" "maxSteps" "clickMode" "equilibria" "manifolds" "wrap"]
                 if ~isfield(f, key)
                     continue
                 end
@@ -4015,6 +4035,21 @@ classdef PhasePlane < handle
             vars = reshape(m.Variables, 1, []);
             v = f.(key);
             switch key
+                case "wrap"
+                    ok = isstruct(v) && isscalar(v) && all(isfield(v, ["names" "ranges"]));
+                    if ok
+                        names = reshape(string(v.names), 1, []);
+                        [known, code] = ismember(reshape(string(v.ranges), 1, []), ["0 to 2 pi" "-pi to pi"]);
+                        ok = ~isempty(names) && numel(names) == numel(code) && all(known) ...
+                            && all(ismember(names, vars)) && numel(unique(names)) == numel(names) ...
+                            && any(app.View == ["ode" "map" "line"]);
+                    end
+                    if ok
+                        app.AngleNames = names;
+                        app.AngleCodes = uint8(code);
+                        % Turned off, the window of the model comes back.
+                        app.AngleWindows = repmat(app.defaultWindow(app.XIndex, app.YIndex), numel(names), 1);
+                    end
                 case "manifolds"
                     n = numel(vars);
                     ok = isstruct(v) && isscalar(v) && all(isfield(v, ["items" "saddles"])) ...
@@ -4177,6 +4212,12 @@ classdef PhasePlane < handle
             end
             if app.ClickMode ~= "Integrate"
                 f.clickMode = char(app.ClickMode);
+            end
+            turned = ismember(app.AngleNames, vars);
+            if any(turned)
+                words = ["0 to 2 pi" "-pi to pi"];
+                f.wrap = struct("names", {cellstr(app.AngleNames(turned))}, ...
+                    "ranges", {cellstr(words(app.AngleCodes(turned)))});
             end
             if ~isempty(app.Sliders) && isvalid(app.Sliders)
                 init = app.modelStart();
@@ -4407,6 +4448,9 @@ classdef PhasePlane < handle
             idx = app.plottedIndices();
             if app.Coordinates == "euclidean"
                 s = app.Model.Variables(idx(k));
+                if app.angleOf(idx(k))
+                    s = s + " (mod 2 pi)";
+                end
             else
                 L = phasecont.internal.coordMap.labels(app.Coordinates, app.Convention, ...
                     app.Model.Variables(idx));
@@ -5061,7 +5105,12 @@ classdef PhasePlane < handle
             w = app.Window;
             corner = [w(1) w(3)];
             range = [w(2) - w(1), w(4) - w(3)];
-            P = app.toDisplay(tr.X(:, [app.XIndex app.YIndex]));
+            if any(app.angleOf([app.XIndex app.YIndex]))
+                % No head on the break between the two sides.
+                P = app.angleCurve(tr.X(:, [app.XIndex app.YIndex]));
+            else
+                P = app.toDisplay(tr.X(:, [app.XIndex app.YIndex]));
+            end
             U = (P(:, 1:2) - corner) ./ range;
             if tr.T(end) < tr.T(1)
                 U = flipud(U);
@@ -5113,6 +5162,8 @@ classdef PhasePlane < handle
                 app.drawTrajectoryLine(it);
             elseif isa(it, "phasecont.Trajectory") && app.Coordinates ~= "euclidean"
                 app.drawTrajectoryMapped(it);
+            elseif isa(it, "phasecont.Trajectory") && any(app.angleOf(app.plottedIndices()))
+                app.drawTrajectoryWrapped(it);
             elseif isa(it, "phasecont.Trajectory")
                 h = plot(it, Parent = ax, Var = app.plottedIndices());
                 set(h, PickableParts = "none");
@@ -5157,22 +5208,46 @@ classdef PhasePlane < handle
             end
         end
 
+        function drawTrajectoryWrapped(app, tr)
+            % A run with a variable drawn as an angle: the line breaks where
+            % it leaves at one side and comes back in at the other. Colors,
+            % marks and tags are those of Trajectory.plot.
+            ax = app.Axes;
+            idx = app.plottedIndices();
+            [color, after] = phasecont.internal.nextColor(ax);
+            if app.Model.IsMap
+                P = app.toDisplay(tr.X(:, idx));
+                h = line(ax, P(:, 1), P(:, 2), LineStyle = "none", Marker = ".", ...
+                    Color = color, Tag = "pc-trajectory", PickableParts = "none");
+                h.UserData = struct("PhaseContRows", (1:size(P, 1)).');
+            else
+                [P, rows] = app.angleCurve(tr.X(:, idx));
+                h = line(ax, P(:, 1), P(:, 2), Color = color, Tag = "pc-trajectory", ...
+                    PickableParts = "none");
+                phasecont.internal.drawThin(h, P(:, 1), P(:, 2), rows);
+            end
+            line(ax, P(1, 1), P(1, 2), Marker = "o", LineStyle = "none", MarkerSize = 5, ...
+                Color = color, MarkerFaceColor = color, Tag = "pc-start", PickableParts = "none");
+            ax.ColorOrderIndex = after;
+        end
+
         function drawTrajectoryLine(app, tr)
             % A run on the phase line: the part of the line it covers, a dot
             % at its start and an arrow head at its end.
             ax = app.Axes;
             x = tr.X(:, 1);
+            shown = app.angleCurve(x);
             color = phasecont.internal.nextColor(ax);
-            line(ax, x, zeros(size(x)), LineStyle = "-", LineWidth = 2.5, ...
+            line(ax, shown, zeros(size(shown)), LineStyle = "-", LineWidth = 2.5, ...
                 Color = color, Tag = "pc-trajectory", PickableParts = "none");
-            line(ax, x(1), 0, Marker = "o", LineStyle = "none", MarkerSize = 6, ...
+            line(ax, shown(1), 0, Marker = "o", LineStyle = "none", MarkerSize = 6, ...
                 Color = color, MarkerFaceColor = color, Tag = "pc-start", PickableParts = "none");
             if x(end) ~= x(1)
                 head = ">";
                 if x(end) < x(1)
                     head = "<";
                 end
-                line(ax, x(end), 0, Marker = head, LineStyle = "none", MarkerSize = 8, ...
+                line(ax, shown(end), 0, Marker = head, LineStyle = "none", MarkerSize = 8, ...
                     Color = color, MarkerFaceColor = color, Tag = "pc-line-end", ...
                     PickableParts = "none");
             end
@@ -5299,7 +5374,11 @@ classdef PhasePlane < handle
             % line(ax, c{:}): {x, y} or, in the 3D view, {x, y, z}.
             idx = app.plottedIndices();
             if app.View == "line" || app.View == "delay"
+                codes = app.angleOf(idx);
                 c = {u(idx), 0};
+                if codes
+                    c{1} = angleValues(c{1}, codes);
+                end
                 return
             end
             if app.Coordinates ~= "euclidean"
@@ -5308,9 +5387,14 @@ classdef PhasePlane < handle
                 return
             end
             c = num2cell(u(idx));
+            codes = app.angleOf(idx);
+            for k = find(codes)
+                c{k} = angleValues(c{k}, codes(k));
+            end
         end
 
         function redrawBackground(app)
+            app.checkAngles();
             app.drawBackground();
             % The nullclines go to the bottom of the axes, over the marks.
             app.redrawOrbits();
@@ -5588,10 +5672,10 @@ classdef PhasePlane < handle
             colg.Padding = [0 0 0 0];
             colg.RowSpacing = 2;
             colg.RowHeight = {"1x", app.StatusHeight};
-            left = uigridlayout(colg, [18 2]);
+            left = uigridlayout(colg, [19 2]);
             left.Layout.Row = 1;
             left.ColumnWidth = {70, "1x"};
-            left.RowHeight = [repmat({22}, 1, 11), {0}, {22}, {22}, {0}, {22}, {0}, {28}];
+            left.RowHeight = [repmat({22}, 1, 11), {0}, {22}, {22}, {0}, {22}, {0}, {28}, {22}];
             left.Padding = [2 2 2 2];
             left.RowSpacing = 1;
             left.Scrollable = "on";
@@ -5751,6 +5835,22 @@ classdef PhasePlane < handle
                 ColumnName = {'Slice', 'Value'}, RowName = {}, ...
                 CellEditCallback = @(src, ev) app.onSliceEdited(src, ev));
             place(ui.SliceTable, 13, [1 2]);
+            % The variables of the x and y axis as angles. The two lists
+            % stand in columns 1 and 3: older tests find a list by its row
+            % and column over the whole window.
+            turns = uigridlayout(left, [1 3], Padding = [0 0 0 0]);
+            turns.ColumnSpacing = 2;
+            turns.ColumnWidth = {"1x", 0, "1x"};
+            turns.RowHeight = {"1x"};
+            place(turns, 19, 2);
+            ui.AngleLab = uilabel(left, Text = "Angle x, y");
+            place(ui.AngleLab, 19, 1);
+            for k = 1:2
+                ui.Angle(k) = uidropdown(turns, Items = {'off', '0 to 2 pi', '-pi to pi'}, ...
+                    ItemsData = [0 1 2], Tag = "pc-wrap-" + extract("xy", k), ...
+                    ValueChangedFcn = @(src, ~) app.guard(@() app.takeAngle(k, src.Value)));
+                place(ui.Angle(k), 1, 2 * k - 1);
+            end
             buttons = uigridlayout(left, [1 3]);
             buttons.Padding = [0 0 0 0];
             place(buttons, 18, [1 2]);
@@ -6182,6 +6282,7 @@ classdef PhasePlane < handle
             ui.ConvDrop.Value = char(app.convText(app.Convention));
             ui.ConvDrop.Enable = app.Coordinates == "spherical" || app.Grid == "spherical";
             ui.GridDrop.Value = char(app.Grid);
+            app.showAngles();
             ui.GridDrop.Enable = ~app.oneAxis();
             ui.CoordDrop.Enable = app.View == "ode";
             roles = phasecont.internal.coordMap.roles(app.Coordinates, app.Convention);
@@ -6706,7 +6807,7 @@ classdef PhasePlane < handle
                 v = dirs(:, k);
                 % The length of a small step along v on the screen.
                 h = 1e-7 * max(1, norm(pt.U)) / norm(v);
-                moved = app.toDisplay((pt.U(idx) + h * v(idx)).') - app.toDisplay(pt.U(idx).');
+                moved = app.toDisplayRaw((pt.U(idx) + h * v(idx)).') - app.toDisplayRaw(pt.U(idx).');
                 offset = app.ManifoldStart * h * v / norm(moved(1:numel(idx)) ./ range);
                 for side = [1 -1]
                     span = [0, T];
@@ -7557,6 +7658,9 @@ classdef PhasePlane < handle
             % button Reset). The diagram branches stay.
             app.requireStudioIdle();
             removed = app.userRunCount();
+            app.AngleNames = strings(1, 0);
+            app.AngleCodes = zeros(1, 0, "uint8");
+            app.AngleWindows = zeros(0, 4);
             o = app.Opened;
             changed = ~isequal(app.Params, o.Params);
             % The opening run takes the color it had at the opening: its own
@@ -7660,6 +7764,159 @@ classdef PhasePlane < handle
                 text = text + " The equilibria found by click follow when you let go.";
             end
             app.setStatus(app.Status + text);
+        end
+
+        function dropAngle(app, at)
+            app.AngleNames(at) = [];
+            app.AngleCodes(at) = [];
+            app.AngleWindows(at, :) = [];
+        end
+
+        function w = turnWindow(app, w)
+            % The window W with the range of an angle on each axis that has
+            % one.
+            if isempty(w)
+                return
+            end
+            idx = [app.XIndex app.YIndex];
+            if app.oneAxis()
+                idx = app.XIndex;
+            end
+            codes = app.angleOf(idx);
+            for k = find(codes)
+                lo = -pi * double(codes(k) == 2);
+                w(2 * k - [1 0]) = [lo, lo + 2 * pi];
+            end
+            if app.View == "line" && codes(1) && bitand(app.Marks, app.YGivenBit) == 0
+                w(3:4) = app.lineRange(w(1:2));
+            end
+        end
+
+        function tf = turnsBack(app, i)
+            % True when the right-hand side is the same after variable I
+            % grows by 2 pi, at 12 points spread over one turn (on a map the
+            % variable itself may go on by whole turns).
+            m = app.Model;
+            n = numel(m.Variables);
+            k = 1:12;
+            base = app.Slice;
+            base(isnan(base)) = 0;
+            X = base + max(1, abs(base)) .* sin((1:n).' * k * 0.7548776662 + k * 0.5698402909);
+            X(i, :) = 2 * pi * (k - 0.5) / 12;
+            Y = X;
+            Y(i, :) = Y(i, :) + 2 * pi;
+            times = {cell(1, 0)};
+            if ~m.Autonomous
+                times = {{0}, {1.7}};
+            end
+            tf = false;
+            seen = 0;
+            for j = 1:numel(times)
+                t = times{j};
+                f = reshape(m.rhs(X, app.Params, t{:}), n, []);
+                g = reshape(m.rhs(Y, app.Params, t{:}), n, []);
+                d = g - f;
+                if m.IsMap
+                    d(i, :) = d(i, :) - 2 * pi * round(d(i, :) / (2 * pi));
+                end
+                fine = isfinite(f) & isfinite(g);
+                if any(isfinite(f) ~= isfinite(g), "all")
+                    return
+                end
+                big = abs(f);
+                big(~fine) = 0;
+                if any(abs(d) > 1e-9 * (1 + max(big, [], 2)) & fine, "all")
+                    return
+                end
+                seen = seen + nnz(fine);
+            end
+            tf = seen > 0;
+        end
+
+        function checkAngles(app)
+            % An angle whose right-hand side is no longer periodic, after a
+            % new parameter value, is drawn as it is again.
+            if isempty(app.AngleNames)
+                return
+            end
+            idx = [app.XIndex app.YIndex];
+            if app.oneAxis()
+                idx = app.XIndex;
+            end
+            for i = idx(app.angleOf(idx) > 0)
+                if app.turnsBack(i)
+                    continue
+                end
+                name = app.Model.Variables(i);
+                at = find(app.AngleNames == name, 1);
+                part = 2 * find(idx == i) - [1 0];
+                app.Window(part) = app.AngleWindows(at, part);
+                app.dropAngle(at);
+                app.AngleNote = name + " is no longer wrapped: the right-hand side now changes when " ...
+                    + name + " grows by 2 pi.";
+                app.refreshControls();
+            end
+        end
+
+        function pts = onePerTurn(app, pts)
+            % The equilibria of a search without the copies that a window of
+            % a whole turn shows at both of its sides.
+            idx = app.plottedIndices();
+            turned = idx(app.angleOf(idx) > 0);
+            if isempty(turned) || numel(pts) < 2
+                return
+            end
+            U = cell2mat(arrayfun(@(q) q.U(:).', pts(:), UniformOutput = false));
+            % The one with the smaller angle stays.
+            [~, order] = sortrows(U(:, turned));
+            V = U(order, :);
+            keep = true(numel(pts), 1);
+            for k = 2:numel(pts)
+                d = V(1:k-1, :) - V(k, :);
+                d(:, turned) = mod(d(:, turned) + pi, 2 * pi) - pi;
+                keep(k) = ~any(keep(1:k-1) & max(abs(d), [], 2) <= 1e-6);
+            end
+            pts = pts(sort(order(keep)));
+        end
+
+        function showAngles(app)
+            % The two lists "Angle": their values, and why one is grey.
+            vars = app.Model.Variables;
+            idx = [app.XIndex app.YIndex];
+            why = "";
+            if app.Coordinates ~= "euclidean"
+                why = "These coordinates have their angle already.";
+            elseif app.ZIndex > 0
+                why = "Angles are drawn in the 2D view.";
+            elseif app.View == "cobweb"
+                why = "A cobweb shows the values as they are.";
+            elseif app.View == "delay"
+                why = "A delay model has no plot here.";
+            end
+            for k = 1:2
+                h = app.Ui.Angle(k);
+                code = uint8(0);
+                if why == ""
+                    at = [];
+                    if k <= numel(idx) && idx(k) <= numel(vars)
+                        at = find(app.AngleNames == vars(idx(k)), 1);
+                    end
+                    if ~isempty(at) && ~(k == 2 && app.oneAxis())
+                        code = app.AngleCodes(at);
+                    end
+                end
+                h.Value = double(code);
+                reason = why;
+                if reason == "" && k == 2 && app.oneAxis()
+                    reason = "The phase line has one axis.";
+                end
+                h.Enable = reason == "";
+                if reason == ""
+                    reason = "Draw " + vars(idx(k)) + " as an angle: modulo 2 pi, for a model " ...
+                        + "that repeats when it grows by 2 pi.";
+                end
+                h.Tooltip = char(reason);
+            end
         end
 
         function endExport(app)
@@ -8169,7 +8426,20 @@ classdef PhasePlane < handle
         end
 
         function P = toDisplay(app, M)
-            % P = toDisplay(app, M) maps the rows of M, the values of the
+            % toDisplayRaw with the variables drawn as angles taken modulo
+            % 2 pi.
+            P = app.toDisplayRaw(M);
+            if isempty(app.AngleNames) || isempty(P)
+                return
+            end
+            codes = app.angleOf(app.plottedIndices());
+            for k = find(codes(1:min(numel(codes), size(P, 2))))
+                P(:, k) = angleValues(P(:, k), codes(k));
+            end
+        end
+
+        function P = toDisplayRaw(app, M)
+            % P = toDisplayRaw(app, M) maps the rows of M, the values of the
             % plotted variables in model coordinates (one column per plotted
             % variable), to the Cartesian coordinates of the axes. In a
             % Euclidean plane it returns M, and on the phase line (M in x
@@ -8421,6 +8691,77 @@ classdef PhasePlane < handle
             % order they were made.
             own = @(c) isa(c, "phasecont.Trajectory") && ~holds(app.ManifoldRuns, c);
             runs = app.Items(cellfun(own, app.Items));
+        end
+
+        function codes = angleOf(app, idx)
+            % For each variable of IDX how it is drawn now: 0 as it is, 1
+            % from 0 to 2 pi, 2 from -pi to pi. Angles are drawn in the 2D
+            % euclidean plane and on the phase line.
+            codes = zeros(1, numel(idx), "uint8");
+            if isempty(app.AngleNames) || app.Coordinates ~= "euclidean" || app.ZIndex > 0 ...
+                    || ~any(app.View == ["ode" "map" "line"])
+                return
+            end
+            [known, at] = ismember(app.Model.Variables(idx), app.AngleNames);
+            codes(known) = app.AngleCodes(at(known));
+        end
+
+        function [P, rows] = angleCurve(app, M)
+            % The curve through the rows of M, one column per plotted
+            % variable, as it is drawn with its angles: where it leaves at
+            % one side it goes on to that edge, breaks, and comes back in at
+            % the other. ROWS names the row of M behind each row of P.
+            P = M;
+            rows = (1:size(M, 1)).';
+            codes = app.angleOf(app.plottedIndices());
+            for k = find(codes(1:size(M, 2)))
+                [P, rows] = turnColumn(P, rows, k, codes(k));
+            end
+        end
+
+        function takeAngle(app, axis, code)
+            % The list "Angle" of the x (AXIS 1) or y axis: CODE 0 draws the
+            % variable as it is, 1 from 0 to 2 pi and 2 from -pi to pi.
+            app.requireStudioIdle();
+            idx = [app.XIndex app.YIndex];
+            name = app.Model.Variables(idx(axis));
+            if code > 0 && ~app.turnsBack(idx(axis))
+                app.refreshControls();
+                app.setStatus(name + " was not wrapped: the right-hand side changes when " ...
+                    + name + " grows by 2 pi, so the wrapped picture would be wrong.");
+                return
+            end
+            at = find(app.AngleNames == name, 1);
+            old = app.Window;
+            app.releaseHeld();
+            if code > 0
+                if isempty(at)
+                    at = numel(app.AngleNames) + 1;
+                    app.AngleWindows(at, :) = app.Window;
+                    app.AngleNames(at) = name;
+                end
+                app.AngleCodes(at) = code;
+                app.Window = app.turnWindow(app.Window);
+                words = ["0 to 2 pi" "-pi to pi"];
+                msg = name + " is drawn as an angle from " + words(code) ...
+                    + ": runs that leave at one side come back in at the other.";
+            else
+                if ~isempty(at)
+                    was = app.AngleWindows(at, :);
+                    app.dropAngle(at);
+                    part = 2 * axis - [1 0];
+                    old(part) = was(part);
+                    if app.View == "line"
+                        old = was;
+                    end
+                    app.Window = old;
+                end
+                msg = name + " is drawn as it is.";
+            end
+            app.refreshControls();
+            app.redraw();
+            app.setStatus(msg + app.tellPanels("view"));
+            app.updateEquilibria(false);
         end
 
         function tf = knobHeld(app)
@@ -9904,6 +10245,53 @@ if isvalid(app) && ~isempty(app.Axes) && isvalid(app.Axes) ...
         && any(abs(app.Axes.InnerPosition(3:4) - app.LabelSize) > 1) && ~app.modelGone()
     app.placeLabels();
 end
+end
+
+function v = angleValues(v, code)
+% V modulo 2 pi, in [0, 2 pi) for CODE 1 and [-pi, pi) for CODE 2.
+lo = -pi * double(code == 2);
+v = mod(v - lo, 2 * pi) + lo;
+end
+
+function [R, rows] = turnColumn(R, rows, k, code)
+% Column K of the curve R drawn as an angle. Between two rows that are on
+% different turns the curve goes on to the edge it leaves by, breaks (a NaN
+% row) and starts again at the other edge. The other columns are
+% interpolated there, linearly.
+lo = -pi * double(code == 2);
+v = R(:, k);
+w = angleValues(v, code);
+at = find(abs(diff(w) - diff(v)) > pi);
+R(:, k) = w;
+if isempty(at)
+    return
+end
+step = v(at + 1) - v(at);
+edge = lo + 2 * pi * (step > 0);
+part = min(1, max(0, (edge - w(at)) ./ step));
+other = R(at + 1, :);
+other(:, k) = v(at + 1);
+here = R(at, :);
+here(:, k) = v(at);
+A = here + part .* (other - here);
+B = A;
+A(:, k) = edge;
+B(:, k) = lo + 2 * pi * (step <= 0);
+n = size(R, 1);
+after = false(n, 1);
+after(at + 1) = true;
+pos = (1:n).' + 3 * cumsum(after);
+out = nan(n + 3 * numel(at), size(R, 2));
+out(pos, :) = R;
+out(pos(at) + 1, :) = A;
+out(pos(at) + 3, :) = B;
+from = zeros(size(out, 1), 1);
+from(pos) = rows;
+from(pos(at) + 1) = rows(at);
+from(pos(at) + 2) = rows(at);
+from(pos(at) + 3) = rows(at + 1);
+R = out;
+rows = from;
 end
 
 function place(component, row, col)
