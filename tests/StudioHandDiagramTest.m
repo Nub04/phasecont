@@ -230,6 +230,15 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "From and To to limit"), st.Status);
         end
 
+        function aSpiralIntoAPointIsNamedAsAPossibleCause(testCase)
+            st = testCase.open(testCase.Spiral);
+            st.Plane.clickAt(0.7, 0.5);
+            st.Runner.fromRun();
+            testCase.start(st);
+            testCase.verifySubstring(st.Status, ...
+                "may be spiralling into an equilibrium, which holds no cycle");
+        end
+
         function theDetectedPeriodIsNotPrintedAsAWarning(testCase)
             st = testCase.open(testCase.Vdp);
             st.Plane.clickAt(0.5, 0.5);
