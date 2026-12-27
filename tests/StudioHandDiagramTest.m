@@ -206,6 +206,18 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "From and To to limit"), st.Status);
         end
 
+        function diagramSaysThatItFollowedTheEquilibriaOfTheWindow(testCase)
+            st = testCase.open(testCase.Spiral);
+            testCase.press(st);
+            testCase.verifySubstring(st.Status, "followed 1 equilibrium of the window in c");
+            st = testCase.open(testCase.PredPrey);
+            testCase.press(st);
+            testCase.verifySubstring(st.Status, "followed 2 equilibria of the window in a");
+            st.Plane.selectPoint(1);
+            testCase.press(st);
+            testCase.verifyFalse(contains(st.Status, "of the window"), st.Status);
+        end
+
         function aCancelledPressLeavesNothingBehindTheNext(testCase)
             n = 120;
             eq = "v" + (2:n) + "'=v" + (1:n-1) + "-v" + (2:n);

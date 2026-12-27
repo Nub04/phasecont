@@ -1546,6 +1546,9 @@ classdef RunPanel < handle
                     && ~any(strcmp(more(1:2:end), 'MaxSteps')), "Halves", uint8(0), ...
                 "Held", [], "Stopped", false, "More", {more}, "Said", said);
             obj.Pressing.All = all;
+            % Whether the starts are the equilibria of the window: nothing
+            % was picked, and the search had not to look further out.
+            obj.Pressing.InWindow = all && ~isempty(obj.Studio.Plane.AutoEquilibria);
             obj.Pressing.Given = 1 + numel(starts);
             obj.Pressing.Starts = starts;
             obj.Pressing.Bounds = bounds(:).';
@@ -2800,7 +2803,11 @@ classdef RunPanel < handle
                 end
                 points = points + size(br.Alpha, 1);
             end
-            text = "Diagram: followed " + counted(c.Followed, one, many) + " in " + press.Free;
+            where = "";
+            if press.InWindow
+                where = " of the window";
+            end
+            text = "Diagram: followed " + counted(c.Followed, one, many) + where + " in " + press.Free;
             if c.Switched > 0
                 text = text + " and " + counted(c.Switched, "branch point", "branch points");
             end
@@ -3834,6 +3841,14 @@ classdef RunPanel < handle
             if ~isempty(press) && ~first
                 if press.Count.Unswitched
                     text = text + " Branches from branch points were not followed.";
+                end
+                if press.InWindow && state ~= "cancelled"
+                    one = "equilibrium";
+                    if obj.Model.IsMap
+                        one = "fixed point";
+                    end
+                    text = "Diagram: followed 1 " + one + " of the window in " ...
+                        + press.Free + ". " + text;
                 end
                 % In front: the line is cut where the window ends.
                 text = strip(press.Said + " " + text);
