@@ -379,13 +379,12 @@ classdef TimeView < handle
         function drawEquilibria(obj)
             % A line at each marked equilibrium (fixed point) of a
             % one-variable model, solid when it is stable and dashed when it
-            % is not, as the plane marks them.
+            % is not, as the plane marks them, with the word of each.
             ax = obj.Ui.Axes;
-            [values, stable] = obj.Plane.lineEquilibria(ax.YLim);
+            [values, stable, words] = obj.Plane.lineEquilibria(ax.YLim);
             styles = ["--" "-"];
-            words = ["unstable" "stable"];
             for k = 1:numel(values)
-                h = yline(ax, values(k), styles(1 + stable(k)), words(1 + stable(k)), ...
+                h = yline(ax, values(k), styles(1 + stable(k)), words(k), ...
                     Color = ax.XColor, LineWidth = 0.75, Interpreter = "none", ...
                     LabelHorizontalAlignment = "right", Tag = "pc-time-equilibrium");
                 h.PickableParts = "none";

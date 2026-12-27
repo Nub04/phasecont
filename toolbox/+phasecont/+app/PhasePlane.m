@@ -9152,15 +9152,17 @@ classdef PhasePlane < handle
             app.redrawItems();
         end
 
-        function [values, stable] = lineEquilibria(app, range)
+        function [values, stable, words] = lineEquilibria(app, range)
             % The values of the marked equilibria (fixed points) of a
-            % one-variable model and which of them are stable, for the Time
-            % tab. None when they are not isolated points. RANGE is what the
-            % time plot shows: where it reaches past the window of the plane
-            % it is searched too, unless a knob is moved or "Find
-            % equilibria" is off.
+            % one-variable model, which of them are stable and the word for
+            % each, for the Time tab. A point that is not hyperbolic has the
+            % word of the Points list, since it can attract. None when they
+            % are not isolated points. RANGE is what the time plot shows:
+            % where it reaches past the window of the plane it is searched
+            % too, unless a knob is moved or "Find equilibria" is off.
             values = zeros(1, 0);
             stable = false(1, 0);
+            words = strings(1, 0);
             if ~any(app.View == ["line" "cobweb"]) || ~app.Model.Autonomous ...
                     || app.notIsolated()
                 return
@@ -9184,6 +9186,15 @@ classdef PhasePlane < handle
                 end
                 values(end+1) = pt.U(1); %#ok<AGROW>
                 stable(end+1) = yes; %#ok<AGROW>
+                word = "stable";
+                if ~yes
+                    word = "unstable";
+                    found = classifyOrEmpty(pt);
+                    if ~isempty(found) && ~found.Hyperbolic
+                        word = app.autoLabelOf(pt);
+                    end
+                end
+                words(end+1) = word; %#ok<AGROW>
             end
         end
 

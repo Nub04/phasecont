@@ -151,5 +151,18 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             testCase.verifyEqual(height(t), n);
             testCase.verifyEqual(t.branch, ones(n, 1));
         end
+
+        % ---- the Time tab names a point that is not hyperbolic ----
+
+        function timeTabDoesNotCallAZeroEigenvalueUnstable(testCase)
+            st = testCase.open("x'=-x^3" + newline + "init x=0.5" + newline + "done" + newline);
+            testCase.showTime(st);
+            h = findobj(st.Figure, "Tag", "pc-time-equilibrium");
+            testCase.assertNumElements(h, 1);
+            testCase.verifyEqual(string(h.LineStyle), "--");
+            words = testCase.timeWords(st);
+            testCase.verifyFalse(any(words == "unstable"), strjoin(words, ", "));
+            testCase.verifyEqual(words, "zero eigenvalue");
+        end
     end
 end
