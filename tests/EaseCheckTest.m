@@ -55,6 +55,23 @@ classdef EaseCheckTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function aParameterInSmallUnitsKeepsItsAxis(testCase)
+            % A parameter of 1e-13 whose value of now is 0: the axis is as
+            % wide as the branch, not one unit.
+            st = testCase.open("par p=0" + newline + "x'=1e13*p-x" + newline + "y'=-y" ...
+                + newline + "init x=0, y=0" + newline + "done" + newline);
+            r = st.Runner;
+            st.Plane.selectPoint(1);
+            r.setSeed(st.Plane.SelectedPoint);
+            r.setFree("p");
+            r.setBounds([-1e-13 1e-13]);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            testCase.assertNotEmpty(r.Branches);
+            width = diff(testCase.diagramAxes(st).XLim);
+            testCase.verifyLessThan(width, 1e-12);
+        end
+
         function aPressFromTheEndOfTheRangeFollowsEveryEquilibrium(testCase)
             % The value of now is From, so one direction of every start gives
             % a branch of one point.

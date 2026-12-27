@@ -4755,38 +4755,52 @@ classdef RunPanel < handle
             if isempty(x) || isempty(y)
                 return
             end
-            [tx, ty] = obj.residueLevels();
+            [tx, ty] = obj.residueLevels(x, y);
             ax.XLim = padRange(min(x), max(x), 0.04, 0.10, tx);
             ax.YLim = padRange(min(y), max(y), 0.06, 0.14, ty);
             obj.frameOnSlider();
             obj.Padded = [ax.XLim ax.YLim];
         end
 
-        function [tx, ty] = residueLevels(obj)
+        function [tx, ty] = residueLevels(obj, x, y)
             % What is no more than rounding residue on the x and on the y
-            % axis of the diagram, by the rules of the plane: for a state
-            % the rounding level of its axis there, and for a parameter
-            % 1e-12 of its value of now, or of 1 where that is 0.
+            % axis of the diagram, whose data are X and Y. A state has the
+            % rounding level of its axis in the plane (PhasePlane.roundingOf).
+            % A parameter, a period and a frequency have no axis there:
+            % for them it is 1e-12 of the largest size of their data, of
+            % the parameter's value of now and of the From to To of the runs,
+            % so that no unit of theirs is assumed.
             tx = 0;
             ty = 0;
             plane = obj.Studio.Plane;
             if isempty(plane) || ~isvalid(plane)
                 return
             end
-            level = @(name) 1e-12 * max([abs(plane.Params(obj.Model.Parameters == name)); 0]);
+            largest = @(v) max([abs(v(isfinite(v))); 0]);
+            wide = 0;
+            for k = 1:numel(obj.BranchCalls)
+                call = obj.BranchCalls{k};
+                if ~isempty(call) && isscalar(obj.Branches{k}.Free) ...
+                        && obj.Branches{k}.Free == obj.DiagramFree
+                    b = lastValue(call(3:end), "Bounds");
+                    if numel(b) == 2 && all(isfinite(b))
+                        wide = max(wide, abs(diff(b)));
+                    end
+                end
+            end
+            level = @(name, v) 1e-12 * max([largest(v), wide, ...
+                largest(plane.Params(obj.Model.Parameters == name))]);
             if obj.View == "branches"
-                tx = level(obj.DiagramFree);
-                ty = plane.roundingOf(obj.YAxis);
+                tx = level(obj.DiagramFree, x);
+                if obj.cycleAxis() == ""
+                    ty = plane.roundingOf(obj.YAxis);
+                else
+                    ty = 1e-12 * largest(y);
+                end
             else
                 parts = split(obj.View, "|");
-                tx = level(parts(1));
-                ty = level(parts(2));
-            end
-            if tx == 0
-                tx = 1e-12;
-            end
-            if ty == 0
-                ty = 1e-12;
+                tx = level(parts(1), x);
+                ty = level(parts(2), y);
             end
         end
 
@@ -4829,7 +4843,7 @@ classdef RunPanel < handle
                 return
             end
             obj.Ui.Axes.XLim = r;
-            [~, ty] = obj.residueLevels();
+            [~, ty] = obj.residueLevels(r(:), y);
             obj.Ui.Axes.YLim = padRange(min(y), max(y), 0.06, 0.14, ty);
             % The labels were set a step of the whole branch from their rings.
             for t = reshape(findobj(obj.Ui.Axes, "Tag", "pc-diagram-label"), 1, [])
