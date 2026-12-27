@@ -111,6 +111,18 @@ classdef EaseExamplesTest < matlab.unittest.TestCase
             end
         end
 
+        function theFirstRunOfEveryExampleMoves(testCase)
+            % A start on an equilibrium would show a dot and no run.
+            st = testCase.window();
+            for k = 1:8
+                testCase.pick(st, "example:" + k);
+                runs = st.Plane.Items(cellfun(@(c) isa(c, "phasecont.Trajectory"), st.Plane.Items));
+                testCase.assertNotEmpty(runs, "example " + k);
+                travelled = max(max(runs{1}.X, [], 1) - min(runs{1}.X, [], 1));
+                testCase.verifyGreaterThan(travelled, 0.1, "example " + k);
+            end
+        end
+
         function aMapExampleRunsAtOnce(testCase)
             st = testCase.window();
             testCase.pick(st, "example:6");
