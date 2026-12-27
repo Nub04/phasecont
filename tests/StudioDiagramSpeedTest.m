@@ -15,6 +15,10 @@ classdef StudioDiagramSpeedTest < matlab.unittest.TestCase
         % The line x = 0 and the circle, which cross at r = -1 and r = 1.
         CircleAndLine = "par r=0" + newline + "x'=x*(1-r^2-x^2)" + newline + "y'=-y" + newline ...
             + "init x=1, y=0" + newline + "done" + newline
+        % The line x = 0 has a branch point at each whole r; between them
+        % the side branches close into ovals.
+        Ovals = "par r=1.5" + newline + "x'=x*sin(pi*r)-x^3" + newline + "y'=-y" + newline ...
+            + "init x=0, y=0" + newline + "done" + newline
     end
 
     methods (TestClassSetup)
@@ -68,6 +72,24 @@ classdef StudioDiagramSpeedTest < matlab.unittest.TestCase
             testCase.assertNumElements(ax, 1);
         end
 
+        function c = picture(~, ax)
+            % Every child of the axes and its look, in stacking order.
+            drawnow;
+            names = ["Tag" "XData" "YData" "Value" "Color" "LineStyle" "LineWidth" "Marker" ...
+                "MarkerSize" "MarkerEdgeColor" "MarkerFaceColor" "String" "Position" ...
+                "HorizontalAlignment" "VerticalAlignment" "UserData"];
+            kids = ax.Children;
+            c = cell(numel(kids), 1);
+            for k = 1:numel(kids)
+                c{k} = struct();
+                for n = names
+                    if isprop(kids(k), n)
+                        c{k}.(n) = kids(k).(n);
+                    end
+                end
+            end
+        end
+
         function longRuns(~, st)
             % Runs that are still going when the test acts on them.
             st.Runner.setSteps(100000);
@@ -76,6 +98,48 @@ classdef StudioDiagramSpeedTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+
+        function thePictureAtTheEndOfAPressIsThatOfOneRedraw(testCase)
+            st = testCase.open(StudioDiagramSpeedTest.Pitchfork);
+            st.Plane.setWindow([-2 2 -1 1]);
+            testCase.range(st, -1, 2);
+            testCase.press(st);
+            ax = testCase.diagramAxes(st);
+            % A second press replaces the branches of the first. (After the first
+            % press the key line appears under the diagram once the labels are
+            % placed, so a redraw may then place one otherwise.)
+            testCase.press(st);
+            drawn = testCase.picture(ax);
+            st.Runner.refreshTheme();
+            testCase.verifyEqual(drawn, testCase.picture(ax));
+        end
+
+        function eachFinishedBranchIsSeenWhileThePressGoes(testCase)
+            st = testCase.open(StudioDiagramSpeedTest.Ovals);
+            st.Plane.setWindow([-2 2 -1 1]);
+            testCase.range(st, 0.5, 3.5);
+            r = st.Runner;
+            b = testCase.one(st, "pc-slider-diagram-1");
+            b.ButtonPushedFcn(b, struct());
+            ax = testCase.diagramAxes(st);
+            seen = zeros(0, 2);
+            while r.Busy
+                r.tick();
+                lines = findobj(ax, "-regexp", "Tag", "^pc-diagram-(stable|unstable)$");
+                rings = findobj(ax, "Tag", "pc-diagram-special");
+                if r.Busy && ~isempty(r.Branches)
+                    seen(end+1, :) = [numel(r.Branches), numel(unique(string(arrayfun( ...
+                        @(h) mat2str(h.Color), lines, "UniformOutput", false))))]; %#ok<AGROW>
+                    testCase.assertNotEmpty(rings);
+                end
+            end
+            % The colors drawn grow with the branches that have ended.
+            testCase.assertGreaterThan(max(seen(:, 1)), 2);
+            testCase.verifyGreaterThan(seen(end, 2), seen(1, 2));
+            drawn = testCase.picture(ax);
+            r.refreshTheme();
+            testCase.verifyEqual(drawn, testCase.picture(ax));
+        end
 
         function aClosedLoopIsSaidToBeCompleteAndItsPointsAreDrawnOnce(testCase)
             st = testCase.open(StudioDiagramSpeedTest.Circle);

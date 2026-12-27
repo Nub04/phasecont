@@ -338,6 +338,9 @@ classdef RunPanel < handle
         FramedBit = uint8(16)
         % A pick has moved the plane and its runs are not computed yet.
         OwedBit = uint8(32)
+        % Branches that a run of a press of Diagram added are drawn, and their
+        % labels have no places yet: the redraw at the end of the press does that.
+        PartBit = uint8(64)
         % MaxSteps of a run of the button Diagram while Steps is empty
         % (owner, 2026-12-23).
         DiagramSteps = 5000
@@ -769,7 +772,9 @@ classdef RunPanel < handle
                 obj.View = "branches";
                 obj.DiagramFree = obj.Free;
                 obj.refreshViews();
-                obj.drawAll();
+                if ~obj.drawnInPart()
+                    obj.drawAll();
+                end
             end
             obj.Busy = true;
             obj.Studio.setBusy(true);
@@ -3743,7 +3748,13 @@ classdef RunPanel < handle
             end
             obj.refreshViews();
             obj.refreshControls();
-            obj.drawAll();
+            if ~isempty(obj.Pressing) && state ~= "cancelled" ...
+                    && (~isempty(after) || ~isempty(obj.Queue))
+                % The press goes on: only the new branches are drawn.
+                obj.drawNew(numel(obj.Branches) - numel(br) + 1);
+            else
+                obj.drawAll();
+            end
             if ~isempty(after)
                 obj.Queue = [];
                 obj.Earlier = "";
@@ -3951,6 +3962,8 @@ classdef RunPanel < handle
                 if ~isempty(obj.Before)
                     obj.viewBack();
                     obj.refreshViews();
+                    obj.drawAll();
+                elseif bitand(obj.Flags, obj.PartBit) ~= 0
                     obj.drawAll();
                 end
                 obj.refreshControls();
@@ -4410,6 +4423,7 @@ classdef RunPanel < handle
             % is drawn now, not from the one it started at.
             panned = onCleanup(@() obj.panAnew());
             obj.DrawnAs = [];
+            obj.Flags = bitand(obj.Flags, bitcmp(obj.PartBit));
             delete(findobj(ax, "-regexp", "Tag", "^pc-diagram-"));
             obj.Marked = cell(1, 0);
             obj.Drawn = obj.Drawn([]);
@@ -4424,8 +4438,7 @@ classdef RunPanel < handle
             drawn = 0;
             for k = 1:numel(obj.Branches)
                 br = obj.Branches{k};
-                if ~isempty(br.Alpha) && isscalar(br.Free) && br.Free == obj.DiagramFree ...
-                        && any(br.Type == ["EP" "LC"])
+                if obj.onDiagram(br)
                     obj.drawBranch(k, obj.colorOf(colors(k)));
                     drawn = drawn + 1;
                 end
@@ -4447,6 +4460,48 @@ classdef RunPanel < handle
                 as = obj.drawnAs();
             end
             obj.DrawnAs = as;
+            obj.markNow();
+            obj.showKey();
+        end
+
+        function tf = onDiagram(obj, br)
+            % Whether the branch BR is drawn on the branches of the diagram
+            % parameter.
+            tf = ~isempty(br.Alpha) && isscalar(br.Free) && br.Free == obj.DiagramFree ...
+                && any(br.Type == ["EP" "LC"]);
+        end
+
+        function tf = drawnInPart(obj)
+            % Whether a press of Diagram goes on whose branches are drawn
+            % one run after the other (drawNew).
+            tf = ~isempty(obj.Pressing) && obj.View == "branches" ...
+                && bitand(obj.Flags, obj.PartBit) ~= 0;
+        end
+
+        function drawNew(obj, first)
+            % A run of a press of Diagram ended and another follows: its
+            % branches, from number FIRST of Branches on, are added to what is
+            % drawn. drawAll at the end of the press draws the whole diagram
+            % again and gives the labels their places. A redraw of everything
+            % after each run costs more than the runs of a long press.
+            if isempty(obj.Ui) || ~isfield(obj.Ui, "Axes") || ~isgraphics(obj.Ui.Axes) ...
+                    || obj.View ~= "branches" || isempty(obj.Drawn)
+                obj.drawAll();
+                return
+            end
+            ax = obj.Ui.Axes;
+            panned = onCleanup(@() obj.panAnew());
+            obj.DrawnAs = [];
+            obj.Flags = bitor(obj.Flags, obj.PartBit);
+            delete(findobj(ax, "Tag", "pc-diagram-seed"));
+            colors = obj.branchColors();
+            for k = first:numel(obj.Branches)
+                if obj.onDiagram(obj.Branches{k})
+                    obj.drawBranch(k, obj.colorOf(colors(k)));
+                end
+            end
+            obj.drawSeedMark();
+            obj.padLimits();
             obj.markNow();
             obj.showKey();
         end
@@ -4475,6 +4530,15 @@ classdef RunPanel < handle
                 return
             end
             ax = obj.Ui.Axes;
+            if obj.drawnInPart() && isempty(obj.SeedAt)
+                % The next run of a press: its start has no ring, and the branches
+                % are drawn as they are.
+                delete(findobj(ax, "Tag", "pc-diagram-seed"));
+                ax.ColorOrderIndex = 1;
+                obj.markNow();
+                obj.showKey();
+                return
+            end
             was = obj.DrawnAs;
             same = ~isempty(was) && obj.View == "branches" && isempty(obj.SeedAt) ...
                 && isempty(was.SeedAt) && sameDrawing(was, obj.drawnAs()) ...
@@ -5829,23 +5893,31 @@ end
 function labels = oneLabelAPlace(labels, sx, sy)
 % Labels of points that fall on one place, within 6 pixels, are written
 % once: each text once, joined, as in "BP, LP". The marks stay.
-keep = true(numel(labels), 1);
-for k = 2:numel(labels)
-    at = labels(k).UserData;
+n = numel(labels);
+if n < 2
+    return
+end
+% The places and texts are read once: a property read per pair of labels
+% takes seconds for the labels of many branches.
+at = cell2mat(get(labels, {'UserData'}));
+words = string(get(labels, {'String'}));
+keep = true(n, 1);
+changed = false(n, 1);
+for k = 2:n
     near = [6 / sx, 6 / sy];
     if sx == 1 && sy == 1
         % The size of the axes is not known: half the offset of a label.
-        near = at(3:4) / 2;
+        near = at(k, 3:4) / 2;
     end
-    for j = find(keep(1:k-1)).'
-        first = labels(j).UserData;
-        if all(abs(at(1:2) - first(1:2)) <= near)
-            parts = [split(string(labels(j).String), ", "); string(labels(k).String)];
-            labels(j).String = char(strjoin(unique(parts, "stable"), ", "));
-            keep(k) = false;
-            break
-        end
+    j = find(keep(1:k-1) & all(abs(at(k, 1:2) - at(1:k-1, 1:2)) <= near, 2), 1);
+    if ~isempty(j)
+        words(j) = strjoin(unique([split(words(j), ", "); words(k)], "stable"), ", ");
+        changed(j) = true;
+        keep(k) = false;
     end
+end
+for j = find(changed).'
+    labels(j).String = char(words(j));
 end
 delete(labels(~keep));
 labels = labels(keep);
