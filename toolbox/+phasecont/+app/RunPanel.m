@@ -2014,6 +2014,8 @@ classdef RunPanel < handle
             elseif obj.Model.IsDelay
                 why = "From run starts a cycle branch of an ODE. A delay model starts its " ...
                     + "cycles at an H point of the diagram.";
+            elseif isscalar(obj.Model.Variables)
+                why = "From run starts a cycle branch, which needs a model with two or more variables.";
             elseif obj.noStart() ~= ""
                 why = obj.noStart();
             end

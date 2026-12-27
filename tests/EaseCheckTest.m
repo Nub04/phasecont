@@ -151,6 +151,14 @@ classdef EaseCheckTest < matlab.unittest.TestCase
             testCase.verifyNumElements(marks, 3);
         end
 
+        function fromRunIsGreyForAModelWithOneVariable(testCase)
+            st = testCase.open("par a=1" + newline + "x'=a-x" + newline + "init x=0" ...
+                + newline + "done" + newline);
+            b = testCase.one(st, "pc-run-from-run");
+            testCase.verifyFalse(logical(b.Enable));
+            testCase.verifySubstring(b.Tooltip, "two or more variables");
+        end
+
         function aWrongAxisNameListsThePeriodToo(testCase)
             st = testCase.open(EaseCheckTest.Brusselator);
             st.Plane.selectPoint(1);
