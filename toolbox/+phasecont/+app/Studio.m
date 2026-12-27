@@ -488,9 +488,10 @@ classdef Studio < handle
                     end
                 end
             end
+            small = "";
             if options.Model
-                lines = phasecont.app.LatexStudio.withBlock(lines, ...
-                    phasecont.app.LatexStudio.modelBlock(app.Model));
+                [tex, small] = phasecont.app.LatexStudio.modelBlock(app.Model);
+                lines = phasecont.app.LatexStudio.withBlock(lines, tex);
                 lines = phasecont.app.LatexStudio.declareLetters(lines, app.Model.Source);
             end
             txt = join(string(lines(:)), newline);
@@ -504,7 +505,7 @@ classdef Studio < handle
             if ~isempty(app.Latex) && isvalid(app.Latex) && ~app.KeepTab
                 app.Latex.showExport(txt, file);
             end
-            app.setStatus("Exported " + file + ".");
+            app.setStatus("Exported " + file + "." + small);
         end
 
         function txt = exportLatexTo(app, file)

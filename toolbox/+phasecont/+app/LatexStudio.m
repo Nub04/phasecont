@@ -317,8 +317,9 @@ classdef LatexStudio < handle
                 app (1,1) phasecont.app.LatexStudio
                 m (1,1) phasecont.Model
             end
-            app.insertText(phasecont.app.LatexStudio.modelBlock(m));
-            said = "Inserted the model source.";
+            [tex, small] = phasecont.app.LatexStudio.modelBlock(m);
+            app.insertText(tex);
+            said = "Inserted the model source." + small;
             codes = lettersToDeclare(m.Source);
             if ~isempty(codes)
                 letters = arrayfun(@letterOf, codes(1:min(end, 8)));
@@ -576,10 +577,15 @@ classdef LatexStudio < handle
             merged = [lines(1:at-1); ""; block(:); ""; lines(at:end)];
         end
 
-        function tex = modelBlock(m)
+        function [tex, said] = modelBlock(m)
             % The source text of a model (any object with a Source) in a
             % verbatim block. Text that holds the end of the block cannot be
             % written inside it and raises phasecont:latex:badInput.
+            % A line longer than the page is set in smaller type: a line of
+            % the article of this tab holds 65, 73, 81 and 92 characters in
+            % normal, small, footnote and script size (measured with
+            % pdflatex). SAID says which size was taken, and names the lines
+            % that are too long even then; "" for a block in normal size.
             src = string(m.Source);
             if contains(src, "\end{verbatim}")
                 error("phasecont:latex:badInput", "%s", ...
@@ -588,8 +594,30 @@ classdef LatexStudio < handle
             if ~endsWith(src, newline)
                 src = src + newline;
             end
-            tex = "\noindent\textbf{Model source}" + newline + "\begin{verbatim}" ...
-                + newline + src + "\end{verbatim}";
+            tex = "\begin{verbatim}" + newline + src + "\end{verbatim}";
+            said = "";
+            fit = [65 73 81 92];
+            width = strlength(erase(splitlines(src), char(13)));
+            longest = max(width);
+            if longest > fit(1)
+                sizes = ["small" "footnotesize" "scriptsize"];
+                k = min([find(longest <= fit(2:end), 1), numel(sizes)]);
+                tex = "\begingroup\" + sizes(k) + newline + tex + newline + "\endgroup";
+                said = sprintf(" The model source is in smaller type, for a line of %d characters.", longest);
+                over = find(width > fit(end));
+                if ~isempty(over)
+                    named = "Line " + over(1);
+                    verb = " runs";
+                    if numel(over) > 1
+                        named = "Lines " + join(string(over(1:end-1)), ", ") + " and " + over(end);
+                        verb = " run";
+                    end
+                    said = " " + named + " of the model source" + verb + " off the page, " ...
+                        + "which holds " + fit(end) + " characters. On the Source tab, break it " ...
+                        + "with a \ at the end of the first part.";
+                end
+            end
+            tex = "\noindent\textbf{Model source}" + newline + tex;
         end
 
         function lines = declareLetters(lines, src)
