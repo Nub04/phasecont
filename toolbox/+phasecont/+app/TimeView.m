@@ -165,6 +165,17 @@ classdef TimeView < handle
     end
 
     methods (Access = private)
+        function slopesChanged(obj)
+            % The check box "Slope field".
+            obj.draw();
+            text = "The slope field is hidden.";
+            if obj.Ui.Slopes.Value
+                text = sprintf("The slope field is shown: short lines with the slope on a %d by %d grid.", ...
+                    obj.FieldColumns, obj.FieldRows);
+            end
+            obj.Plane.say(text);
+        end
+
         function drawn(obj)
             obj.Drawing = false;
             obj.Busy = false;
@@ -398,7 +409,7 @@ classdef TimeView < handle
             ui.Period.Layout.Column = 2;
             ui.Grid = g;
             ui.Slopes = uicheckbox(g, Text = "Slope field", Value = true, Tag = "pc-time-slopes", ...
-                Visible = "off", ValueChangedFcn = @(~, ~) obj.draw());
+                Visible = "off", ValueChangedFcn = @(~, ~) obj.slopesChanged());
             ui.Slopes.Layout.Row = 3;
             ui.Slopes.Layout.Column = 1;
             obj.Ui = ui;

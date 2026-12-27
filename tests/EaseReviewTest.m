@@ -92,6 +92,23 @@ classdef EaseReviewTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(p.Status, "was not wrapped"), p.Status);
         end
 
+        function theSlopeFieldBoxSaysWhatItDid(testCase)
+            [st, p] = testCase.open(testCase.Forced);
+            p.addTrajectory(0.5, 0);
+            tabs = findobj(st.Figure, "Tag", "pc-plane-tabs");
+            old = tabs.SelectedTab;
+            new = tabs.Children(string({tabs.Children.Title}) == "Time");
+            tabs.SelectedTab = new;
+            tabs.SelectionChangedFcn(tabs, struct("NewValue", new, "OldValue", old));
+            box = findobj(st.Figure, "Tag", "pc-time-slopes");
+            box.Value = false;
+            box.ValueChangedFcn(box, struct());
+            testCase.verifySubstring(p.Status, "slope field is hidden");
+            box.Value = true;
+            box.ValueChangedFcn(box, struct());
+            testCase.verifySubstring(p.Status, "20 by 15");
+        end
+
         function aSaddleLostWhileASliderIsHeldIsSaid(testCase)
             [~, p] = testCase.open("par a=1" + newline + "x'=x^2-a" + newline ...
                 + "y'=y" + newline + "init x=0,y=0" + newline + "@ total=3,xlo=-3,xhi=3,ylo=-2,yhi=2" ...
