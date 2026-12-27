@@ -86,6 +86,34 @@ classdef EaseCheckTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "branch points were not");
         end
 
+        function noRingIsDrawnAtAStateOnThePeriodAxis(testCase)
+            st = testCase.open(EaseCheckTest.Brusselator);
+            st.Plane.selectPoint(1);
+            r = st.Runner;
+            r.setSeed(st.Plane.SelectedPoint);
+            r.setFree("b");
+            r.setBounds([1 2.4]);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            br = r.Branches{end};
+            h = find(string({br.Specials.Label}) == "H", 1);
+            testCase.assertNotEmpty(h);
+            r.pickSpecial(numel(r.Branches), h);
+            ax = testCase.diagramAxes(st);
+            testCase.assertNotEmpty(findobj(ax, "Tag", "pc-diagram-seed"));
+            r.setSteps(30);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            r.pickSpecial(1, h);
+            r.setYAxis("period");
+            % The ring was set at a value of x; it is no period.
+            testCase.verifyEmpty(findobj(ax, "Tag", "pc-diagram-seed"));
+            key = testCase.one(st, "pc-diagram-key");
+            testCase.verifyFalse(contains(string(key.Text), "ring"));
+            r.setYAxis("x");
+            testCase.verifyNotEmpty(findobj(ax, "Tag", "pc-diagram-seed"));
+        end
+
         function aPressFromTheEndOfTheRangeFollowsEveryEquilibrium(testCase)
             % The value of now is From, so one direction of every start gives
             % a branch of one point.

@@ -246,6 +246,8 @@ classdef RunPanel < handle
         SeedAt (1,:) double = double.empty(1, 0)
         % The free parameter of the branch that SeedAt belongs to, or "".
         SeedAtFree (1,1) string = ""
+        % The y axis that the ring of a diagram point was set on.
+        SeedAtAxis (1,1) string = ""
         % All parameter values of the seed point, for the parameter plane view.
         SeedP (1,:) double = double.empty(1, 0)
         Live = gobjects(0, 1)
@@ -4399,6 +4401,15 @@ classdef RunPanel < handle
             if obj.View == "branches" && obj.SeedAtFree ~= "" && obj.SeedAtFree ~= obj.DiagramFree
                 at = double.empty(1, 0);
             end
+            % A value of a variable is no period, and the other way round: the
+            % ring of the branch view shows only on the kind of axis it was
+            % set on. An equilibrium has no period, so it has no ring there.
+            [per, freq] = obj.periodKeys();
+            timed = [per freq];
+            if obj.View == "branches" && ~isempty(at) && (any(isnan(at)) ...
+                    || (obj.SeedAtAxis ~= obj.YAxis && any(ismember([obj.SeedAtAxis obj.YAxis], timed))))
+                at = double.empty(1, 0);
+            end
             if obj.View ~= "branches" && ~isempty(obj.SeedP)
                 parts = split(obj.View, "|");
                 names = obj.Model.Parameters(:).';
@@ -5167,6 +5178,7 @@ classdef RunPanel < handle
             obj.SeedP = double.empty(1, 0);
             if special
                 obj.SeedAt = obj.specialAt(br, sp);
+                obj.SeedAtAxis = obj.YAxis;
                 obj.SeedP = sp.P(:).';
                 obj.SeedAtFree = "";
                 if isscalar(br.Free)
