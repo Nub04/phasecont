@@ -3057,7 +3057,12 @@ function list = recentPreference(list)
 % The recent files in the MATLAB preferences of the user: LIST =
 % recentPreference() reads them, recentPreference(LIST) writes them.
 if nargin == 0
-    list = getpref("PhaseCont", "recent", {});
+    % getpref with a default would write the preference: a window that
+    % only opens writes nothing.
+    list = {};
+    if ispref("PhaseCont", "recent")
+        list = getpref("PhaseCont", "recent");
+    end
 else
     setpref("PhaseCont", "recent", list);
     list = {};
