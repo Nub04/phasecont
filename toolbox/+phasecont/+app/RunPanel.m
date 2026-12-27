@@ -160,6 +160,9 @@ classdef RunPanel < handle
         % What drawAll drew the branches from, for redrawSeed; [] while it
         % draws.
         DrawnAs = []
+        % The view, the parameter and the y axis that drawAll drew last: a run of
+        % a press of Diagram only adds to a drawing of the same ones.
+        DrawnFor = strings(1, 0)
     end
 
     properties (SetAccess = private)
@@ -4424,6 +4427,7 @@ classdef RunPanel < handle
             panned = onCleanup(@() obj.panAnew());
             obj.DrawnAs = [];
             obj.Flags = bitand(obj.Flags, bitcmp(obj.PartBit));
+            obj.DrawnFor = [obj.View, obj.DiagramFree, obj.YAxis];
             delete(findobj(ax, "-regexp", "Tag", "^pc-diagram-"));
             obj.Marked = cell(1, 0);
             obj.Drawn = obj.Drawn([]);
@@ -4474,8 +4478,15 @@ classdef RunPanel < handle
         function tf = drawnInPart(obj)
             % Whether a press of Diagram goes on whose branches are drawn
             % one run after the other (drawNew).
-            tf = ~isempty(obj.Pressing) && obj.View == "branches" ...
+            tf = ~isempty(obj.Pressing) && obj.drawnForBranches() ...
                 && bitand(obj.Flags, obj.PartBit) ~= 0;
+        end
+
+        function tf = drawnForBranches(obj)
+            % Whether drawAll drew the branches that are chosen now. The view
+            % and the y axis can be chosen while a run goes.
+            tf = obj.View == "branches" ...
+                && isequal(obj.DrawnFor, [obj.View, obj.DiagramFree, obj.YAxis]);
         end
 
         function drawNew(obj, first)
@@ -4485,7 +4496,7 @@ classdef RunPanel < handle
             % again and gives the labels their places. A redraw of everything
             % after each run costs more than the runs of a long press.
             if isempty(obj.Ui) || ~isfield(obj.Ui, "Axes") || ~isgraphics(obj.Ui.Axes) ...
-                    || obj.View ~= "branches" || isempty(obj.Drawn)
+                    || ~obj.drawnForBranches() || isempty(obj.Drawn)
                 obj.drawAll();
                 return
             end

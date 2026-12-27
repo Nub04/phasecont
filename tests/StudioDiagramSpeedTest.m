@@ -9,6 +9,9 @@ classdef StudioDiagramSpeedTest < matlab.unittest.TestCase
         % The branch point at r = 0 and the side branches x = +-sqrt(r).
         Pitchfork = "par r=1" + newline + "x'=r*x-x^3" + newline + "y'=-y" + newline ...
             + "init x=0.5, y=0" + newline + "done" + newline
+        % Two folds in r, and a curve of them in (r, h).
+        Cusp = "par r=1, h=0.1" + newline + "x'=h+r*x-x^3" + newline + "y'=-y" + newline ...
+            + "init x=0.5, y=0" + newline + "done" + newline
         % The equilibria lie on the circle r^2 + x^2 = 1, a closed loop.
         Circle = "par r=0" + newline + "x'=1-r^2-x^2" + newline + "y'=-y" + newline ...
             + "init x=1, y=0" + newline + "done" + newline
@@ -90,10 +93,40 @@ classdef StudioDiagramSpeedTest < matlab.unittest.TestCase
             end
         end
 
+        function c = curves(~, ax)
+            % The two ends of each line of the branches. (A long line keeps
+            % only some of its points, by the limits it is drawn at.)
+            h = findobj(ax, "-regexp", "Tag", "^pc-diagram-(stable|unstable)$");
+            c = arrayfun(@(l) [l.XData([1 end]) l.YData([1 end])], h, "UniformOutput", false);
+        end
+
         function longRuns(~, st)
             % Runs that are still going when the test acts on them.
             st.Runner.setSteps(100000);
             st.Runner.setMore("Hmax = 1e-5, H0 = 1e-5");
+        end
+
+        function firstRunEnds(testCase, r, n)
+            % Steps of the timer until the press of Diagram, which had N
+            % branches before it, has its first branch and still goes.
+            t0 = tic;
+            while r.Busy && numel(r.Branches) <= n && toc(t0) < 60
+                r.tick();
+                pause(0.01);
+            end
+            testCase.assertTrue(r.Busy && numel(r.Branches) > n, ...
+                sprintf("busy %d, %d branches after %d", r.Busy, numel(r.Branches), n));
+        end
+
+        function [b, k] = special(testCase, r, label)
+            % The first special point LABEL of the branches.
+            for b = 1:numel(r.Branches)
+                k = find(string({r.Branches{b}.Specials.Label}) == label, 1);
+                if ~isempty(k)
+                    return
+                end
+            end
+            testCase.assertFail("no " + label + " point");
         end
     end
 
@@ -239,6 +272,65 @@ classdef StudioDiagramSpeedTest < matlab.unittest.TestCase
             testCase.press(st);
             testCase.verifySubstring(st.Status, "closed loop");
             testCase.verifyFalse(contains(st.Status, "raise Steps"), st.Status);
+        end
+
+        function aViewChosenWhileAPressGoesDoesNotStayUnderItsBranches(testCase)
+            st = testCase.open(StudioDiagramSpeedTest.Cusp);
+            st.Plane.setWindow([-2 2 -1 1]);
+            testCase.range(st, -1, 2);
+            testCase.press(st);
+            r = st.Runner;
+            % A curve of folds, so that the view box has a parameter plane.
+            [b, k] = testCase.special(r, "LP");
+            r.pickSpecial(b, k);
+            r.setType("LP");
+            r.setFree("r");
+            r.setFree2("h");
+            r.setSteps(100);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            r.setView("branches");
+            testCase.longRuns(st);
+            button = testCase.one(st, "pc-slider-diagram-1");
+            button.ButtonPushedFcn(button, struct());
+            n = numel(r.Branches);
+            testCase.assertTrue(r.Busy, "the press ended before the test acted: " + st.Status);
+            % The user looks at the plane while the first run goes.
+            views = r.views();
+            r.setView(views(end));
+            testCase.firstRunEnds(r, n);
+            ax = testCase.diagramAxes(st);
+            testCase.verifyEmpty(findobj(ax, "Tag", "pc-diagram-curve"), ...
+                "the curve of the parameter plane lies under the branches");
+            testCase.assertTrue(r.waitRun(200));
+        end
+
+        function aYAxisChosenWhileAPressGoesDoesNotStayAfterTheNextRun(testCase)
+            st = testCase.open(StudioDiagramSpeedTest.Brusselator);
+            testCase.range(st, 0.5, 3);
+            testCase.press(st);
+            r = st.Runner;
+            [b, k] = testCase.special(r, "H");
+            r.pickSpecial(b, k);
+            r.setType("LC");
+            r.setSteps(10);
+            r.start();
+            testCase.assertTrue(r.waitRun(120));
+            st.Plane.selectPoint(1);
+            testCase.longRuns(st);
+            button = testCase.one(st, "pc-slider-diagram-1");
+            button.ButtonPushedFcn(button, struct());
+            n = numel(r.Branches);
+            testCase.assertTrue(r.Busy, "the press ended before the test acted: " + st.Status);
+            % The periods are shown while the first run goes. The next run
+            % takes the y axis back to the variable.
+            r.setYAxis("period");
+            testCase.firstRunEnds(r, n);
+            ax = testCase.diagramAxes(st);
+            drawn = testCase.curves(ax);
+            r.refreshTheme();
+            testCase.verifyEqual(drawn, testCase.curves(ax), "the periods are still drawn");
+            testCase.assertTrue(r.waitRun(200));
         end
 
         function aFailureWhileAFailureIsHandledLeavesTheRunTabReacting(testCase)
