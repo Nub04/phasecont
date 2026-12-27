@@ -533,6 +533,10 @@ classdef EnsemblePanel < handle
                 error("phasecont:app:badOption", ...
                     "For a map T is the end iterate: type a whole number of 1 or more in T.");
             end
+            if obj.Model.IsMap && t1 > double(intmax("uint32"))
+                error("phasecont:app:badOption", "For a map T is the end iterate, at most %d: " ...
+                    + "type a smaller number in T.", intmax("uint32"));
+            end
             if isnan(s) || s == 0
                 tspan = [0 t1];
             else
