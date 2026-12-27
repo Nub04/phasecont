@@ -447,6 +447,15 @@ classdef PhasePlane < handle
         AngleCodes (1,:) uint8 = zeros(1, 0, "uint8")
         AngleWindows (:,4) double = zeros(0, 4)
         AngleNote (1,1) string = ""
+        % The row "Section": the cut (0 off, 1 a value of a variable, 2 every
+        % period), the variable, the text of the value box and its number
+        % (NaN while there is none), and the crossings that count (bit 1 up,
+        % bit 2 down). Nothing has a value until the user gives one.
+        SectionKind (1,1) uint8 = 0
+        SectionVariable (1,1) string = ""
+        SectionText (1,1) string = ""
+        SectionValue (1,1) double = NaN
+        SectionWays (1,1) uint8 = 0
         % True while a copy of the plot is made only to be saved as a file.
         Exporting (1,1) logical = false
         % The widgets of the side column: a phasecont.app.TraceDetView and a
@@ -1425,10 +1434,12 @@ classdef PhasePlane < handle
             app.Studio.setModel(app.Model);
             app.resetToModel();
             app.SessionRows = [];
-            % The angles are those of the file, not those of the last model.
+            % The angles and the section are those of the file, not those of
+            % the last model.
             app.AngleNames = strings(1, 0);
             app.AngleCodes = zeros(1, 0, "uint8");
             app.AngleWindows = zeros(0, 4);
+            app.dropSection();
             app.takeCoordinateOptions(phasecont.internal.sessionCodec.readApp(file), ...
                 struct("Coordinates", "", "Convention", "", "Grid", ""));
             app.refreshControls();
@@ -2250,7 +2261,9 @@ classdef PhasePlane < handle
         end
 
         function timeChanged(app)
-            % The items of the plane changed: the Time tab draws them.
+            % The items of the plane changed: the Time tab draws them, and
+            % the section marks their points.
+            app.drawSection();
             if ~isempty(app.Times) && isvalid(app.Times)
                 app.Times.refresh();
             end
@@ -4011,7 +4024,7 @@ classdef PhasePlane < handle
             plain = any(textField(f, "coordinates") == ["" "euclidean"]);
             bad = strings(1, 0);
             for key = ["x" "window" "T" "direction" "field" "nullclines" "parameters" "slice" ...
-                    "sliders" "maxSteps" "clickMode" "equilibria" "manifolds" "wrap"]
+                    "sliders" "maxSteps" "clickMode" "equilibria" "manifolds" "wrap" "section"]
                 if ~isfield(f, key)
                     continue
                 end
@@ -4053,6 +4066,37 @@ classdef PhasePlane < handle
                         app.AngleCodes = uint8(code);
                         % Turned off, the window of the model comes back.
                         app.AngleWindows = repmat(app.defaultWindow(app.XIndex, app.YIndex), numel(names), 1);
+                    end
+                case "section"
+                    ok = isstruct(v) && isscalar(v) && app.noSectionReason() == "";
+                    if ok && isfield(v, "period")
+                        P = givenOrNaN(v.period);
+                        ok = ~m.Autonomous && isfinite(P) && P > 0;
+                        if ok
+                            app.SectionKind = 2;
+                            app.SectionValue = P;
+                        end
+                    elseif ok
+                        ok = all(isfield(v, ["variable" "value" "direction"])) ...
+                            && isTextField(v.variable) && any(vars == string(v.variable)) ...
+                            && isTextField(v.direction) && isfinite(givenOrNaN(v.value));
+                        if ok
+                            ways = find(["up" "down" "both"] == string(v.direction), 1);
+                            ok = ~isempty(ways);
+                        end
+                        if ok
+                            app.SectionKind = 1;
+                            app.SectionVariable = string(v.variable);
+                            app.SectionValue = givenOrNaN(v.value);
+                            app.SectionWays = uint8(ways);
+                        end
+                    end
+                    if ok
+                        app.SectionText = phasecont.internal.exactText(app.SectionValue);
+                        thinned = nnz(cellfun(@(c) ~isempty(c.Thin), app.ownRuns()));
+                        if thinned > 0
+                            app.Notes(end+1, 1) = thinnedNote(thinned);
+                        end
                     end
                 case "manifolds"
                     n = numel(vars);
@@ -4222,6 +4266,14 @@ classdef PhasePlane < handle
                 words = ["0 to 2 pi" "-pi to pi"];
                 f.wrap = struct("names", {cellstr(app.AngleNames(turned))}, ...
                     "ranges", {cellstr(words(app.AngleCodes(turned)))});
+            end
+            % A section only once it has all it needs.
+            if app.SectionKind == 2 && ~isnan(app.SectionValue)
+                f.section = struct("period", app.SectionValue);
+            elseif app.SectionKind == 1 && ~isnan(app.SectionValue) && app.SectionWays > 0
+                words = ["up" "down" "both"];
+                f.section = struct("variable", char(app.SectionVariable), ...
+                    "value", app.SectionValue, "direction", char(words(app.SectionWays)));
             end
             if ~isempty(app.Sliders) && isvalid(app.Sliders)
                 init = app.modelStart();
@@ -5676,10 +5728,10 @@ classdef PhasePlane < handle
             colg.Padding = [0 0 0 0];
             colg.RowSpacing = 2;
             colg.RowHeight = {"1x", app.StatusHeight};
-            left = uigridlayout(colg, [19 2]);
+            left = uigridlayout(colg, [20 2]);
             left.Layout.Row = 1;
             left.ColumnWidth = {70, "1x"};
-            left.RowHeight = [repmat({22}, 1, 11), {0}, {22}, {22}, {0}, {22}, {0}, {28}, {22}];
+            left.RowHeight = [repmat({22}, 1, 11), {0}, {22}, {22}, {0}, {22}, {0}, {28}, {22}, {22}];
             left.Padding = [2 2 2 2];
             left.RowSpacing = 1;
             left.Scrollable = "on";
@@ -5855,6 +5907,20 @@ classdef PhasePlane < handle
                     ValueChangedFcn = @(src, ~) app.guard(@() app.takeAngle(k, src.Value)));
                 place(ui.Angle(k), 1, 2 * k - 1);
             end
+            cut = uigridlayout(left, [1 3], Padding = [0 0 0 0]);
+            cut.ColumnSpacing = 2;
+            cut.ColumnWidth = {"1x", "1x", "1x"};
+            cut.RowHeight = {"1x"};
+            place(cut, 20, 2);
+            ui.SectionLab = uilabel(left, Text = "Section");
+            place(ui.SectionLab, 20, 1);
+            ui.SectionCut = uidropdown(cut, Tag = "pc-section-variable", ...
+                ValueChangedFcn = @(src, ~) app.guard(@() app.takeSectionCut(src.Value)));
+            ui.SectionValue = uieditfield(cut, "text", Tag = "pc-section-value", ...
+                ValueChangedFcn = @(src, ~) app.guard(@() app.takeSectionValue(src.Value)));
+            ui.SectionWays = uidropdown(cut, Items = {'which way', 'up', 'down', 'both'}, ...
+                ItemsData = [0 1 2 3], Tag = "pc-section-direction", ...
+                ValueChangedFcn = @(src, ~) app.guard(@() app.takeSectionWays(src.Value)));
             buttons = uigridlayout(left, [1 3]);
             buttons.Padding = [0 0 0 0];
             place(buttons, 18, [1 2]);
@@ -6287,6 +6353,7 @@ classdef PhasePlane < handle
             ui.ConvDrop.Enable = app.Coordinates == "spherical" || app.Grid == "spherical";
             ui.GridDrop.Value = char(app.Grid);
             app.showAngles();
+            app.showSection();
             ui.GridDrop.Enable = ~app.oneAxis();
             ui.CoordDrop.Enable = app.View == "ode";
             roles = phasecont.internal.coordMap.roles(app.Coordinates, app.Convention);
@@ -7665,6 +7732,7 @@ classdef PhasePlane < handle
             app.AngleNames = strings(1, 0);
             app.AngleCodes = zeros(1, 0, "uint8");
             app.AngleWindows = zeros(0, 4);
+            app.dropSection();
             o = app.Opened;
             changed = ~isequal(app.Params, o.Params);
             % The opening run takes the color it had at the opening: its own
@@ -7881,6 +7949,195 @@ classdef PhasePlane < handle
                 keep(k) = ~any(keep(1:k-1) & max(abs(d), [], 2) <= 1e-6);
             end
             pts = pts(sort(order(keep)));
+        end
+
+        function why = noSectionReason(app)
+            % Why no section can be taken here; "" when one can.
+            why = "";
+            if app.View == "map" || app.View == "cobweb"
+                why = "A map needs no section: its iterates are the points.";
+            elseif app.View == "delay" || app.Model.IsDelay
+                why = "No section is taken of a delay model here.";
+            elseif app.View == "line" && app.Model.Autonomous
+                why = "In one variable a run passes a value once at most.";
+            end
+        end
+
+        function showSection(app)
+            % The row "Section": what it offers, its values, and why it is
+            % grey.
+            ui = app.Ui;
+            vars = reshape(app.Model.Variables, 1, []);
+            names = ["off", vars];
+            codes = 0:numel(vars);
+            if ~app.Model.Autonomous
+                names(end+1) = "every P";
+                codes(end+1) = -1;
+            end
+            why = app.noSectionReason();
+            code = 0;
+            if why == "" && app.SectionKind == 2
+                code = -1;
+            elseif why == "" && app.SectionKind == 1
+                code = max([0, find(vars == app.SectionVariable, 1)]);
+            end
+            set(ui.SectionCut, Items = cellstr(names), ItemsData = codes);
+            ui.SectionCut.Value = code;
+            ui.SectionCut.Enable = why == "";
+            tip = why;
+            if tip == ""
+                tip = "Mark the points where the runs cut a Poincare section.";
+            end
+            ui.SectionCut.Tooltip = char(tip);
+            ui.SectionValue.Value = char(app.SectionText);
+            ui.SectionValue.Enable = code ~= 0;
+            ui.SectionValue.Placeholder = "value";
+            if code > 0
+                tip = "The value of " + vars(code) + " at which the section cuts.";
+            elseif code < 0
+                ui.SectionValue.Placeholder = "P, as 2*pi";
+                tip = "The period P: the points are the states at t = 0, P, 2 P and so on.";
+            elseif why == ""
+                tip = "Choose first what the section cuts.";
+            end
+            ui.SectionValue.Tooltip = char(tip);
+            ui.SectionWays.Value = double(app.SectionWays) * (code > 0);
+            ui.SectionWays.Enable = code > 0;
+            if code > 0
+                tip = "Which crossings count: where " + vars(code) + " grows (up), falls (down) or both.";
+            elseif code < 0
+                tip = "A period needs no direction.";
+            end
+            ui.SectionWays.Tooltip = char(tip);
+        end
+
+        function takeSectionCut(app, code)
+            % The first list of the row "Section": 0 off, -1 every period,
+            % K > 0 a value of variable K. A value typed for one cut means
+            % nothing for another, so the box is emptied.
+            app.requireStudioIdle();
+            app.SectionKind = 0;
+            if code < 0
+                app.SectionKind = 2;
+            elseif code > 0
+                app.SectionKind = 1;
+                app.SectionVariable = app.Model.Variables(code);
+            end
+            app.SectionText = "";
+            app.SectionValue = NaN;
+            app.changeSection();
+        end
+
+        function takeSectionValue(app, text)
+            app.requireStudioIdle();
+            text = strtrim(string(text));
+            v = sectionNumber(text);
+            if text ~= "" && (isnan(v) || (app.SectionKind == 2 && v <= 0))
+                app.showSection();
+                if app.SectionKind == 2
+                    error("phasecont:app:badValue", "Type the period P as a positive number " ...
+                        + "or a multiple of pi, for example 2*pi, with a point for decimals.");
+                end
+                error("phasecont:app:badValue", "Type a number or a multiple of pi, " ...
+                    + "for example 0.5 or 2*pi, with a point for decimals.");
+            end
+            app.SectionText = text;
+            app.SectionValue = v;
+            app.changeSection();
+        end
+
+        function takeSectionWays(app, code)
+            app.requireStudioIdle();
+            app.SectionWays = uint8(code);
+            app.changeSection();
+        end
+
+        function changeSection(app)
+            app.showSection();
+            app.setStatus(app.drawSection());
+        end
+
+        function dropSection(app)
+            app.SectionKind = 0;
+            app.SectionVariable = "";
+            app.SectionText = "";
+            app.SectionValue = NaN;
+            app.SectionWays = uint8(0);
+        end
+
+        function said = drawSection(app)
+            % The points where the runs of the plane cut the section (Tag
+            % pc-section; UserData has their times T and states X), and the
+            % sentence about them. While a knob is moved there are none.
+            delete(findobj(app.Axes, "Tag", "pc-section"));
+            said = "The section is off.";
+            if app.SectionKind == 0 || app.noSectionReason() ~= ""
+                return
+            end
+            if app.SectionKind == 2
+                if isnan(app.SectionValue)
+                    said = "Section: give the period P, for example 2*pi.";
+                    return
+                end
+                cut = struct("Period", app.SectionValue);
+                said = "Section every P = " + app.SectionText;
+            else
+                name = app.SectionVariable;
+                at = find(app.Model.Variables == name, 1);
+                if isempty(at)
+                    return
+                end
+                if isnan(app.SectionValue)
+                    said = "Section: give the value of " + name + " at which it cuts, for example 0.";
+                    return
+                end
+                said = "Section " + name + " = " + app.SectionText;
+                if app.SectionWays == 0
+                    said = said + ": choose which crossings count, up, down or both.";
+                    return
+                end
+                cut = struct("Variable", at, "Value", app.SectionValue, "Direction", app.SectionWays);
+                words = [", going up" ", going down" ", both ways"];
+                said = said + words(app.SectionWays);
+            end
+            if app.knobHeld()
+                return
+            end
+            runs = app.ownRuns();
+            idx = app.plottedIndices();
+            points = 0;
+            thinned = 0;
+            for k = 1:numel(runs)
+                tr = runs{k};
+                if ~isempty(tr.Thin)
+                    % Between the rows that are left the curve is not known
+                    % well enough.
+                    thinned = thinned + 1;
+                    continue
+                end
+                [t, x] = phasecont.internal.sectionPoints(app.Model, tr.P, tr.T, tr.X, cut);
+                if isempty(t)
+                    continue
+                end
+                points = points + numel(t);
+                P = app.toDisplay(x(:, idx));
+                at3 = {};
+                if size(P, 2) > 2
+                    at3 = {P(:, 3)};
+                end
+                line(app.Axes, P(:, 1), P(:, 2), at3{:}, LineStyle = "none", Marker = "x", ...
+                    MarkerSize = 8, LineWidth = 1.5, Color = [0.93 0.2 0.55], Tag = "pc-section", ...
+                    PickableParts = "none", UserData = struct("T", t, "X", x));
+            end
+            if isempty(runs)
+                said = said + ": there is no run yet, so click in the plane to start one.";
+                return
+            end
+            said = said + ": " + counted(points, "point", "points") + " on " ...
+                + counted(numel(runs) - thinned, "run", "runs") + ".";
+            if thinned > 0
+                said = said + " " + thinnedNote(thinned);
+            end
         end
 
         function showAngles(app)
@@ -10802,6 +11059,63 @@ mid = (w(1:2:end) + w(2:2:end)) / 2;
 half = factor * (w(2:2:end) - w(1:2:end)) / 2;
 w(1:2:end) = mid - half;
 w(2:2:end) = mid + half;
+end
+
+function text = thinnedNote(n)
+% N runs of the plane have rows left out, so they get no section points.
+text = counted(n, "thinned run has", "thinned runs have") ...
+    + " no points: run again without Thin to mark them.";
+end
+
+function v = sectionNumber(text)
+% A number, or a multiple of pi such as 2*pi or -pi/2; NaN for anything
+% else. A comma is refused, since str2double reads "1,5" as 15.
+v = NaN;
+if contains(text, ",")
+    return
+end
+if contains(text, "pi")
+    % [-+] [number [*]] pi [/ number]
+    part = split(erase(text, " "), "pi");
+    if numel(part) ~= 2
+        return
+    end
+    times = part(1);
+    sign = 1;
+    if startsWith(times, "-") || startsWith(times, "+")
+        sign = 1 - 2 * startsWith(times, "-");
+        times = extractAfter(times, 1);
+    end
+    if endsWith(times, "*") && strlength(times) > 1
+        times = extractBefore(times, strlength(times));
+    end
+    over = part(2);
+    if startsWith(over, "/")
+        over = extractAfter(over, 1);
+    elseif over == ""
+        over = "1";
+    else
+        return
+    end
+    v = sign * pi * unsignedNumber(times, 1) / unsignedNumber(over, NaN);
+else
+    v = str2double(text);
+end
+if ~(isreal(v) && isfinite(v))
+    v = NaN;
+end
+end
+
+function v = unsignedNumber(text, empty)
+% The number TEXT without a sign; EMPTY when there is no text and NaN when
+% it is no number.
+if text == ""
+    v = empty;
+elseif isempty(regexp(text, "^(\d+(\.\d*)?|\.\d+)$", "once"))
+    v = NaN;
+else
+    v = str2double(text);
+end
 end
 
 function v = givenOrNaN(v)
