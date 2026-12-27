@@ -1,0 +1,155 @@
+classdef StudioHandPlaneTest < matlab.unittest.TestCase
+    % Faults that testers found by hand in the phase plane, the Time tab and
+    % the sliders (release 1.1.1). The windows are hidden.
+
+    properties (Constant)
+        OneRun = "par mu=1" + newline + "x'=y" + newline + "y'=mu*(1-x^2)*y-x" + newline ...
+            + "init x=0.5,y=0" + newline + "done" + newline
+        Fold = "par a=1" + newline + "x'=a-x^2" + newline + "y'=-y" + newline ...
+            + "init x=1, y=1" + newline + "done" + newline
+        Logistic = "par r=2.5" + newline + "x(t+1)=r*x*(1-x)" + newline + "init x=0.2" ...
+            + newline + "done" + newline
+    end
+
+    properties
+        Temp
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "toolbox")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue(isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+        end
+    end
+
+    methods (TestMethodSetup)
+        function temporaryFolder(testCase)
+            t = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            testCase.Temp = t.Folder;
+        end
+    end
+
+    methods
+        function [st, p] = open(testCase, text)
+            % A model as the window opens it: with its opening picture.
+            m = phasecont.Model.fromSource(text);
+            testCase.addTeardown(@() delete(m));
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+            st.openEdited(m, true);
+            p = st.Plane;
+        end
+
+        function [st, p] = typed(testCase, equations, parameters)
+            % A model typed in the window with no initial value.
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+            st.Editor.setEquations(equations);
+            st.Editor.setParameters(parameters);
+            testCase.assertTrue(st.Editor.check(), st.Status);
+            p = st.Plane;
+        end
+
+        function h = one(testCase, st, tag)
+            h = findobj(st.Figure, "Tag", tag);
+            testCase.assertNumElements(h, 1, "one control " + tag);
+        end
+
+        function push(testCase, st, tag)
+            b = testCase.one(st, tag);
+            testCase.assertTrue(logical(b.Enable), tag + ": " + string(b.Tooltip));
+            b.ButtonPushedFcn(b, struct());
+        end
+
+        function choose(testCase, st, tag, value)
+            f = testCase.one(st, tag);
+            f.Value = value;
+            f.ValueChangedFcn(f, struct());
+        end
+
+        function runs = trajectories(~, p)
+            runs = p.Items(cellfun(@(c) isa(c, "phasecont.Trajectory"), p.Items));
+        end
+
+        function showTime(~, st)
+            tabs = findobj(st.Figure, "Tag", "pc-plane-tabs");
+            old = tabs.SelectedTab;
+            new = tabs.Children(string({tabs.Children.Title}) == "Time");
+            tabs.SelectedTab = new;
+            tabs.SelectionChangedFcn(tabs, struct("NewValue", new, "OldValue", old));
+        end
+
+        function variable(testCase, name)
+            testCase.addTeardown(@() evalin("base", "clear " + name));
+        end
+
+        function words = timeWords(testCase, st)
+            % The words at the equilibrium lines of the Time tab.
+            ax = testCase.one(st, "pc-time-axes");
+            words = strings(1, 0);
+            for h = findobj(ax, "Tag", "pc-time-equilibrium").'
+                words(end+1) = string(h.Label); %#ok<AGROW>
+            end
+            for h = findobj(ax, "Tag", "pc-time-equilibrium-word").'
+                words(end+1) = string(h.String); %#ok<AGROW>
+            end
+            words = words(words ~= "");
+        end
+
+        function settle(testCase, st)
+            t = tic;
+            while st.Busy && toc(t) < 90
+                pause(0.1);
+            end
+            testCase.assertFalse(logical(st.Busy), "the run did not end");
+        end
+
+        function [b, j] = hopfOf(testCase, r)
+            % The first Hopf point of the branches of the run panel.
+            for b = 1:numel(r.Branches)
+                j = find(string({r.Branches{b}.Specials.Label}) == "H", 1);
+                if ~isempty(j)
+                    return
+                end
+            end
+            testCase.assertFail("the diagram found no H point");
+        end
+    end
+
+    methods (Test)
+        % ---- Export numbers with one part ----
+
+        function exportOfOneRunAndOfOneBranch(testCase)
+            [st, p] = testCase.open(testCase.OneRun);
+            runs = testCase.trajectories(p);
+            testCase.assertNumElements(runs, 1);
+            testCase.assertGreaterThan(numel(runs{1}.T), 1);
+            testCase.variable("pcOneRun");
+            testCase.variable("pcOneBranch");
+            p.exportRunNumbers("workspace", "pcOneRun");
+            testCase.assertEqual(evalin("base", "exist('pcOneRun', 'var')"), 1, st.Status);
+            t = evalin("base", "pcOneRun");
+            testCase.verifyEqual(height(t), numel(runs{1}.T));
+            testCase.verifyEqual(t.run, ones(numel(runs{1}.T), 1));
+
+            [st, p] = testCase.open(testCase.Fold);
+            p.selectPoint(1);
+            r = st.Runner;
+            r.setFree("a");
+            r.setBounds([0.5 2]);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            testCase.assertNumElements(r.Branches, 1);
+            n = numel(r.Branches{1}.Alpha);
+            testCase.assertGreaterThan(n, 1);
+            r.exportNumbers("workspace", "pcOneBranch");
+            t = evalin("base", "pcOneBranch");
+            testCase.verifyEqual(height(t), n);
+            testCase.verifyEqual(t.branch, ones(n, 1));
+        end
+    end
+end
