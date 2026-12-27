@@ -54,6 +54,29 @@ classdef EaseExamplesTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function theMenuLeavesTheModelNameWholeAt1100(testCase)
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+            st.openExample(3);
+            st.Figure.Position = [60 60 1100 700];
+            st.applyLayout();
+            label = findobj(st.Figure, "Tag", "pc-model-name");
+            menu = findobj(st.Figure, "Tag", "pc-tool-examples");
+            % A hidden window places its controls a little later.
+            clock = tic;
+            drawnow;
+            name = getpixelposition(label, true);
+            while name(3) <= 31 && toc(clock) < 10
+                pause(0.1);
+                drawnow;
+                name = getpixelposition(label, true);
+            end
+            box = getpixelposition(menu, true);
+            % "Model: rabbits_and_sheep.ode" is about 170 pixels wide.
+            testCase.verifyGreaterThanOrEqual(name(3), 200);
+            testCase.verifyGreaterThanOrEqual(box(3), 150);
+        end
+
         function theMenuListsTheExamplesThatShip(testCase)
             st = testCase.window();
             box = testCase.menu(st);

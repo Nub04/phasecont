@@ -1871,18 +1871,22 @@ classdef Studio < handle
         function fitToolbar(app, w)
             % The row of the buttons needs 760 pixels, the menu Examples and
             % recent up to 170 more, and some room for the name of the model.
-            % In a narrower window the buttons are narrower and the word
-            % beside the Theme menu goes into its tooltip, so that the menu
-            % stays in the window. Where even the narrow row has no room for
-            % the examples menu, that menu is left out.
+            % Below 1180 pixels the buttons are narrower, so that the name
+            % stays whole. Below 940 the word beside the Theme menu goes into
+            % its tooltip too, so that the menu stays in the window. Where
+            % even that row has no room for the examples menu, it is left out.
             bar = app.Ui.Bar;
             if w < 940
-                menu = min(130, max(0, w - 560));
+                menu = min(150, max(0, w - 600));
                 if menu < 70
                     menu = 0;
                 end
                 bar.ColumnSpacing = 6;
                 bar.ColumnWidth = {50, 92, 56, 92, 104, menu, "1x", 0, 72};
+            elseif w < 1180
+                bar.ColumnSpacing = 8;
+                bar.ColumnWidth = {64, 100, 64, 100, 112, ...
+                    min(160, max(120, w - 890)), "1x", 60, 100};
             else
                 bar.ColumnSpacing = 10;
                 bar.ColumnWidth = {80, 120, 80, 110, 120, min(170, w - 820), "1x", 60, 110};
