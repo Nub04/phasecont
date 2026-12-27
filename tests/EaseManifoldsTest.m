@@ -51,6 +51,9 @@ classdef EaseManifoldsTest < matlab.unittest.TestCase
             testCase.verifyEmpty(findobj(p.Axes, "Tag", "pc-start"));
             testCase.verifySubstring(p.Status, "1e-4 of the window");
             testCase.verifySubstring(p.Status, "T = 9");
+            key = testCase.keyText(st);
+            testCase.verifySubstring(key, " unstable</font>");
+            testCase.verifySubstring(key, " stable</font> manifold");
             % A second press draws them once.
             testCase.push(st);
             testCase.verifyNumElements(findobj(p.Axes, "Tag", "pc-manifold"), 4);
@@ -102,6 +105,10 @@ classdef EaseManifoldsTest < matlab.unittest.TestCase
             testCase.assertNumElements(runs, 2);
             testCase.verifyTrue(all(cellfun(@(r) r.TSpan(2) > 0, runs)));
             testCase.verifySubstring(p.Status, "surface");
+            % The key names only what is drawn.
+            key = testCase.keyText(st);
+            testCase.verifySubstring(key, "unstable</font> manifold");
+            testCase.verifyFalse(contains(key, " stable</font>"), key);
         end
 
         function theButtonStaysUnderMoreAndLeavesTheListWhole(testCase)
@@ -175,6 +182,12 @@ classdef EaseManifoldsTest < matlab.unittest.TestCase
         function b = button(testCase, st)
             b = findobj(st.Figure, "Tag", "pc-btn-manifolds");
             testCase.assertNumElements(b, 1);
+        end
+
+        function text = keyText(testCase, st)
+            h = findobj(st.Figure, "Tag", "pc-color-line");
+            testCase.assertNumElements(h, 1);
+            text = string(h.Text);
         end
 
         function push(testCase, st)

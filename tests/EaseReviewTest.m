@@ -123,14 +123,14 @@ classdef EaseReviewTest < matlab.unittest.TestCase
             p.addTrajectory(1, 0);
             fig = p.popOut();
             testCase.addTeardown(@() close(fig));
-            testCase.verifyFalse(contains(join(string(fig.CurrentAxes.Title.String)), "lighter"));
+            testCase.verifyFalse(contains(join(string(fig.CurrentAxes.Title.String)), "faded"));
             p.holdCurves(true);
             p.setParameter("b", 0.5);
             fig = p.popOut();
             testCase.addTeardown(@() close(fig));
             title = join(string(fig.CurrentAxes.Title.String));
             testCase.verifySubstring(title, "b = 0.5");
-            testCase.verifySubstring(title, "lighter: held at b = 0");
+            testCase.verifySubstring(title, "faded: held at b = 0");
         end
 
         function theSlopeFieldBoxSaysWhatItDid(testCase)

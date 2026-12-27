@@ -112,7 +112,7 @@ classdef PhasePlane < handle
     %
     % Runs. In the 2D view an arrow head on each run shows the way t
     % increases. Continue, beside Run, goes on the last runs for another T.
-    % Hold, under More, keeps the curves shown now in a lighter color while
+    % Hold, under More, keeps the curves shown now in a faded color while
     % parameters change; a second press releases them.
     %
     % More. "Angle x, y" draws a variable as an angle, from 0 to 2 pi or
@@ -1541,9 +1541,9 @@ classdef PhasePlane < handle
             end
             % Held curves are of other values than those of the title.
             if ~isempty(findobj(ax, "-regexp", "Tag", "^pc-held-"))
-                note = "lighter: held curves";
+                note = "faded: held curves";
                 if app.HeldAt ~= ""
-                    note = "lighter: held at " + app.HeldAt;
+                    note = "faded: held at " + app.HeldAt;
                 end
                 ax.Title.String = [cellstr(ax.Title.String); cellstr(note)];
             end
@@ -2358,15 +2358,23 @@ classdef PhasePlane < handle
             end
             if app.HeldAt ~= "" || ~isempty(findobj(app.Axes, "-regexp", "Tag", "^pc-held-"))
                 if app.HeldAt == ""
-                    parts(end+1) = "lighter: held curves";
+                    parts(end+1) = "faded: held curves";
                 else
-                    parts(end+1) = "lighter: held at " + app.HeldAt;
+                    parts(end+1) = "faded: held at " + app.HeldAt;
                 end
             end
             if ~isempty(app.ManifoldRuns)
+                % Only the kinds that are drawn: a surface has no lines.
                 hex = @(c) sprintf("%02x%02x%02x", round(255 * c));
-                parts(end+1) = "<font color=""#" + hex(app.UnstableColor) + """>&#9644; unstable</font> " ...
-                    + "<font color=""#" + hex(app.StableColor) + """>&#9644; stable</font> manifold";
+                ahead = cellfun(@(r) r.TSpan(2) > r.TSpan(1), app.ManifoldRuns);
+                kinds = strings(1, 0);
+                if any(ahead)
+                    kinds(end+1) = "<font color=""#" + hex(app.UnstableColor) + """>&#9644; unstable</font>";
+                end
+                if any(~ahead)
+                    kinds(end+1) = "<font color=""#" + hex(app.StableColor) + """>&#9644; stable</font>";
+                end
+                parts(end+1) = strjoin(kinds, " ") + " manifold";
             end
             % A delay model has no search, and none runs while a variable off
             % the axes has no value; a point in Items is still marked.
@@ -6906,7 +6914,7 @@ classdef PhasePlane < handle
         % ---- Hold ----
 
         function holdCurves(app, on)
-            % Hold: a lighter copy of the runs, the nullclines and the
+            % Hold: a faded copy of the runs, the nullclines and the
             % equilibria that are shown stays (Tags pc-held-*), also when a
             % parameter changes; ON false takes the copies away.
             app.releaseHeld();
@@ -6933,11 +6941,11 @@ classdef PhasePlane < handle
             if app.HeldAt ~= ""
                 what = "the curves of " + app.HeldAt;
             end
-            app.setStatus("Holding " + what + " in a lighter color. Press Hold again (under More) to release them.");
+            app.setStatus("Holding " + what + " in a faded color. Press Hold again (under More) to release them.");
         end
 
         function holdOne(app, from)
-            % One lighter copy of the line FROM.
+            % One faded copy of the line FROM.
             x = from.XData;
             y = from.YData;
             z = from.ZData;
@@ -10484,7 +10492,7 @@ classdef PhasePlane < handle
             if app.View == "delay"
                 app.Ui.Hold.Tooltip = 'The plane draws no curves for a delay model.';
             else
-                app.Ui.Hold.Tooltip = 'Keep the curves shown now in a lighter color, to compare parameter values. Press again to release them.';
+                app.Ui.Hold.Tooltip = 'Keep the curves shown now in a faded color, to compare parameter values. Press again to release them.';
             end
         end
 
