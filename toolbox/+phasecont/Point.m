@@ -51,6 +51,14 @@ classdef Point < matlab.mixin.CustomDisplay
         Iterate (1,1) double = 1
     end
 
+    properties (SetAccess = immutable, Hidden, Transient)
+        % The names of the model and whether it is a map, kept so that the
+        % display reads the same after delete(model).
+        VariableNames (1,:) string = strings(1,0)
+        ParameterNames (1,:) string = strings(1,0)
+        OfMap (1,1) logical = false
+    end
+
     methods
         function obj = Point(options)
             arguments
@@ -73,6 +81,12 @@ classdef Point < matlab.mixin.CustomDisplay
             obj.Model = options.Model;
             obj.Record = options.Record;
             obj.Iterate = options.Iterate;
+            m = options.Model;
+            if ~isempty(m) && isvalid(m)
+                obj.VariableNames = m.Variables(:).';
+                obj.ParameterNames = m.Parameters(:).';
+                obj.OfMap = m.IsMap;
+            end
         end
 
         function s = get.Stable(obj)
@@ -219,8 +233,8 @@ classdef Point < matlab.mixin.CustomDisplay
         function [head, rows] = summary(obj)
             m = obj.Model;
             known = ~isempty(m) && isvalid(m);
-            vars = strings(1, 0);
-            pars = strings(1, 0);
+            vars = obj.VariableNames;
+            pars = obj.ParameterNames;
             if known
                 vars = m.Variables;
                 pars = m.Parameters;
@@ -260,7 +274,7 @@ classdef Point < matlab.mixin.CustomDisplay
             ev = obj.Eigenvalues;
             if ~isempty(ev)
                 what = "Eigenvalues";
-                if isfield(obj.Data, "ntst") || (known && m.IsMap)
+                if isfield(obj.Data, "ntst") || (known && m.IsMap) || (~known && obj.OfMap)
                     what = "Multipliers";
                 end
                 items = strings(1, numel(ev));
@@ -274,7 +288,9 @@ classdef Point < matlab.mixin.CustomDisplay
                 rows(end+1, :) = [what, phasecont.internal.shortList(items)];
             end
             stable = obj.Stable;
-            if ~isempty(stable)
+            % A NaN or infinite state is no point of the model: say nothing of it.
+            finite = all(isfinite(obj.U)) && all(isfinite(obj.P));
+            if ~isempty(stable) && finite
                 word = "no";
                 if stable
                     word = "yes";
@@ -287,7 +303,7 @@ classdef Point < matlab.mixin.CustomDisplay
             end
             % Type calls the engine once; a large model is left out so that
             % the display stays quick.
-            if obj.Label == "EP" && known && numel(u) <= 50 && obj.Iterate <= 20
+            if obj.Label == "EP" && known && finite && numel(u) <= 50 && obj.Iterate <= 20
                 type = obj.Type;
                 if ~isempty(type)
                     head = head + " (" + type + ")";

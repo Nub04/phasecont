@@ -139,9 +139,10 @@ classdef StudioHandRunTest < matlab.unittest.TestCase
             testCase.diagram(st);
             ax = testCase.diagramAxes(st);
             labels = findobj(ax, "Tag", "pc-diagram-label");
-            joined = labels(contains(string({labels.String}), ","));
+            % The fold and the Hopf point of a zero-Hopf point share a label.
+            joined = labels(string({labels.String}) == "LP H (ZH)");
             testCase.assertNumElements(joined, 1, "one joined label");
-            both = sort(split(string(joined.String), ", ")).';
+            both = ["H" "LP"];
             at = joined.UserData(1:2);
             first = r.clickDiagram(at(1), at(2));
             testCase.verifySubstring(st.Status, "click again");

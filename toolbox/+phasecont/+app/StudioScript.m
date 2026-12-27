@@ -89,7 +89,7 @@ classdef StudioScript
             if ~isempty(runner) && isvalid(runner)
                 source = runner.SourceFile;
             end
-            loaded = 0;
+            read = false;
             done = zeros(1, 0);
             for k = 1:numel(branches)
                 if isempty(calls{k})
@@ -98,14 +98,17 @@ classdef StudioScript
                         L(end+1, 1) = sprintf("%% Read it with phasecont.Session.load. branches{%d} stays empty here.", k); %#ok<AGROW>
                         continue
                     end
-                    % The loaded branches are the first of the diagram, in
-                    % the order of the file.
-                    if loaded == 0
+                    % Which branch of the file it is: one may have been deleted.
+                    loaded = find(cellfun(@(b) b == branches{k}, runner.LoadedList), 1);
+                    if isempty(loaded)
+                        continue
+                    end
+                    if ~read
                         L(end+1, 1) = "% It is read from that file, which has to be there unchanged."; %#ok<AGROW>
                         L(end+1, 1) = "session = phasecont.Session.load(" + val(source) + ");"; %#ok<AGROW>
                         L(end+1, 1) = "fromFile = session.Items(cellfun(@(c) isa(c, ""phasecont.Branch""), session.Items));"; %#ok<AGROW>
+                        read = true;
                     end
-                    loaded = loaded + 1;
                     L(end+1, 1) = sprintf("branches{%d} = fromFile{%d};", k, loaded); %#ok<AGROW>
                     filled(k) = true;
                     continue
@@ -127,14 +130,29 @@ classdef StudioScript
                     end
                 end
                 call = calls{k};
-                try
-                    start = phasecont.app.StudioScript.startText(call{2}, branches, emitted, filled);
-                catch err
-                    if err.identifier ~= "phasecont:app:scriptValue"
-                        rethrow(err);
+                if isa(call{2}, "phasecont.Trajectory")
+                    % A cycle run from a run of the plane: the script makes it
+                    % again, by the same call of simulate.
+                    tr = call{2};
+                    pv = cell2struct(num2cell(tr.P(:)), cellstr(m.Parameters(:)), 1);
+                    start = sprintf("lastRun%d", id);
+                    again = start + " = phasecont.simulate(m, " + val(tr.X0(:).') + ", " ...
+                        + val(tr.TSpan) + ", Params = " + val(pv) ...
+                        + phasecont.app.StudioScript.runOptions(tr, m, plane) + ");";
+                    if cancelled
+                        again = "% " + again;
                     end
-                    L(end+1, 1) = sprintf("%% Branch %d starts at a branch that has no call in this script, so its call is left out.", mine(1)); %#ok<AGROW>
-                    continue
+                    L(end+1, 1) = again; %#ok<AGROW>
+                else
+                    try
+                        start = phasecont.app.StudioScript.startText(call{2}, branches, emitted, filled);
+                    catch err
+                        if err.identifier ~= "phasecont:app:scriptValue"
+                            rethrow(err);
+                        end
+                        L(end+1, 1) = sprintf("%% Branch %d starts at a branch that has no call in this script, so its call is left out.", mine(1)); %#ok<AGROW>
+                        continue
+                    end
                 end
                 args = call(3:end);
                 text = "phasecont.continuation(m, " + start;
@@ -142,12 +160,20 @@ classdef StudioScript
                     text = text + ", " + string(args{a}) + " = " + val(args{a+1});
                 end
                 text = text + ")";
-                if numel(mine) == 1
+                % Which branch of its run each one is: the button Diagram keeps
+                % the second one alone, the branch that a run switched to.
+                nth = 1:numel(mine);
+                for i = 1:numel(mine)
+                    if ~isnan(branches{mine(i)}.RunBranch)
+                        nth(i) = branches{mine(i)}.RunBranch;
+                    end
+                end
+                if isequal(nth, 1) && ~any(strcmpi(args(1:2:end), "Switch"))
                     code = string(sprintf("branches{%d} = %s;", mine, text));
                 else
                     code = string(sprintf("run%d = %s;", id, text));
                     for i = 1:numel(mine)
-                        code(end+1) = string(sprintf("branches{%d} = run%d(%d);", mine(i), id, i)); %#ok<AGROW>
+                        code(end+1) = string(sprintf("branches{%d} = run%d(%d);", mine(i), id, nth(i))); %#ok<AGROW>
                     end
                 end
                 if cancelled

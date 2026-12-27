@@ -51,7 +51,7 @@ classdef EaseDisplayTest < matlab.unittest.TestCase
                 testCase.verifySubstring(out, word);
             end
             delete(m);
-            testCase.verifySubstring(testCase.shown(p), "u1 = 1");
+            testCase.verifySubstring(testCase.shown(p), "x = 1");
         end
 
         function aBranchShowsRangeSpecialsAndStop(testCase)

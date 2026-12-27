@@ -282,11 +282,16 @@ classdef LatexStudio < handle
             % of the diagram (the Run panel of the window). Var is the
             % variable of an EP or LC branch; it defaults to the y axis of
             % the diagram, and a diagram that shows the norm needs Var. A
-            % curve takes no Var. The Digits field must hold a number.
+            % curve takes no Var. The Digits field must hold a number. K = -1
+            % draws every branch that goes into one figure with the last one.
             arguments
                 app (1,1) phasecont.app.LatexStudio
                 k (1,1) double {mustBeInteger}
                 options.Var = []
+            end
+            if k == -1
+                app.insertAllFigure(options.Var);
+                return
             end
             br = app.diagramBranch(k);
             var = phasecont.app.LatexStudio.varFor(app.Studio, br, options.Var);
@@ -295,11 +300,16 @@ classdef LatexStudio < handle
 
         function insertDiagramTable(app, k)
             % INSERTDIAGRAMTABLE(APP, K) adds the table of special points of
-            % branch K of the diagram. A branch without special points raises
-            % phasecont:latex:emptyTable.
+            % branch K of the diagram (K = -1: a table for each branch of
+            % the figure of all branches). A branch without special points
+            % raises phasecont:latex:emptyTable.
             arguments
                 app (1,1) phasecont.app.LatexStudio
                 k (1,1) double {mustBeInteger}
+            end
+            if k == -1
+                app.insertAllTables();
+                return
             end
             br = app.diagramBranch(k);
             % Without Digits, insertTable says that first.
@@ -351,6 +361,12 @@ classdef LatexStudio < handle
                         items{j} = sprintf('%d: %s in %s, %d %s', j, b.Type, ...
                             char(strjoin(b.Free, ", ")), size(b.Alpha, 1), word);
                         data{j} = j;
+                    end
+                    in = phasecont.internal.branchesOfOneFigure(list, numel(list));
+                    if numel(in) > 1
+                        items{end+1} = sprintf('All branches of %s (%d)', ...
+                            char(strjoin(list{end}.Free, ", ")), numel(in)); %#ok<AGROW>
+                        data{end+1} = -1; %#ok<AGROW>
                     end
                 end
             end
@@ -621,6 +637,13 @@ classdef LatexStudio < handle
             lines = [lines(1:at-1); add; lines(at:end)];
         end
 
+        function tex = tableHead(br, k)
+            % The line above the table of branch K when a document holds
+            % the tables of several branches.
+            tex = sprintf("\\noindent Special points of branch %d (%s in %s).\\par", ...
+                k, br.Type, strjoin(replace(br.Free, "_", "\_"), ", "));
+        end
+
         function var = varFor(st, br, override)
             % The Var of figureFromBranch for branch BR: none for a curve,
             % OVERRIDE when given, else the y variable of the diagram. A
@@ -639,7 +662,8 @@ classdef LatexStudio < handle
             end
             if ~any(y == st.Model.Variables)
                 error("phasecont:app:badOption", ...
-                    "The diagram shows ""%s"", which is not a variable. Choose a variable on its y axis or give Var.", y);
+                    "The diagram shows ""%s"", which is not a variable. Choose a variable on its y axis (%s) or give Var.", ...
+                    y, strjoin(st.Model.Variables, ", "));
             end
             var = y;
         end
@@ -786,6 +810,56 @@ classdef LatexStudio < handle
                 end
                 drawnow
             end
+        end
+
+        function [list, in] = allBranches(app)
+            % The branches that go into one figure with the last one.
+            list = {};
+            st = app.Studio;
+            if ~isempty(st) && isvalid(st) && ~isempty(st.Runner) && isvalid(st.Runner)
+                list = st.Runner.Branches;
+            end
+            if isempty(list)
+                error("phasecont:app:noBranch", "There is no branch in the diagram. Run one, then click Refresh.");
+            end
+            in = phasecont.internal.branchesOfOneFigure(list, numel(list));
+        end
+
+        function insertAllFigure(app, over)
+            [list, in] = app.allBranches();
+            figs = cell(1, numel(in));
+            for j = 1:numel(in)
+                br = list{in(j)};
+                figs{j} = phasecont.latex.figureFromBranch(br, ...
+                    Var = phasecont.app.LatexStudio.varFor(app.Studio, br, over));
+            end
+            r = phasecont.latex.pgfplots( ...
+                phasecont.internal.joinFigures(figs, in, list(in)), Digits = app.digitsValue());
+            app.insertText(r.Tex);
+            app.setStatus(sprintf("Inserted a figure of %d branches.", numel(in)));
+        end
+
+        function insertAllTables(app)
+            [list, in] = app.allBranches();
+            digits = app.digitsValue();
+            n = 0;
+            for j = 1:numel(in)
+                br = list{in(j)};
+                if ~isempty(br.Specials) || isnan(digits)
+                    r = phasecont.latex.specialTable(br, Digits = digits);
+                    app.insertText(phasecont.app.LatexStudio.tableHead(br, in(j)));
+                    app.insertText(r.Tex);
+                    n = n + 1;
+                end
+            end
+            if n == 0
+                error("phasecont:latex:emptyTable", "No branch has special points to list.");
+            end
+            said = "Inserted a table.";
+            if n > 1
+                said = sprintf("Inserted %d tables.", n);
+            end
+            app.setStatus(said);
         end
 
         function br = diagramBranch(app, k)

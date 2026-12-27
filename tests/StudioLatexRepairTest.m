@@ -102,7 +102,7 @@ classdef StudioLatexRepairTest < matlab.unittest.TestCase
             st.exportLatexTo(string(fullfile(testCase.Temp, "two.tex")));
             testCase.verifySubstring(st.Status, "Exported ");
             testCase.verifyTrue(endsWith(st.Status, ...
-                " The figure is branch 2 of 2 of the diagram."), st.Status);
+                " The figure holds 2 of the 2 branches of the diagram (1, 2)."), st.Status);
         end
         function aMissingInputFileIsNamed(testCase)
             log = ["! LaTeX Error: File `part.tex' not found."; ""; ...

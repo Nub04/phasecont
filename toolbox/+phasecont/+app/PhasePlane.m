@@ -395,6 +395,8 @@ classdef PhasePlane < handle
         % The Time tab (a phasecont.app.TimeView) and the slider rows (a
         % phasecont.app.SliderStrip).
         Times = []
+        % What the Fit tab found against t, for the Time tab (setFitSeries).
+        FitSeries = []
         Sliders = []
         % The trajectories of the last Run from the start values, which a
         % drag of an initial value computes again.
@@ -1329,6 +1331,13 @@ classdef PhasePlane < handle
             end
             if ~isempty(fieldnames(run))
                 settings.run = run;
+            end
+            if ~isempty(app.Studio) && isvalid(app.Studio) && ~isempty(app.Studio.Ensembler) ...
+                    && isvalid(app.Studio.Ensembler)
+                boxes = app.Studio.Ensembler.fieldsToSave();
+                if ~isempty(fieldnames(boxes))
+                    settings.ensemble = boxes;
+                end
             end
             % One write: the file never holds the runs without the settings.
             s.saveWithApp(file, settings);
@@ -2865,6 +2874,13 @@ classdef PhasePlane < handle
             % The boxes of the Run tab that the session file F (from
             % readApp, or empty) keeps under run. Without the key they stay
             % as a new model has them.
+            if isfield(f, "ensemble") && ~isempty(app.Studio) && isvalid(app.Studio) ...
+                    && ~isempty(app.Studio.Ensembler) && isvalid(app.Studio.Ensembler)
+                note = app.Studio.Ensembler.loadFields(f.ensemble);
+                if note ~= ""
+                    app.setStatus(app.Status + " " + note);
+                end
+            end
             if ~isfield(f, "run") || isempty(app.Studio) || ~isvalid(app.Studio) ...
                     || isempty(app.Studio.Runner) || ~isvalid(app.Studio.Runner)
                 return
@@ -6108,6 +6124,53 @@ classdef PhasePlane < handle
         % The calls below are for the controls of the window and the classes
         % of the app; scripts use the methods above.
 
+        function setFitSeries(app, s)
+            % The fitted curve and the data of the Fit tab against t, for
+            % the Time tab; [] removes them.
+            app.FitSeries = s;
+            if ~isempty(app.Times) && isvalid(app.Times)
+                app.Times.fitChanged();
+            end
+        end
+
+        function s = fitSeries(app)
+            s = app.FitSeries;
+        end
+
+        function E = stableEquilibria(app)
+            % The states of the stable equilibria (fixed points of a map)
+            % of the Points list and of those found by a click, one per
+            % column, each once; for the Basins of the Ensemble tab.
+            clicked = app.Items(cellfun(@(c) isa(c, "phasecont.Point"), app.Items));
+            pts = [num2cell(app.AutoEquilibria(:)); clicked(:)];
+            E = zeros(numel(app.Model.Variables), 0);
+            for k = 1:numel(pts)
+                u = pts{k}.U(:);
+                if isequal(app.stableOf(pts{k}), true) ...
+                        && ~any(all(abs(E - u) <= 1e-6 * max(1, abs(u)), 1))
+                    E(:, end + 1) = u; %#ok<AGROW>
+                end
+            end
+        end
+
+        function exportRunNumbers(app, varargin)
+            % The button Export numbers of the Time tab: every run of the
+            % plane, or what phasecont.internal.exportNumbers is told.
+            try
+                runs = app.Items(cellfun(@(c) isa(c, "phasecont.Trajectory"), app.Items));
+                if isempty(runs)
+                    error("phasecont:app:badOption", "There is no run yet: click in the plot of the plane first.");
+                end
+                parts = cellfun(@toTable, runs, UniformOutput = false);
+                said = phasecont.internal.exportNumbers(app.Studio, parts, "run", varargin{:});
+                if said ~= ""
+                    app.setStatus(said);
+                end
+            catch err
+                app.setStatus(string(err.message));
+            end
+        end
+
         function fig = plainCopy(app)
             % The pop-out of the plane as a figure that stays when the
             % window closes (phasecont.phasePortrait).
@@ -7020,8 +7083,9 @@ classdef PhasePlane < handle
             % diagramFrom(APP, NAME, [FROM TO]) follows an equilibrium in
             % parameter NAME, first one way and then the other, through the
             % Run panel and shows the diagram (the button Diagram of a
-            % slider row). The equilibrium is the one picked in the Points
-            % list, or the only one there.
+            % slider row). It starts from the equilibrium picked in the Points
+            % list; with none picked it follows all of them and the branches
+            % from the branch points it finds (RunPanel.follow).
             app.requireStudioIdle();
             why = app.noDiagram();
             if why ~= ""
@@ -7059,8 +7123,6 @@ classdef PhasePlane < handle
             elseif isempty(pt) && isempty(app.AutoEquilibria)
                 text = "There is no " + one + " in the window to start the diagram from. " ...
                     + "Press Fit or widen the window, then press Diagram.";
-            elseif isempty(pt)
-                text = "Pick the " + one + " to start from in the Points list, then press Diagram.";
             elseif value < bounds(1) || value > bounds(2)
                 text = sprintf("%s = %.6g is outside the range from %.6g to %.6g. Widen the range, then press Diagram.", ...
                     name, value, bounds);
@@ -7071,7 +7133,11 @@ classdef PhasePlane < handle
                 return
             end
             app.Studio.show("Diagram");
-            app.Studio.Runner.follow(pt, name, bounds);
+            all = isempty(app.SelectedPoint);
+            if isempty(pt)
+                pt = app.AutoEquilibria;
+            end
+            app.Studio.Runner.follow(pt, name, bounds, all);
         end
 
         function editT(app, value)
@@ -7545,6 +7611,26 @@ classdef PhasePlane < handle
             app.endPan();
             if ~isempty(ax)
                 app.startPan(ax);
+            end
+        end
+
+        function tiny = roundingOf(app, name)
+            % The rounding level of the variable NAME (roundingLevel), and
+            % for a name that is no variable, as "norm", the largest one.
+            tiny = app.roundingLevel();
+            k = find(app.Model.Variables == name, 1);
+            if isempty(k)
+                tiny = max(tiny);
+            else
+                tiny = tiny(k);
+            end
+        end
+
+        function restartPan(app, ax)
+            % A move of AX that is under way goes on from the limits that AX
+            % has now and from the pointer of now.
+            if ~isempty(app.Pan) && isequal(app.Pan.Axes, ax)
+                app.panAxes(ax);
             end
         end
 

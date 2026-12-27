@@ -633,11 +633,13 @@ classdef StudioSliderTest < matlab.unittest.TestCase
             testCase.type(st, "pc-slider-to-1", 1);
             p.setWindow([-2 2 -1 1]);
             testCase.verifyNumElements(p.AutoEquilibria, 2);
-            % Two equilibria and no pick: nothing runs.
+            % Two equilibria and no pick: one press follows the branch of
+            % both, which goes through the fold, once.
             testCase.push(st, "pc-slider-diagram-1");
-            testCase.verifyFalse(st.Busy);
-            testCase.verifyEmpty(st.Runner.Branches);
-            testCase.verifySubstring(p.Status, "Pick");
+            testCase.assertTrue(st.Runner.waitRun(60));
+            testCase.verifyNumElements(st.Runner.Branches, 2);
+            testCase.verifySubstring(st.Status, "1 equilibrium found on a branch already drawn");
+            % A press from a picked one replaces that diagram.
             p.selectPoint(find([p.AutoEquilibria.U] < 0));
             testCase.push(st, "pc-slider-diagram-1");
             r = st.Runner;

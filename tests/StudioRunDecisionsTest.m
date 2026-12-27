@@ -288,7 +288,8 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             now = testCase.one(st, "pc-diagram-now");
             testCase.verifyEqual(now.YData, 0.25);
             testCase.verifySameHandle(now.Parent.Children(end), now);
-            testCase.verifyEqual(string(testCase.one(st, "pc-diagram-key").Text), "");
+            key = string(testCase.one(st, "pc-diagram-key").Text);
+            testCase.verifyEqual(key, "solid: LP; dashed: H; rings: special points; pink: values now");
         end
 
         function bothPointsOfATwoCycleAreDrawn(testCase)
