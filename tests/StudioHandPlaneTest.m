@@ -440,5 +440,29 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "no direction field"), st.Status);
             testCase.verifySubstring(st.Status, "The Time tab draws the slope field");
         end
+
+        % ---- another model after a cycle branch ----
+
+        function anotherModelOpensAfterACycleBranch(testCase)
+            st = phasecont.app.Studio(Visible = "off");
+            testCase.addTeardown(@() delete(st));
+            st.Confirm = @(~, ~) true;
+            % FitzHugh-Nagumo, then a cycle branch from its Hopf point.
+            st.openExample(8);
+            testCase.push(st, "pc-slider-diagram-1");
+            r = st.Runner;
+            testCase.assertTrue(r.waitRun(300), "the diagram did not stop");
+            [b, j] = testCase.hopfOf(r);
+            r.pickSpecial(b, j);
+            r.setSteps(20);
+            r.start();
+            testCase.assertTrue(r.waitRun(300), "the cycle branch did not stop");
+            testCase.settle(st);
+            st.openExample(4);
+            testCase.settle(st);
+            testCase.verifyFalse(contains(st.Status, "ItemsData"), st.Status);
+            testCase.verifyNotEmpty(findobj(st.Figure, "Tag", "pc-run-initial"));
+            testCase.verifyEqual(string(st.Model.Variables(:)), ["theta"; "omega"]);
+        end
     end
 end
