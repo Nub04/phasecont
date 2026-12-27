@@ -251,5 +251,22 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             testCase.verifyFalse(app.EquilibriaOn);
             testCase.verifyEmpty(app.AutoEquilibria);
         end
+
+        % ---- the pitchfork example ----
+
+        function thePitchforkExampleShowsBothSides(testCase)
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+            st.openExample(2);
+            testCase.assertEqual(st.Model.ParameterValues, -1);
+            testCase.verifyEqual(testCase.one(st, "pc-slider-from-1").Value, -2);
+            testCase.verifyEqual(testCase.one(st, "pc-slider-to-1").Value, 1);
+            testCase.push(st, "pc-slider-diagram-1");
+            testCase.settle(st);
+            alpha = cellfun(@(b) reshape(b.Alpha(:, 1), [], 1), st.Runner.Branches, UniformOutput = false);
+            alpha = vertcat(alpha{:});
+            testCase.verifyLessThan(min(alpha), -1.5, st.Status);
+            testCase.verifyGreaterThan(max(alpha), 0.9, st.Status);
+        end
     end
 end
