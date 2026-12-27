@@ -2826,7 +2826,9 @@ classdef RunPanel < handle
                 end
                 step = br.U(i + 1, :).' - br.U(i, :).';
                 x = br.U(i, :).' + d(i) / (d(i) - d(i + 1)) * step;
-                if norm(x - u0) > norm(step) && ~obj.sameState(x, u0)
+                % The chord between two rows misses the curve by less than
+                % their distance in the state and the parameter together.
+                if norm(x - u0) > norm([step; d(i + 1) - d(i)]) && ~obj.sameState(x, u0)
                     continue
                 end
                 try
