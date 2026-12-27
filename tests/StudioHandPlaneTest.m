@@ -164,5 +164,46 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             testCase.verifyFalse(any(words == "unstable"), strjoin(words, ", "));
             testCase.verifyEqual(words, "zero eigenvalue");
         end
+
+        % ---- a pick stays when another point leaves ----
+
+        function pickAndManifoldsStayWhenAnotherPointLeaves(testCase)
+            [st, p] = testCase.open("par b=1" + newline + "x'=x*(b-x)" + newline ...
+                + "y'=-y" + newline + "init x=0.5,y=1" + newline ...
+                + "@ xlo=-1,xhi=2,ylo=-1,yhi=1" + newline + "done" + newline);
+            p.setWindow([-1 2 -1 1]);
+            testCase.assertNumElements(p.AutoEquilibria, 2);
+            u = [p.AutoEquilibria.U];
+            p.selectPoint(find(abs(u(1, :)) < 1e-6, 1));
+            tbl = testCase.one(st, "pc-auto-table");
+            name = string(tbl.RowName{p.SelectedIndex});
+            testCase.push(st, "pc-btn-manifolds");
+            testCase.assertNumElements(findobj(p.Axes, "Tag", "pc-manifold"), 4);
+            p.editParameter("b", 4);
+            testCase.assertNumElements(p.AutoEquilibria, 1);
+            testCase.verifyEqual(p.SelectedIndex, 1, p.Status);
+            testCase.verifyEqual(string(tbl.RowName{1}), name);
+            testCase.verifySubstring(p.Status, name + " stays picked.");
+            testCase.verifyNumElements(findobj(p.Axes, "Tag", "pc-manifold"), 4);
+            testCase.verifyFalse(contains(p.Status, "removed"), p.Status);
+            % Back again: the list grows, and both stay.
+            p.editParameter("b", 1);
+            testCase.assertNumElements(p.AutoEquilibria, 2);
+            testCase.verifyGreaterThan(p.SelectedIndex, 0, p.Status);
+            testCase.verifyNumElements(findobj(p.Axes, "Tag", "pc-manifold"), 4);
+        end
+
+        function aPickOfAPointThatVanishesGoesToNoNeighbor(testCase)
+            [~, p] = testCase.open("par a=1" + newline + "x'=a*x-x^3" + newline + "y'=-y" ...
+                + newline + "@ xlo=-2,xhi=2,ylo=-1,yhi=1" + newline + "done" + newline);
+            p.setWindow([-2 2 -1 1]);
+            testCase.assertNumElements(p.AutoEquilibria, 3);
+            u = [p.AutoEquilibria.U];
+            p.selectPoint(find(u(1, :) > 0.5, 1));
+            p.editParameter("a", -1);
+            testCase.assertNumElements(p.AutoEquilibria, 1);
+            testCase.verifyEqual(p.SelectedIndex, 0, p.Status);
+            testCase.verifySubstring(p.Status, "is no longer picked.");
+        end
     end
 end

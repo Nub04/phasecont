@@ -7175,11 +7175,13 @@ classdef PhasePlane < handle
             app.ManifoldRuns = cell(1, 0);
         end
 
-        function lost = followSaddles(app, old)
+        function lost = followSaddles(app, old, names)
             % After a parameter moved: each noted saddle goes to the same
-            % point of the new list (samePoint, from the list OLD). LOST
-            % counts those with none; they are forgotten.
+            % point of the new list (samePoint, from the list OLD), which
+            % must have the name it had there, NAMES. LOST counts those
+            % with none; they are forgotten.
             lost = 0;
+            now = app.pointNames(numel(app.AutoEquilibria));
             keep = false(1, size(app.Saddles, 2));
             for k = 1:size(app.Saddles, 2)
                 at = 0;
@@ -7190,7 +7192,7 @@ classdef PhasePlane < handle
                 end
                 if at > 0
                     j = app.samePoint(old, at, app.AutoEquilibria);
-                    if j > 0 && app.noManifolds(app.AutoEquilibria(j)) == ""
+                    if j > 0 && now(j) == names(at) && app.noManifolds(app.AutoEquilibria(j)) == ""
                         app.Saddles(:, k) = app.AutoEquilibria(j).U(:);
                         keep(k) = true;
                     end
@@ -8051,6 +8053,7 @@ classdef PhasePlane < handle
             free = onCleanup(@() app.unhold());
             pick = app.pickState();
             listed = app.AutoEquilibria;
+            listedNames = app.pointNames(numel(listed));
             % The manifolds come back when the knob is let go.
             if ~isempty(app.ManifoldRuns)
                 app.dropManifoldRuns();
@@ -8064,7 +8067,7 @@ classdef PhasePlane < handle
             app.setStatus(sprintf("%s = %.6g.", name, value) + app.tellPanels("drag"));
             app.updateEquilibria(false);
             app.restorePick(pick);
-            app.LostSaddles = app.LostSaddles + app.followSaddles(listed);
+            app.LostSaddles = app.LostSaddles + app.followSaddles(listed, listedNames);
             app.checkOrbits(true);
             res = app.rerunItems(false, app.DragBudget);
             if res.Stale
@@ -8676,6 +8679,7 @@ classdef PhasePlane < handle
             app.DragFrom = [];
             pick = app.pickState();
             listed = app.AutoEquilibria;
+            listedNames = app.pointNames(numel(listed));
             app.dropManifoldRuns();
             app.Params(idx) = double(values(:));
             app.Moved = [];
@@ -8685,7 +8689,7 @@ classdef PhasePlane < handle
             app.setStatus(msg + app.tellPanels("params"));
             app.updateEquilibria(false);
             app.restorePick(pick);
-            lost = app.LostSaddles + app.followSaddles(listed);
+            lost = app.LostSaddles + app.followSaddles(listed, listedNames);
             app.LostSaddles = 0;
             after = app.pointCount();
             app.checkOrbits(false);
@@ -9123,6 +9127,7 @@ classdef PhasePlane < handle
             manifolds = app.ManifoldRuns;
             saddles = app.Saddles;
             listed = app.AutoEquilibria;
+            listedNames = app.pointNames(numel(listed));
             % moveTo finds no run to remove, and so says nothing of one.
             app.Items = items(~cellfun(@(c) isa(c, "phasecont.Trajectory") ...
                 || isa(c, "phasecont.Point"), items));
@@ -9141,7 +9146,7 @@ classdef PhasePlane < handle
                 % The manifolds belong to the values they were made with:
                 % computeAgain draws them again at the saddle of the new ones.
                 app.Items = items(~cellfun(@(c) holds(manifolds, c), items));
-                app.LostSaddles = app.LostSaddles + app.followSaddles(listed);
+                app.LostSaddles = app.LostSaddles + app.followSaddles(listed, listedNames);
             else
                 % Nothing to compute: runs that are being computed, with
                 % these values, go on (rerunItems).
@@ -10648,11 +10653,12 @@ classdef PhasePlane < handle
 
         function j = samePoint(app, old, k, new)
             % The place in the list NEW of the point K of the list OLD, or 0.
-            % The lists must be as long as each other, and each of the two
-            % points must be the nearest of the other one, with a plotted
-            % variable measured in its axis and another one in its size.
+            % Each of the two points must be the nearest of the other one,
+            % with a plotted variable measured in its axis and another one
+            % in its size. The lists need not be as long as each other: the
+            % callers also ask that the name of the point is the same.
             j = 0;
-            if numel(new) ~= numel(old) || isempty(new)
+            if isempty(new)
                 return
             end
             A = reshape([old.U], [], numel(old));
