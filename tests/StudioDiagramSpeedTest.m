@@ -164,6 +164,13 @@ classdef StudioDiagramSpeedTest < matlab.unittest.TestCase
                     seen(end+1, :) = [numel(r.Branches), numel(unique(string(arrayfun( ...
                         @(h) mat2str(h.Color), lines, "UniformOutput", false))))]; %#ok<AGROW>
                     testCase.assertNotEmpty(rings);
+                    % A place has one label while the press goes, too.
+                    labels = findobj(ax, "Tag", "pc-diagram-label");
+                    at = cell2mat(arrayfun(@(h) h.UserData(1:2), labels, ...
+                        "UniformOutput", false));
+                    testCase.assertLessThanOrEqual(numel(labels), ...
+                        size(unique(round(at, 6), "rows"), 1), ...
+                        strjoin(string(get(labels, "String")), " | "));
                 end
             end
             % The colors drawn grow with the branches that have ended.

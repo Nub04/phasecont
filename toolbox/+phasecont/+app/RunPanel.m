@@ -4537,6 +4537,10 @@ classdef RunPanel < handle
             end
             obj.drawSeedMark();
             obj.padLimits();
+            % Labels at one place are written once, joined, while the press
+            % goes too; the redraw at its end gives them their places.
+            [sx, sy] = obj.pixelScale();
+            oneLabelAPlace(flipud(findobj(ax, "Tag", "pc-diagram-label")), sx, sy);
             obj.markNow();
             obj.showKey();
         end
