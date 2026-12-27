@@ -52,7 +52,8 @@ const SWEEPS: usize = 100_000;
 /// orthogonal steps keep a factor to eps of its norm, so a state in small units would take
 /// the digits of the others. D balances the matrix of the largest modulus of each entry over
 /// the factors, and is applied only where its exponents, 0 counted among them, lie
-/// [`UNBALANCED`] or more apart. The product has the same eigenvalues.
+/// [`UNBALANCED`] or more apart and no entry leaves the range. The product has the same
+/// eigenvalues.
 fn balance(a: &mut [f64], n: usize) {
     if n == 0 {
         return;
@@ -63,10 +64,16 @@ fn balance(a: &mut [f64], n: usize) {
             *m = m.max(v.abs());
         }
     }
-    let d = scale_exponents(&mut largest, n);
+    let d = scale_exponents(&mut largest.clone(), n);
     let low = d.iter().copied().fold(0, i32::min);
     let high = d.iter().copied().fold(0, i32::max);
-    if high - low >= UNBALANCED {
+    if high - low < UNBALANCED {
+        return;
+    }
+    // An entry that a step takes to 0 is out of the later sums, so the scales can take the
+    // entry itself past the largest number.
+    apply_scales(&mut largest, n, &d);
+    if largest.iter().all(|v| v.is_finite()) {
         apply_scales(a, n, &d);
     }
 }
@@ -965,6 +972,21 @@ mod tests {
         let (one, two) = (f64::from_bits(1), f64::from_bits(2));
         let a = [0.0, two, one, 0.0];
         assert_eq!(balanced(&a, 2), a);
+        // The steps take the entry in row 1 of column 4 to 0 on the way, and the scales they
+        // end at would bring it to 2^1050.
+        let mut a = [0.0; 25];
+        for (row, column, e) in [
+            (3, 1, -850),
+            (4, 2, 900),
+            (1, 3, 100),
+            (2, 3, 950),
+            (0, 4, 600),
+            (1, 4, -650),
+            (2, 4, -800),
+        ] {
+            a[column * 5 + row] = times_pow2(1.0, e);
+        }
+        assert_eq!(balanced(&a, 5), a);
         // Entries near the two ends of the range come together.
         let a = [0.0, 1e300, 1e-300, 0.0];
         let b = balanced(&a, 2);
