@@ -1622,7 +1622,10 @@ classdef RunPanel < handle
                 return
             end
             obj.InTick = true;
-            tickStart = tic;
+            % However this step ends, the next one must not take it for one
+            % that is still going.
+            t0 = tic;
+            left = onCleanup(@() obj.leaveTick(t0));
             try
                 st = obj.Current.poll();
                 obj.Progress = st.Points;
@@ -1635,16 +1638,19 @@ classdef RunPanel < handle
                 end
             catch err
                 if isvalid(obj)
-                    obj.failRun(err);
+                    try
+                        obj.failRun(err);
+                    catch
+                        % What failed once failed again while it was handled.
+                        obj.abandonRun(err);
+                    end
                 end
             end
-            if isvalid(obj)
-                dt = toc(tickStart);
-                obj.TickCount = obj.TickCount + 1;
-                obj.TickMost = max(obj.TickMost, dt);
-                obj.TickLog(end+1) = dt;
-                obj.InTick = false;
-            end
+        end
+
+        function tf = inTick(obj)
+            % Whether a step of the timer is going.
+            tf = obj.InTick;
         end
     end
 
@@ -3865,6 +3871,58 @@ classdef RunPanel < handle
             end
             obj.Reach = [];
             obj.Before = [];
+        end
+
+        function leaveTick(obj, t0)
+            % The end of a step of the timer that began at T0.
+            if isvalid(obj)
+                dt = toc(t0);
+                obj.TickCount = obj.TickCount + 1;
+                obj.TickMost = max(obj.TickMost, dt);
+                obj.TickLog(end+1) = dt;
+                obj.InTick = false;
+            end
+        end
+
+        function abandonRun(obj, err)
+            % End the run and the press of Diagram after a failure that could
+            % not be handled: the branches drawn so far stay. Each step is
+            % tried by itself, as what failed may fail again.
+            try
+                obj.stopTimer();
+                run = obj.Current;
+                obj.Current = [];
+                if ~isempty(run) && isvalid(run)
+                    delete(run);
+                end
+                delete(obj.Live(isgraphics(obj.Live)));
+            catch
+            end
+            obj.Current = [];
+            obj.Live = gobjects(0, 1);
+            obj.Busy = false;
+            obj.Queue = [];
+            obj.Earlier = "";
+            obj.Took = "";
+            obj.Reach = [];
+            obj.Before = [];
+            text = "The run failed: " + phasecont.app.RunPanel.plainError(err, true, obj.Type);
+            if ~isempty(obj.Pressing)
+                obj.LastPress = struct("Free", obj.Pressing.Free, ...
+                    "Runs", [obj.Pressing.Old, obj.Pressing.Runs], "Used", false);
+                obj.Pressing = [];
+                text = text + " Diagram stopped. The branches drawn so far stay: " ...
+                    + "press Diagram again.";
+            end
+            steps = {@() obj.Studio.setBusy(false), @() obj.refreshViews(), ...
+                @() obj.refreshControls(), @() obj.drawAll(), ...
+                @() obj.Studio.diagramChanged(), @() obj.setStatus(text)};
+            for k = 1:numel(steps)
+                try
+                    steps{k}();
+                catch
+                end
+            end
         end
 
         function viewBack(obj)
