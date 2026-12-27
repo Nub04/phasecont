@@ -395,6 +395,8 @@ classdef PhasePlane < handle
         % The Time tab (a phasecont.app.TimeView) and the slider rows (a
         % phasecont.app.SliderStrip).
         Times = []
+        % What the Fit tab found against t, for the Time tab (setFitSeries).
+        FitSeries = []
         Sliders = []
         % The trajectories of the last Run from the start values, which a
         % drag of an initial value computes again.
@@ -6121,6 +6123,19 @@ classdef PhasePlane < handle
     methods (Hidden)
         % The calls below are for the controls of the window and the classes
         % of the app; scripts use the methods above.
+
+        function setFitSeries(app, s)
+            % The fitted curve and the data of the Fit tab against t, for
+            % the Time tab; [] removes them.
+            app.FitSeries = s;
+            if ~isempty(app.Times) && isvalid(app.Times)
+                app.Times.fitChanged();
+            end
+        end
+
+        function s = fitSeries(app)
+            s = app.FitSeries;
+        end
 
         function exportRunNumbers(app, varargin)
             % The button Export numbers of the Time tab: every run of the

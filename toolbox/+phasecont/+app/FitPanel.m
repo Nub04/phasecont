@@ -94,6 +94,8 @@ classdef FitPanel < handle
         Flags (1,1) uint8 = 1
         % The states along the fitted trajectory, n-by-k, for the line.
         Path (:,:) double = zeros(0, 0)
+        % The times of the columns of Path, for the Time tab.
+        PathT (1,:) double = zeros(1, 0)
     end
 
     properties (Constant, Access = private)
@@ -207,7 +209,7 @@ classdef FitPanel < handle
                 said = replace(said, "after 1 iterations", "after 1 iteration");
             end
             obj.setStatus(said ...
-                + obj.apartText() + obj.shortText() + obj.lineText() + obj.outsideText() + note);
+                + obj.apartText() + obj.shortText() + obj.lineText() + obj.outsideText() + obj.timeText() + note);
         end
 
         function clearOverlay(obj)
@@ -605,6 +607,7 @@ classdef FitPanel < handle
             obj.Overlay = [e.X0, reshape(e.States, numel(m.Variables), [])];
             % The data states stand in for the line until it is computed.
             obj.Path = obj.Overlay;
+            obj.PathT = [t0; t(:)].';
             % The line between those states, at many more times. MaxSteps
             % counts the extra ones too.
             span = [t0; t(:)];
@@ -621,6 +624,7 @@ classdef FitPanel < handle
             d = phasecont.ensemble(m, x0(:), r.P, T, "Precision", "double", ...
                 "Backend", "cpu", opts{:});
             obj.Path = [d.X0, reshape(d.States, numel(m.Variables), [])];
+            obj.PathT = T;
             clear restore restoreSteps
         end
 
@@ -734,6 +738,18 @@ classdef FitPanel < handle
             end
         end
 
+        function text = timeText(obj)
+            % A sentence when the plane cannot show the data against t.
+            text = "";
+            plane = obj.Studio.Plane;
+            if isempty(plane) || ~isvalid(plane) || isempty(plane.Axes) || ~isgraphics(plane.Axes)
+                return
+            end
+            if numel(obj.Model.Variables) == 1 || isempty(findobj(plane.Axes, "Tag", "pc-fit-data"))
+                text = " See the Time tab for the data against t.";
+            end
+        end
+
         function fillTable(obj)
             obj.Ui.Apply.Enable = matlab.lang.OnOffSwitchState(~isempty(obj.Result));
             r = obj.Result;
@@ -785,6 +801,9 @@ classdef FitPanel < handle
                     Color = [0.30 0.30 0.30], Tag = "pc-fit-data", ...
                     PickableParts = "none", HitTest = "off");
             end
+            % The same against t, in the Time tab of the plane.
+            plane.setFitSeries(struct("Observe", obs, "T", obj.PathT, "X", obj.Path, ...
+                "DataT", obj.Data(:, 1), "Y", obj.Data(:, 2:end)));
         end
 
         function removeMarks(~, st)
@@ -795,6 +814,7 @@ classdef FitPanel < handle
             if ~isempty(ax) && isgraphics(ax)
                 delete(findobj(ax, "-regexp", "Tag", "^pc-fit-"));
             end
+            st.Plane.setFitSeries([]);
         end
 
         function setStatus(obj, text)

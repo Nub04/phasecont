@@ -10,7 +10,8 @@ classdef TimeView < handle
     % Graphics tags: pc-time-axes, pc-time-vars (the list), pc-time-series
     % (one line per trajectory and variable, with the variable name in
     % UserData), pc-time-stop (the end of a run that stopped early),
-    % pc-time-key (the lines of the legend) and pc-time-empty.
+    % pc-time-key (the lines of the legend) and pc-time-empty. A fit of the
+    % Fit tab adds pc-fit-time-path and pc-fit-time-data.
 
     properties (Constant, Access = private)
         % With two or more runs the variables differ by these.
@@ -103,6 +104,14 @@ classdef TimeView < handle
             end
         end
 
+        function fitChanged(obj)
+            % The fit of the Fit tab changed (PhasePlane.setFitSeries).
+            if isfield(obj.Ui, "Axes") && isvalid(obj.Ui.Axes)
+                delete(findobj(obj.Ui.Axes, "-regexp", "Tag", "^pc-fit-time-"));
+            end
+            obj.refresh();
+        end
+
         function refresh(obj)
             % The runs of the plane changed: draw them when the tab is shown.
             if isvalid(obj.Tab) && obj.Tab.Parent.SelectedTab == obj.Tab
@@ -174,13 +183,18 @@ classdef TimeView < handle
             end
             chosen = string(list.Value);
             at = find(ismember(vars, chosen));
-            delete(findobj(ax, "-regexp", "Tag", "^pc-time-(series|stop|empty)$"));
+            delete(findobj(ax, "-regexp", "Tag", "^(pc-time-(series|stop|empty)|pc-fit-time-.*)$"));
+            fit = p.fitSeries();
             runs = p.Items(cellfun(@(c) isa(c, "phasecont.Trajectory"), p.Items));
             % With two or more runs the color says which run, the line
             % style which variable.
             several = numel(runs) > 1;
             obj.Ui.Export.Enable = matlab.lang.OnOffSwitchState(~isempty(runs));
-            obj.drawKey(vars, at, several);
+            extra = strings(1, 0);
+            if ~isempty(fit) && any(ismember(vars(at), fit.Observe))
+                extra = ["fit" "data"];
+            end
+            obj.drawKey(vars, at, several, extra);
             xlabel(ax, "t");
             if m.IsMap
                 xlabel(ax, "n");
@@ -230,6 +244,9 @@ classdef TimeView < handle
                     end
                 end
             end
+            if ~isempty(fit)
+                obj.drawFit(fit, vars, at, several);
+            end
             limits = obj.cutLimits(runs, at);
             if ~isempty(limits)
                 ax.YLim = limits;
@@ -259,7 +276,7 @@ classdef TimeView < handle
                 msg = "Choose a variable in the list";
             elseif m.IsDelay
                 msg = "The plane has no time plot for a delay model.";
-            elseif isempty(runs)
+            elseif isempty(runs) && isempty(fit)
                 msg = "Press Run, or click in the 2D tab";
                 bare = m.Variables(isnan(m.Init));
                 if ~isempty(bare)
@@ -335,7 +352,32 @@ classdef TimeView < handle
             end
         end
 
-        function drawKey(obj, vars, at, several)
+        function drawFit(obj, fit, vars, at, several)
+            % For each chosen variable that was observed, the fitted line and
+            % the data. Its color is that of the variable; with two or more
+            % runs, whose colors say which run, it is in ink.
+            ax = obj.Ui.Axes;
+            colors = ax.ColorOrder;
+            for j = 1:numel(at)
+                i = at(j);
+                k = find(fit.Observe == vars(i), 1);
+                if isempty(k)
+                    continue
+                end
+                color = colors(mod(i - 1, size(colors, 1)) + 1, :);
+                style = "-";
+                if several
+                    color = ax.XColor;
+                    style = obj.RunStyles(1 + mod(j - 1, numel(obj.RunStyles)));
+                end
+                line(ax, fit.T, fit.X(i, :), Color = color, LineStyle = style, LineWidth = 2, ...
+                    Tag = "pc-fit-time-path", UserData = vars(i), PickableParts = "none");
+                line(ax, fit.DataT, fit.Y(:, k), Color = color, LineStyle = "none", Marker = "o", ...
+                    MarkerSize = 5, Tag = "pc-fit-time-data", UserData = vars(i), PickableParts = "none");
+            end
+        end
+
+        function drawKey(obj, vars, at, several, extra)
             % The legend, one entry per chosen variable: its color with one
             % run, its line style with more. It is made again only when the
             % choice changes, since a drag redraws often.
@@ -347,10 +389,14 @@ classdef TimeView < handle
             if several
                 wanted = repmat(ax.XColor, numel(at), 1);
             end
-            if isequal(reshape(arrayfun(@(h) string(h.DisplayName), have), 1, []), vars(at)) ...
+            % EXTRA are the two entries of the fit, in ink: thick line and circles.
+            names = [vars(at) extra];
+            wanted = [wanted; repmat(ax.XColor, numel(extra), 1)];
+            inked = [repmat(several, 1, numel(at)) true(1, numel(extra))];
+            if isequal(reshape(arrayfun(@(h) string(h.DisplayName), have), 1, []), names) ...
                     && isequal(reshape(arrayfun(@(h) h.Color, have, UniformOutput = false), [], 1), ...
                     num2cell(wanted, 2)) ...
-                    && all(arrayfun(@(h) isequal(h.UserData, several), have))
+                    && isequal(reshape(arrayfun(@(h) h.UserData, have), 1, []), inked)
                 return
             end
             legend(ax, "off");
@@ -358,7 +404,7 @@ classdef TimeView < handle
             if isempty(at)
                 return
             end
-            keys = gobjects(1, numel(at));
+            keys = gobjects(1, numel(names));
             for k = 1:numel(at)
                 color = wanted(k, :);
                 keys(k) = line(ax, NaN, NaN, Color = color, LineWidth = 1.5, ...
@@ -370,8 +416,17 @@ classdef TimeView < handle
                     keys(k).LineStyle = obj.RunStyles(1 + mod(k - 1, numel(obj.RunStyles)));
                 end
             end
+            for k = 1:numel(extra)
+                keys(numel(at) + k) = line(ax, NaN, NaN, Color = ax.XColor, ...
+                    DisplayName = char(extra(k)), Tag = "pc-time-key", UserData = true);
+                if extra(k) == "fit"
+                    keys(numel(at) + k).LineWidth = 2;
+                else
+                    set(keys(numel(at) + k), LineStyle = "none", Marker = "o", MarkerSize = 5);
+                end
+            end
             % Above the axes, so it never covers a run.
-            lg = legend(ax, keys, cellstr(vars(at)), Location = "northoutside", ...
+            lg = legend(ax, keys, cellstr(names), Location = "northoutside", ...
                 Orientation = "horizontal", AutoUpdate = "off", Interpreter = "none");
             if several
                 lg.Title.String = "Color: one per run, as in the plane";
