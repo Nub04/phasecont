@@ -74,5 +74,10 @@ classdef EaseFixesTest < matlab.unittest.TestCase
             end
         end
 
+        function theHelpOfJacobianNamesItsErrorForAWrongX(testCase)
+            testCase.verifySubstring(string(help("phasecont.Model.jacobian")), ...
+                "phasecont:engine:badArg");
+        end
+
     end
 end

@@ -278,7 +278,8 @@ classdef Model < handle & matlab.mixin.CustomDisplay
             %
             % A delay model and a model that uses t have no Jacobian here and
             % raise phasecont:model:noJacobian, as does a point where an
-            % entry is NaN or infinite. X is one point.
+            % entry is NaN or infinite. X is one point: a wrong number of
+            % entries, or one that is not finite, is phasecont:engine:badArg.
             %
             % Example
             %   m = phasecont.Model.fromEquations(["x' = y" "y' = -sin(x)"], ...
