@@ -1,6 +1,6 @@
 classdef EaseSaveTest < matlab.unittest.TestCase
-    % The buttons "Save picture" and "Save diagram" of the plane. The file
-    % dialog is replaced by the test; the windows are hidden.
+    % The list "Save picture" of the plane: the plot or the diagram. The
+    % file dialog is replaced by the test; the windows are hidden.
 
     properties (Constant)
         Fold = "par mu=1" + newline + "x'=mu-x^2" + newline + "y'=-y" + newline + ...
@@ -34,12 +34,19 @@ classdef EaseSaveTest < matlab.unittest.TestCase
             p.addTrajectory(0, 0.5);
         end
 
-        function file = press(testCase, st, tag, name)
+        function file = save(testCase, st, what, name)
+            % WHAT 1 is the plot, 2 the diagram.
             file = string(fullfile(testCase.Temp, name));
             st.PutFile = @(~, ~, ~) deal(char(name), char(string(testCase.Temp) + filesep));
-            b = findobj(st.Figure, "Tag", tag);
-            testCase.assertNumElements(b, 1, tag);
-            b.ButtonPushedFcn(b, struct());
+            testCase.pick(st, what);
+        end
+
+        function pick(testCase, st, what)
+            b = findobj(st.Figure, "Tag", "pc-save-picture");
+            testCase.assertNumElements(b, 1);
+            b.Value = what;
+            b.ValueChangedFcn(b, struct());
+            testCase.verifyEqual(b.Value, 0, "the list says Save picture again");
         end
     end
 
@@ -48,14 +55,14 @@ classdef EaseSaveTest < matlab.unittest.TestCase
             [st, p] = testCase.open();
             open = numel(findall(groot, "Type", "figure"));
             for name = ["a.png" "a.jpg"]
-                file = testCase.press(st, "pc-save-picture", name);
+                file = testCase.save(st, 1, name);
                 testCase.assertTrue(isfile(file), name);
                 info = imfinfo(file);
                 testCase.verifyGreaterThan(info.Width, 300);
                 testCase.verifySubstring(p.Status, "Saved the picture of the phase plane to ");
                 testCase.verifySubstring(p.Status, char(name));
             end
-            file = testCase.press(st, "pc-save-picture", "a.pdf");
+            file = testCase.save(st, 1, "a.pdf");
             testCase.assertTrue(isfile(file));
             id = fopen(file);
             head = fread(id, 4, "*char").';
@@ -72,7 +79,7 @@ classdef EaseSaveTest < matlab.unittest.TestCase
             new = tabs.Children(string({tabs.Children.Title}) == "Time");
             tabs.SelectedTab = new;
             tabs.SelectionChangedFcn(tabs, struct("NewValue", new, "OldValue", old));
-            file = testCase.press(st, "pc-save-picture", "t.png");
+            file = testCase.save(st, 1, "t.png");
             testCase.assertTrue(isfile(file));
             testCase.verifySubstring(p.Status, "Saved the picture of the time plot to ");
         end
@@ -81,27 +88,26 @@ classdef EaseSaveTest < matlab.unittest.TestCase
             [st, p] = testCase.open();
             before = p.Status;
             st.PutFile = @(~, ~, ~) deal(0, 0);
-            b = findobj(st.Figure, "Tag", "pc-save-picture");
-            b.ButtonPushedFcn(b, struct());
+            testCase.pick(st, 1);
             testCase.verifyEqual(p.Status, before);
         end
 
         function anotherEndingSaysWhatToWrite(testCase)
             [st, p] = testCase.open();
-            file = testCase.press(st, "pc-save-picture", "a.txt");
+            file = testCase.save(st, 1, "a.txt");
             testCase.verifyFalse(isfile(file));
             testCase.verifySubstring(p.Status, ".png, .pdf or .jpg");
         end
 
         function theDiagramIsSaved(testCase)
             [st, p] = testCase.open();
-            file = testCase.press(st, "pc-save-diagram", "d.png");
+            file = testCase.save(st, 2, "d.png");
             testCase.verifyFalse(isfile(file));
             testCase.verifySubstring(p.Status, "no branches yet");
             pt = p.findEquilibrium(1, 0);
             br = phasecont.continuation(p.Model, pt, Free = "mu", Bounds = [-1 2]);
             st.Runner.loadBranches({br});
-            file = testCase.press(st, "pc-save-diagram", "d.png");
+            file = testCase.save(st, 2, "d.png");
             testCase.assertTrue(isfile(file));
             testCase.verifySubstring(p.Status, "Saved the picture of the diagram to ");
         end

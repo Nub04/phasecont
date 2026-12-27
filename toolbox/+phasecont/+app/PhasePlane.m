@@ -5863,18 +5863,13 @@ classdef PhasePlane < handle
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.drawManifolds()));
             place(ui.ManifoldBtn, 17, 1);
             left.RowHeight{17} = 22;
-            saving = uigridlayout(left, [1 2], Padding = [0 0 0 0]);
-            saving.ColumnSpacing = 4;
-            saving.RowHeight = {"1x"};
-            place(saving, 17, 2);
-            ui.SaveBtn = uibutton(saving, Text = "Save picture", Tag = "pc-save-picture", ...
-                Tooltip = "Save the plot that is shown (plane or time) as a png, pdf or jpg file.", ...
-                ButtonPushedFcn = @(~, ~) app.guard(@() app.savePicture("plot")));
-            place(ui.SaveBtn, 1, 1);
-            ui.SaveDiagramBtn = uibutton(saving, Text = "Save diagram", Tag = "pc-save-diagram", ...
-                Tooltip = "Save the bifurcation diagram as a png, pdf or jpg file.", ...
-                ButtonPushedFcn = @(~, ~) app.guard(@() app.savePicture("diagram")));
-            place(ui.SaveDiagramBtn, 1, 2);
+            % One list for both pictures: two buttons do not fit beside
+            % Manifolds in a narrow column.
+            ui.SaveList = uidropdown(left, Tag = "pc-save-picture", ...
+                Items = {'Save picture', 'of the plot', 'of the diagram'}, ItemsData = [0 1 2], ...
+                Tooltip = "Save the plot that is shown (plane or time), or the bifurcation diagram, as a png, pdf or jpg file.", ...
+                ValueChangedFcn = @(src, ~) app.guard(@() app.onSavePicture(src)));
+            place(ui.SaveList, 17, 2);
             pointsGrid = uigridlayout(host.Points, [1 1], Padding = [4 4 4 4]);
             ui.AutoTable = uitable(pointsGrid, ColumnEditable = false, Tag = "pc-auto-table", ...
                 ColumnName = {'x', 'y', 'Type'}, RowName = {}, ...
@@ -8887,10 +8882,22 @@ classdef PhasePlane < handle
             end
         end
 
+        function onSavePicture(app, list)
+            % The list shows "Save picture" again, so the same picture can
+            % be saved twice.
+            what = list.Value;
+            list.Value = 0;
+            if what == 1
+                app.savePicture("plot");
+            elseif what == 2
+                app.savePicture("diagram");
+            end
+        end
+
         function savePicture(app, what)
-            % The buttons "Save picture" (WHAT "plot": the plane or the time
-            % plot, whichever is shown) and "Save diagram": ask for a file
-            % and write a png, pdf or jpg picture there.
+            % The list "Save picture": WHAT "plot" (the plane or the time
+            % plot, whichever is shown) or "diagram". Asks for a file and
+            % writes a png, pdf or jpg picture there.
             name = "phase plane";
             file = "phaseplane.png";
             if what == "diagram"
