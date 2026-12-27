@@ -478,7 +478,7 @@ classdef EnsemblePanel < handle
             try
                 st = obj.Current.poll();
                 if st.State == "running"
-                    obj.Ui.Progress.Text = sprintf('%.1f s', toc(obj.Started));
+                    obj.progress(sprintf('%.1f s', toc(obj.Started)));
                 else
                     obj.finish();
                 end
@@ -1411,10 +1411,11 @@ classdef EnsemblePanel < handle
             obj.Ui.Start.Enable = on;
             obj.Ui.Cancel.Enable = matlab.lang.OnOffSwitchState(obj.Busy);
             if ~obj.Busy
-                obj.Ui.Progress.Text = '';
+                text = '';
                 if obj.basins()
-                    obj.Ui.Progress.Text = 'Color: the stable equilibrium within 1 % of the window of the end state; grey: other.';
+                    text = 'Color: stable equilibrium within 1 % of the window; grey: other.';
                 end
+                obj.progress(text);
             end
         end
 
@@ -1433,6 +1434,16 @@ classdef EnsemblePanel < handle
             end
         end
 
+        function progress(obj, text)
+            % The line under More. A map gives it no height while it is empty.
+            obj.Ui.Progress.Text = text;
+            if obj.Model.IsMap
+                heights = obj.Ui.Controls.RowHeight;
+                heights{5} = 20 * ~isempty(text);
+                obj.Ui.Controls.RowHeight = heights;
+            end
+        end
+
         function build(obj, host)
             tab = host.Tab;
             delete(tab.Children);
@@ -1446,8 +1457,16 @@ classdef EnsemblePanel < handle
             g.RowSpacing = 3;
             g.ColumnSpacing = 3;
             g.RowHeight = repmat({22}, 1, rows);
+            if obj.Model.IsMap
+                % Two rows more for the orbit diagram: closer rows, and no height
+                % for the empty line under More, so that the table keeps its rows.
+                g.RowSpacing = 2;
+                g.RowHeight = repmat({20}, 1, rows);
+                g.RowHeight{5} = 0;
+            end
             g.ColumnWidth = {34, "1x", 34, "1x", 54, "1x", 34, "1x"};
             ui = struct();
+            ui.Controls = g;
             ui.Grid = field(g, 1, 1, "Grid", "pc-ens-grid", num2str(obj.DefaultGrid), ...
                 "Members per plotted axis: a regular grid of start states over the window");
             ui.T = field(g, 1, 3, "T", "pc-ens-t", '', "End time (end iterate of a map). Opens with the T of the plane");
