@@ -615,8 +615,8 @@ classdef RunPanel < handle
                         + "Type LC first.", name);
                 end
                 error("phasecont:model:unknownVariable", ...
-                    "The y axis must be one of: %s, norm.", ...
-                    strjoin(obj.Model.Variables, ", "));
+                    "The y axis must be one of: %s.", ...
+                    strjoin(obj.axisChoices(), ", "));
             end
             obj.YAxis = name;
             obj.Ui.YBox.Value = char(name);

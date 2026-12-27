@@ -150,5 +150,29 @@ classdef EaseCheckTest < matlab.unittest.TestCase
             marks = findobj(testCase.diagramAxes(st), "Tag", "pc-diagram-mark");
             testCase.verifyNumElements(marks, 3);
         end
+
+        function aWrongAxisNameListsThePeriodToo(testCase)
+            st = testCase.open(EaseCheckTest.Brusselator);
+            st.Plane.selectPoint(1);
+            r = st.Runner;
+            r.setSeed(st.Plane.SelectedPoint);
+            r.setFree("b");
+            r.setBounds([1 2.4]);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            br = r.Branches{end};
+            h = find(string({br.Specials.Label}) == "H", 1);
+            r.pickSpecial(1, h);
+            r.setSteps(20);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            try
+                r.setYAxis("zz");
+                testCase.verifyFail("a wrong name was taken");
+            catch err
+                testCase.verifyEqual(string(err.identifier), "phasecont:model:unknownVariable");
+                testCase.verifySubstring(string(err.message), "period, frequency");
+            end
+        end
     end
 end
