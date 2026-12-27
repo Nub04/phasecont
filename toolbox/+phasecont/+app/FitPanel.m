@@ -179,7 +179,7 @@ classdef FitPanel < handle
                 error("phasecont:app:busy", "A fit is going.");
             end
             obj.Studio.requireIdle();
-            [m, x0, p, t, Y, args, note] = obj.call();
+            [m, x0, p, t, Y, args, note, fitArgs] = obj.call();
             obj.Busy = true;
             obj.Studio.claimBusy("fit");
             release = onCleanup(@() obj.release());
@@ -187,7 +187,7 @@ classdef FitPanel < handle
             obj.setStatus("Fitting ... phasecont.fit blocks the window and reports no progress.");
             drawnow;
             try
-                r = phasecont.fit(m, x0, p, t, Y, args{:});
+                r = phasecont.fit(m, x0, p, t, Y, fitArgs{:});
                 obj.Result = r;
                 obj.Data = [t(:) Y];
                 obj.makeOverlay(m, x0, t, r, args);
@@ -442,7 +442,7 @@ classdef FitPanel < handle
     end
 
     methods (Access = private)
-        function [m, x0, p, t, Y, args, note] = call(obj)
+        function [m, x0, p, t, Y, args, note, fitArgs] = call(obj)
             plane = obj.Studio.Plane;
             if isempty(plane) || ~isvalid(plane)
                 error("phasecont:app:noPlane", "There is no phase plane.");
@@ -495,6 +495,18 @@ classdef FitPanel < handle
             end
             args = phasecont.app.RunPanel.mergePairs(args, ...
                 phasecont.internal.toleranceMore(more, true));
+            % fit names the tolerances in a warning as the box spells them.
+            fitArgs = args;
+            typed = string(more(1:2:end));
+            for pair = ["Rtol" "RelTol"; "Atol" "AbsTol"].'
+                long = arrayfun(@(g) startsWith(pair(2), g, IgnoreCase = true) ...
+                    && ~startsWith(pair(1), g, IgnoreCase = true), typed);
+                for k = 1:2:numel(fitArgs)
+                    if any(long) && string(fitArgs{k}) == pair(1)
+                        fitArgs{k} = char(pair(2));
+                    end
+                end
+            end
 
             function n = names(text)
                 n = strtrim(split(strtrim(string(text)), [",", " "]));

@@ -79,5 +79,42 @@ classdef EaseFixesTest < matlab.unittest.TestCase
                 "phasecont:engine:badArg");
         end
 
+        function aFitWarningNamesTheToleranceAsItWasWritten(testCase)
+            t = (0.1:0.1:3).';
+            s = 1;
+            e = s + 5e-5;
+            m = testCase.model("par a=2" + newline + "x'=-x+a*heav(t-1)*heav(1.00005-t)" + ...
+                newline + "init x=1" + newline + "done" + newline);
+            Y = exp(-t) + 2 * (exp(-max(t - e, 0)) - exp(-max(t - s, 0)));
+            saved = warning("off", "phasecont:fit:stoppedShort");
+            testCase.addTeardown(@() warning(saved));
+            saved2 = warning("off", "phasecont:fit:inaccurate");
+            testCase.addTeardown(@() warning(saved2));
+            args = {"Fit", "a", "Observe", "x", "T0", 0, "FdStep", 1e-7, "FdScale", 1, ...
+                "Tau", 1e-3, "GradTol", 1e-10, "StepTol", 1e-10, "MaxIter", 100};
+            r = phasecont.fit(m, 1, struct(a = 1.5), t, Y, args{:}, "RelTol", 1e-6, "AbsTol", 1e-9);
+            said = strjoin(r.Warnings);
+            testCase.verifySubstring(said, "Set RelTol = ");
+            testCase.verifySubstring(said, "AbsTol = ");
+            r = phasecont.fit(m, 1, struct(a = 1.5), t, Y, args{:}, "Rtol", 1e-6, "Atol", 1e-9);
+            testCase.verifySubstring(strjoin(r.Warnings), "Set Rtol = ");
+
+            % The Options box of the Fit tab.
+            st = phasecont.app.Studio(Visible = "off", Model = m);
+            testCase.addTeardown(@() delete(st));
+            assignin("base", "pcEaseFixData", [t Y]);
+            testCase.addTeardown(@() evalin("base", "clear pcEaseFixData"));
+            f = st.Fitter;
+            f.setData("pcEaseFixData");
+            f.setFit("a");
+            f.setObserve("x");
+            f.setX0(1);
+            f.setOptions("T0 = 0, FdStep = 1e-7, FdScale = 1, Tau = 1e-3, GradTol = 1e-10, " ...
+                + "StepTol = 1e-10, MaxIter = 100, RelTol = 1e-6, AbsTol = 1e-9");
+            st.Plane.setParameter("a", 1.5);
+            r = f.run();
+            testCase.verifySubstring(strjoin(r.Warnings), "Set RelTol = ");
+        end
+
     end
 end
