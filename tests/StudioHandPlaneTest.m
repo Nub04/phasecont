@@ -205,5 +205,51 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             testCase.verifyEqual(p.SelectedIndex, 0, p.Status);
             testCase.verifySubstring(p.Status, "is no longer picked.");
         end
+
+        % ---- Diagram on a map with one variable ----
+
+        function diagramFollowsAOneVariableMapInTheWindow(testCase)
+            [st, p] = testCase.open(testCase.Logistic);
+            testCase.verifyTrue(p.EquilibriaOn);
+            testCase.assertNumElements(p.AutoEquilibria, 2, st.Status);
+            testCase.verifySubstring(st.Status, "Points lists the fixed points inside the window.");
+            tbl = testCase.one(st, "pc-auto-table");
+            testCase.verifyTrue(logical(tbl.Visible));
+            testCase.verifySize(tbl.Data, [2 2]);
+            box = testCase.one(st, "pc-auto-box");
+            testCase.verifyEqual(string(box.Enable), "on");
+            testCase.verifyEqual(string(box.Text), "Find fixed points");
+            testCase.verifyNumElements(findobj(p.Axes, "Tag", "pc-auto-equilibrium"), 2);
+            testCase.push(st, "pc-slider-diagram-1");
+            testCase.settle(st);
+            found = zeros(1, 0);
+            for k = 1:numel(st.Runner.Branches)
+                br = st.Runner.Branches{k};
+                for s = br.Specials(:).'
+                    if s.Label == "PD"
+                        found(end+1) = s.P(1); %#ok<AGROW>
+                    end
+                end
+            end
+            testCase.assertNotEmpty(found, st.Status);
+            testCase.verifyEqual(found(1), 3, AbsTol = 1e-6);
+            % A session of this window holds no new key.
+            f = fullfile(testCase.Temp, "cobweb.pcsession.json");
+            st.saveSession(f);
+            s = jsondecode(fileread(f));
+            testCase.verifyFalse(isfield(s, "app") && isfield(s.app, "equilibria"));
+            % The list is there again when the window opens the session.
+            testCase.assertTrue(st.openAsked(f), st.Status);
+            testCase.verifyNumElements(st.Plane.AutoEquilibria, 2);
+        end
+
+        function aPlaneOfAScriptKeepsNoListOnACobweb(testCase)
+            m = phasecont.Model.fromSource(testCase.Logistic);
+            testCase.addTeardown(@() delete(m));
+            app = phasecont.app.PhasePlane(m, Visible = "off");
+            testCase.addTeardown(@() delete(app));
+            testCase.verifyFalse(app.EquilibriaOn);
+            testCase.verifyEmpty(app.AutoEquilibria);
+        end
     end
 end

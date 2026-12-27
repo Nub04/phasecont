@@ -1023,6 +1023,7 @@ classdef Studio < handle
                     app.rememberFile(file);
                     % A map that the Open button brought into the window.
                     app.Plane.fillMapN();
+                    app.Plane.searchCobweb();
                 catch err
                     % The text of sessionCodec for JSON that is no session.
                     if ~startsWith(err.message, """format""")

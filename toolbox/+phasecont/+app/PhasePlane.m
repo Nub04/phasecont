@@ -448,6 +448,9 @@ classdef PhasePlane < handle
         OpeningSlot (1,1) double = 0
         % The bit Pending: the opening run waits for a start value or N.
         Marks (1,1) uint8 = 0
+        % True for a cobweb that the window opened: it lists the fixed
+        % points of the map, which a plane of a script does not.
+        CobwebSearch (1,1) logical = false
         % What Reset goes back to, as the plane was when the model opened.
         Opened (1,1) struct = struct()
         % The number of listed points before a drag of a parameter slider.
@@ -1273,13 +1276,13 @@ classdef PhasePlane < handle
             % (AutoEquilibria, Tags pc-auto-equilibrium and pc-auto-label).
             % On a map the points are fixed points. The search runs again
             % after a change of parameter, slice, window or axes, never
-            % after a click. The model must be autonomous, and the cobweb
-            % view has no search.
+            % after a click. The model must be autonomous. A cobweb searches
+            % only when the window opened the model.
             arguments
                 app (1,1) phasecont.app.PhasePlane
                 on (1,1) logical
             end
-            if on && app.View == "cobweb"
+            if on && app.View == "cobweb" && ~app.CobwebSearch
                 error("phasecont:app:mapModel", ...
                     "The cobweb view finds no equilibria by itself. The fixed points lie where the graph crosses the diagonal.");
             end
@@ -1454,6 +1457,8 @@ classdef PhasePlane < handle
             app.Model = S.Model;
             app.OwnsModel = true;
             app.Items = S.Items;
+            % A session that a script opens has no list on a cobweb.
+            app.CobwebSearch = false;
             app.View = view;
             app.Generation = app.Generation + 1;
             if ownedOld
@@ -1692,6 +1697,19 @@ classdef PhasePlane < handle
                 noun = numel(b.Items) + " items";
             end
             app.setStatus("Brought back " + noun + "." + note);
+        end
+
+        function searchCobweb(app)
+            % The window opened a map with one variable: list its fixed
+            % points, which Diagram follows.
+            if app.View ~= "cobweb" || ~app.Model.Autonomous
+                return
+            end
+            app.CobwebSearch = true;
+            app.EquilibriaOn = true;
+            app.refreshControls();
+            app.updateEquilibria(false);
+            app.updateColorLine();
         end
     end
 
@@ -2326,7 +2344,7 @@ classdef PhasePlane < handle
                 elseif isempty(app.runTime())
                     parts(2) = "give N, then " + parts(2);
                 end
-                if any(cellfun(@(c) isa(c, "phasecont.Point"), app.Items))
+                if any(cellfun(@(c) isa(c, "phasecont.Point"), app.Items)) || ~isempty(app.AutoEquilibria)
                     parts = [parts(1) "&#9679; stable &nbsp; &#9675; unstable or marginal" parts(2)];
                 end
                 return
@@ -3548,8 +3566,8 @@ classdef PhasePlane < handle
 
         function ok = autoApplicable(app)
             % True when the search can run: an autonomous ODE or map in the
-            % plane view (not the cobweb view).
-            ok = app.View ~= "cobweb" && app.Model.Autonomous;
+            % plane view, or in a cobweb that the window opened.
+            ok = (app.View ~= "cobweb" || app.CobwebSearch) && app.Model.Autonomous;
         end
 
         function updateEquilibria(app, announce)
@@ -3602,7 +3620,7 @@ classdef PhasePlane < handle
             elseif announce
                 one = "equilibrium";
                 many = "equilibria";
-                if app.View == "map"
+                if app.Model.IsMap
                     one = "fixed point";
                     many = "fixed points";
                 end
@@ -3615,7 +3633,7 @@ classdef PhasePlane < handle
             app.Missed = "";
             if noStart && isempty(app.AutoSingular)
                 one = "equilibrium";
-                if app.View == "map"
+                if app.Model.IsMap
                     one = "fixed point";
                 end
                 none = "The search found no " + one + " inside the window.";
@@ -3660,6 +3678,10 @@ classdef PhasePlane < handle
             % phasecont.equilibria over the window W, and the z range ZW in
             % the 3D view.
             idx = app.plottedIndices();
+            if app.View == "cobweb"
+                % Both axes show the one variable.
+                idx = app.XIndex;
+            end
             box = [w(1:2); w(3:4)];
             box = box(1:min(2, numel(idx)), :);
             g = app.AutoGrid;
@@ -3997,6 +4019,9 @@ classdef PhasePlane < handle
             % view.
             tbl = app.Ui.AutoTable;
             idx = app.plottedIndices();
+            if app.View == "cobweb"
+                idx = app.XIndex;
+            end
             nc = numel(idx);
             names = cellstr(app.Model.Variables(idx));
             tbl.ColumnName = [names(:).', {'Type'}];
@@ -4418,7 +4443,9 @@ classdef PhasePlane < handle
             if app.NullclinesOn
                 f.nullclines = true;
             end
-            if app.autoApplicable() && ~m.IsDelay && ~app.EquilibriaOn
+            % A session of a cobweb holds no key for its list: a plane of a
+            % script has none there.
+            if app.autoApplicable() && app.View ~= "cobweb" && ~m.IsDelay && ~app.EquilibriaOn
                 f.equilibria = false;
             end
             if ~isempty(app.MaxSteps)
@@ -6601,11 +6628,11 @@ classdef PhasePlane < handle
             if m.IsDelay
                 ui.AutoBox.Tooltip = 'The plane finds no equilibria of a delay model.';
             end
-            if app.View == "cobweb"
+            if app.View == "cobweb" && ~app.CobwebSearch
                 ui.AutoBox.Text = 'Find equilibria (not on a cobweb)';
             elseif ~auto
                 ui.AutoBox.Text = 'Find equilibria (model uses t)';
-            elseif app.View == "map"
+            elseif m.IsMap
                 ui.AutoBox.Text = 'Find fixed points';
             else
                 ui.AutoBox.Text = 'Find equilibria';
@@ -7396,6 +7423,7 @@ classdef PhasePlane < handle
                 said(end+1) = "One variable: no direction field or nullclines.";
             elseif app.View == "cobweb"
                 said(end+1) = "Cobweb view: no arrows or nullclines.";
+                app.searchCobweb();
             elseif ~m.Autonomous
                 said(end+1) = "The model uses t: no arrows, nullclines or equilibria.";
             else
@@ -7600,6 +7628,7 @@ classdef PhasePlane < handle
             end
             s.Rows = app.Sliders.rows();
             s.Tab = string(app.Ui.Tabs.SelectedTab.Title);
+            s.CobwebSearch = app.CobwebSearch;
             s.TimeNames = app.Times.chosen();
             s.Orbits = [];
             if ~isempty(app.Orbits) && isvalid(app.Orbits)
@@ -7646,6 +7675,7 @@ classdef PhasePlane < handle
             % Put S, the editState of the plane this one replaces, onto the
             % plane of the edited model, and compute its runs again. A value
             % that the edit itself changed wins over the one S holds.
+            app.CobwebSearch = s.CobwebSearch && app.View == "cobweb";
             m = app.Model;
             vars = m.Variables;
             % For each variable its place in the old model, and back.
@@ -8533,7 +8563,7 @@ classdef PhasePlane < handle
                 why = "A diagram of a delay model needs Roots: start the run in the Run tab.";
             elseif ~app.Model.Autonomous
                 why = "A diagram needs an autonomous model, and this model uses t.";
-            elseif app.View == "cobweb"
+            elseif app.View == "cobweb" && ~app.CobwebSearch
                 why = "The cobweb view has no Points list: start the run in the Run tab.";
             end
         end
