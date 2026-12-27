@@ -1,0 +1,78 @@
+classdef EaseReviewTest < matlab.unittest.TestCase
+    % Cases found in the review of the manifolds, the angles, the section
+    % and the Time tab. The windows are hidden.
+
+    properties (Constant)
+        % A damped pendulum; saddles at (-pi, 0) and (pi, 0).
+        Pendulum = "par b=0" + newline + "x'=y" + newline + "y'=-sin(x)-b*y" + newline ...
+            + "init x=1,y=0" + newline + "@ total=8,xlo=-5,xhi=5,ylo=-3,yhi=3" + newline ...
+            + "done" + newline
+        % x = (cos t + sin t)/2 from 1/2.
+        Forced = "x'=-x+cos(t)" + newline + "init x=0.5" + newline + "done" + newline
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "toolbox")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue(isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+        end
+    end
+
+    methods
+        function [st, p] = open(testCase, text)
+            m = phasecont.Model.fromSource(text);
+            testCase.addTeardown(@() delete(m));
+            st = phasecont.app.Studio("Visible", "off", "Model", m);
+            testCase.addTeardown(@() delete(st));
+            p = st.Plane;
+        end
+
+        function pickSaddle(testCase, p)
+            u = [p.AutoEquilibria.U];
+            k = find(abs(u(1, :) - pi) < 1e-6 & abs(u(2, :)) < 1e-6, 1);
+            testCase.assertNotEmpty(k, "saddle at (pi, 0)");
+            p.selectPoint(k);
+        end
+    end
+
+    methods (Test)
+        function aDiagramClickKeepsTheManifoldsRight(testCase)
+            [~, p] = testCase.open(testCase.Pendulum);
+            testCase.pickSaddle(p);
+            p.drawManifolds();
+            testCase.assertNumElements(findobj(p.Axes, "Tag", "pc-manifold"), 4);
+            % A click on the diagram with the values of now changes nothing.
+            testCase.assertFalse(p.moveKeepingRuns("b", 0, [pi; 0], zeros(0, 2)));
+            testCase.verifyNumElements(findobj(p.Axes, "Tag", "pc-manifold"), 4);
+            % With another value they are drawn again for it.
+            testCase.assertTrue(p.moveKeepingRuns("b", 0.5, [pi; 0], zeros(0, 2)));
+            said = p.computeAgain();
+            testCase.verifyNumElements(findobj(p.Axes, "Tag", "pc-manifold"), 4);
+            testCase.verifySubstring(said, "manifolds were drawn again");
+            runs = p.Items(cellfun(@(c) isa(c, "phasecont.Trajectory"), p.Items));
+            testCase.verifyTrue(any(cellfun(@(r) r.P(1) == 0.5 && abs(r.X0(1) - pi) < 0.01, runs)));
+            % A parameter edit after it does not report old saddles.
+            p.editParameter("b", 0.4);
+            testCase.verifyFalse(contains(p.Status, "removed"), p.Status);
+            testCase.verifyNumElements(findobj(p.Axes, "Tag", "pc-manifold"), 4);
+        end
+
+        function aSaddleLostWhileASliderIsHeldIsSaid(testCase)
+            [~, p] = testCase.open("par a=1" + newline + "x'=x^2-a" + newline ...
+                + "y'=y" + newline + "init x=0,y=0" + newline + "@ total=3,xlo=-3,xhi=3,ylo=-2,yhi=2" ...
+                + newline + "done" + newline);
+            u = [p.AutoEquilibria.U];
+            p.selectPoint(find(u(1, :) < 0, 1));
+            p.drawManifolds();
+            p.dragParameter("a", -1, false);
+            p.dragParameter("a", -1, true);
+            testCase.verifyEmpty(findobj(p.Axes, "Tag", "pc-manifold"));
+            testCase.verifySubstring(p.Status, "manifolds were removed");
+        end
+
+    end
+end

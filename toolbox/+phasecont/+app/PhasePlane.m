@@ -427,6 +427,8 @@ classdef PhasePlane < handle
         % the runs of those manifolds.
         Saddles (:,:) double = zeros(0, 0)
         ManifoldRuns (1,:) cell = cell(1, 0)
+        % Saddles that a held slider lost, said when the knob is let go.
+        LostSaddles (1,1) double = 0
         % The parameter values the held curves were made with.
         HeldAt (1,1) string = ""
         % The runs drawn so far and the place of each in the color order of
@@ -6990,9 +6992,11 @@ classdef PhasePlane < handle
             app.Saddles = app.Saddles(:, keep);
         end
 
-        function redrawManifolds(app, lost)
+        function text = redrawManifolds(app, lost)
             % Draw the manifolds of the noted saddles again, at the end of a
-            % parameter change; LOST saddles are said to be gone.
+            % parameter change; LOST saddles are said to be gone. TEXT is
+            % what the status says of them.
+            text = "";
             saddles = app.Saddles;
             app.Saddles = zeros(size(saddles, 1), 0);
             made = 0;
@@ -7006,7 +7010,6 @@ classdef PhasePlane < handle
                     end
                 end
             end
-            text = "";
             if made > 0
                 text = " The manifolds were drawn again at the new saddle.";
             end
@@ -7827,7 +7830,7 @@ classdef PhasePlane < handle
             app.setStatus(sprintf("%s = %.6g.", name, value) + app.tellPanels("drag"));
             app.updateEquilibria(false);
             app.restorePick(pick);
-            app.followSaddles(listed);
+            app.LostSaddles = app.LostSaddles + app.followSaddles(listed);
             app.checkOrbits(true);
             res = app.rerunItems(false, app.DragBudget);
             if res.Stale
@@ -8440,7 +8443,8 @@ classdef PhasePlane < handle
             app.setStatus(msg + app.tellPanels("params"));
             app.updateEquilibria(false);
             app.restorePick(pick);
-            lost = app.followSaddles(listed);
+            lost = app.LostSaddles + app.followSaddles(listed);
+            app.LostSaddles = 0;
             after = app.pointCount();
             app.checkOrbits(false);
             res = app.rerunItems(true);
@@ -8852,22 +8856,35 @@ classdef PhasePlane < handle
             items = app.Items;
             was = app.Params;
             generation = app.Generation;
+            % What moveTo forgets of the runs that stay.
+            last = app.LastRuns;
+            manifolds = app.ManifoldRuns;
+            saddles = app.Saddles;
+            listed = app.AutoEquilibria;
             % moveTo finds no run to remove, and so says nothing of one.
-            % The manifolds belong to the values they were made with.
-            items = items(~cellfun(@(c) holds(app.ManifoldRuns, c), items));
             app.Items = items(~cellfun(@(c) isa(c, "phasecont.Trajectory") ...
                 || isa(c, "phasecont.Point"), items));
             try
                 app.moveTo(name, value, u, orbit);
             catch err
                 app.Items = items;
+                app.ManifoldRuns = manifolds;
+                app.Saddles = saddles;
                 rethrow(err);
             end
-            app.Items = items;
+            app.LastRuns = last;
+            app.Saddles = saddles;
             moved = ~isequal(was, app.Params);
-            if ~moved
+            if moved
+                % The manifolds belong to the values they were made with:
+                % computeAgain draws them again at the saddle of the new ones.
+                app.Items = items(~cellfun(@(c) holds(manifolds, c), items));
+                app.LostSaddles = app.LostSaddles + app.followSaddles(listed);
+            else
                 % Nothing to compute: runs that are being computed, with
                 % these values, go on (rerunItems).
+                app.Items = items;
+                app.ManifoldRuns = manifolds;
                 app.Generation = generation;
             end
             app.redrawItems();
@@ -9088,7 +9105,10 @@ classdef PhasePlane < handle
             end
             app.redrawItems();
             app.checkOrbits(false);
+            lost = app.LostSaddles;
+            app.LostSaddles = 0;
             text = app.rerunText(res);
+            text = text + app.redrawManifolds(lost);
         end
 
         function color = runColor(app, tr)
@@ -10147,6 +10167,7 @@ classdef PhasePlane < handle
             app.LastRuns = cell(1, 0);
             app.ManifoldRuns = cell(1, 0);
             app.Saddles = zeros(numel(app.Model.Variables), 0);
+            app.LostSaddles = 0;
         end
 
         function list = continuable(app)
