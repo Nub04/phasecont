@@ -77,6 +77,10 @@ x1 = X(at + 1, :);
 f = rates(m, p, T(rows), X(rows, :));
 f0 = f(where(1:numel(at)), :);
 f1 = f(where(numel(at)+1:end), :);
+% A step with an end where the model has no finite value is a straight line.
+bare = any(~isfinite(f0) | ~isfinite(f1), 2);
+f0(bare, :) = (x1(bare, :) - x0(bare, :)) ./ h(bare);
+f1(bare, :) = f0(bare, :);
 if isfield(section, "Period")
     s = (t - T(at)) ./ h;
 else
@@ -105,15 +109,15 @@ u = (2*s.^3 - 3*s.^2 + 1) .* x0 + (s.^3 - 2*s.^2 + s) .* h .* f0 ...
 end
 
 function f = rates(m, p, t, x)
-% The right-hand side at the rows of x, at the times t.
-n = size(x, 2);
+% The right-hand side at the rows of x, at the times t; NaN where it is not
+% finite.
 if m.Autonomous
-    f = reshape(m.rhs(x.', p), n, []).';
+    f = phasecont.internal.rhsGaps(m, x.', p).';
     return
 end
 f = zeros(size(x));
 % One call for each row, since rhs takes one time.
 for k = 1:numel(t)
-    f(k, :) = reshape(m.rhs(x(k, :).', p, t(k)), 1, []);
+    f(k, :) = phasecont.internal.rhsGaps(m, x(k, :).', p, t(k)).';
 end
 end

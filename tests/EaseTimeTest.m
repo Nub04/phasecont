@@ -209,6 +209,23 @@ classdef EaseTimeTest < matlab.unittest.TestCase
             end
         end
 
+        function theSlopeFieldLeavesAGapWhereTheModelHasNoValue(testCase)
+            % sqrt(x) has no value below 0, half of the first window.
+            for text = ["x'=1-sqrt(x)" "x'=1-sqrt(x)+sin(t)"]
+                [st, p] = testCase.open(text + newline + "init x=0.5" + newline ...
+                    + "@ xlo=-1, xhi=1" + newline + "done" + newline);
+                testCase.showTime(st);
+                h = testCase.one(st, "pc-time-field");
+                testCase.assertEqual(p.Window(1:2), [-1 1]);
+                u = reshape(h.YData, 3, []);
+                testCase.verifyGreaterThan(size(u, 2), 100);
+                testCase.verifyGreaterThan(mean(u(1:2, :), 1), 0);
+                tr = p.addTrajectory(0.5, 0);
+                testCase.verifyEqual(tr.Stop, "End");
+                testCase.verifyNumElements(findobj(st.Figure, "Tag", "pc-time-field"), 1);
+            end
+        end
+
         function theSlopeFieldFollowsAZoom(testCase)
             [st, p] = testCase.open(testCase.Cubic);
             p.addTrajectory(0.5, 0);

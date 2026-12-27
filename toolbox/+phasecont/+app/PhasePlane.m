@@ -8126,8 +8126,8 @@ classdef PhasePlane < handle
             seen = 0;
             for j = 1:numel(times)
                 t = times{j};
-                f = reshape(m.rhs(X, app.Params, t{:}), n, []);
-                g = reshape(m.rhs(Y, app.Params, t{:}), n, []);
+                f = phasecont.internal.rhsGaps(m, X, app.Params, t{:});
+                g = phasecont.internal.rhsGaps(m, Y, app.Params, t{:});
                 d = g - f;
                 if m.IsMap
                     d(i, :) = d(i, :) - 2 * pi * round(d(i, :) / (2 * pi));

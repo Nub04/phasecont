@@ -84,6 +84,14 @@ classdef EaseWrapTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function anAngleBesideAVariableWithNoValueBelowZero(testCase)
+            % sqrt(y) has no value at some of the points that are compared.
+            [st, p] = testCase.open("x'=2+sin(x)" + newline + "y'=1-sqrt(y)" + newline ...
+                + "init x=0,y=0.5" + newline + "done" + newline);
+            testCase.choose(st, "pc-wrap-x", 1);
+            testCase.verifyEqual(double(p.angleOf(1)), 1);
+        end
+
         function theAngleIsDrawnOnOneTurn(testCase)
             [st, p] = testCase.open(testCase.Pendulum);
             p.addTrajectory(0, 3);

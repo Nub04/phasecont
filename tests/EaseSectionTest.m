@@ -149,6 +149,15 @@ classdef EaseSectionTest < matlab.unittest.TestCase
             testCase.verifyEmpty(findobj(p.Axes, "Tag", "pc-section"));
         end
 
+        function aStepToAPlaceWithoutAValueIsAStraightLine(testCase)
+            m = testCase.model("x'=sqrt(y)" + newline + "y'=-1" + newline ...
+                + "init x=0,y=1" + newline + "done" + newline);
+            [t, x] = phasecont.internal.sectionPoints(m, zeros(0, 1), [0; 1; 3], ...
+                [0 1; 0.5 0; 1 -2], struct("Variable", 2, "Value", -0.5, "Direction", 3));
+            testCase.verifyEqual(t, 1.5, AbsTol = 1e-12);
+            testCase.verifyEqual(x, [0.625 -0.5], AbsTol = 1e-12);
+        end
+
         function theCrossingsOfARunAreMarked(testCase)
             [st, p] = testCase.open(testCase.Center);
             p.setT(20);

@@ -289,12 +289,12 @@ classdef TimeView < handle
             t = xr(1) + ((1:nt) - 0.5) * step(1);
             u = yr(1) + ((1:nx).' - 0.5) * step(2);
             if m.Autonomous
-                F = repmat(reshape(m.rhs(u.', p.Params), [], 1), 1, nt);
+                F = repmat(phasecont.internal.rhsGaps(m, u.', p.Params).', 1, nt);
             else
                 F = zeros(nx, nt);
                 % One call for each column, since rhs takes one time.
                 for k = 1:nt
-                    F(:, k) = reshape(m.rhs(u.', p.Params, t(k)), [], 1);
+                    F(:, k) = phasecont.internal.rhsGaps(m, u.', p.Params, t(k)).';
                 end
             end
             pix = ax.InnerPosition(3:4);
