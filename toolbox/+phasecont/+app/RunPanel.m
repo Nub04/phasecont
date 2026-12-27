@@ -2761,6 +2761,7 @@ classdef RunPanel < handle
             limit = 0;
             loops = 0;
             points = 0;
+            away = strings(1, 0);
             for k = mine
                 br = obj.Branches{k};
                 if ~isempty(br.Specials)
@@ -2769,7 +2770,10 @@ classdef RunPanel < handle
                 [advice(end+1), held] = stopAdvice(br); %#ok<AGROW>
                 warnings = [warnings; br.Warnings(~ismember(br.Warnings(:), held))]; %#ok<AGROW>
                 if br.Stop == "MaxSteps"
-                    if obj.closedLoop(br)
+                    [kind, value] = obj.endless(br, obj.BranchCalls{k});
+                    if kind ~= ""
+                        away(end+1) = kind + " " + value; %#ok<AGROW>
+                    elseif obj.closedLoop(br)
                         loops = loops + 1;
                     else
                         limit = limit + 1;
@@ -2837,6 +2841,16 @@ classdef RunPanel < handle
             if limit > 0
                 text = text + " " + counted(limit, "branch", "branches") ...
                     + " stopped at the step limit: raise Steps and press Diagram again.";
+            end
+            for said = unique(away, "stable")
+                part = split(said, " ");
+                n = nnz(away == said);
+                text = text + " " + counted(n, "branch runs", "branches run") ...
+                    + " off without bound as " + press.Free + " nears " + part(2) ...
+                    + ", so more Steps would not end " + pronoun(n) + ".";
+            end
+            if ~isempty(away)
+                text = text + " Double click the diagram to see all of it.";
             end
             if c.Again > 0
                 text = text + " A run that stayed near its start ran again with a larger Hmax.";
@@ -3865,14 +3879,114 @@ classdef RunPanel < handle
                 return
             end
             steps = br.StepSize(n - k + 1:n);
-            slope = sum(abs(diff(a(n - k:n)))) / sum(steps);
-            whole = sum(abs(diff(a))) / sum(br.StepSize(2:n));
-            if ~(slope >= obj.StallRatio * whole)
+            [stalled, slope] = obj.stalledAtEnd(br, a);
+            if stalled
                 return
             end
             v = round(way * (to - a(n)) / slope / 500, 2, "significant");
             if isfinite(v) && v > max([steps; obj.DefaultHmax])
                 h = v;
+            end
+        end
+
+        function [stalled, slope] = stalledAtEnd(obj, br, a)
+            % Whether the last steps of BR move the parameter values A far
+            % more slowly than the run did before, and SLOPE, how fast.
+            n = numel(a);
+            k = min(10, n - 1);
+            slope = sum(abs(diff(a(n - k:n)))) / sum(br.StepSize(n - k + 1:n));
+            whole = sum(abs(diff(a))) / sum(br.StepSize(2:n));
+            stalled = ~(slope >= obj.StallRatio * whole);
+        end
+
+        function [kind, value] = endless(obj, br, call)
+            % Why an equilibrium branch that used up its steps has no end, so
+            % that more steps cannot help: KIND "runs" for one whose states
+            % run off while the parameter stalls, "" otherwise. VALUE is the
+            % text of the parameter value there.
+            kind = "";
+            value = "";
+            n = size(br.Alpha, 1);
+            if br.Type ~= "EP" || br.Stop ~= "MaxSteps" || n < 3 || size(br.Alpha, 2) ~= 1
+                return
+            end
+            % The parameter goes one way over the last half, and the state
+            % grows until it is outside the window.
+            a = br.Alpha;
+            half = ceil(n / 2);
+            k = min(10, n - 1);
+            size_ = vecnorm(br.U([half, n - k, n], :), 2, 2);
+            if turnsBack(a(half:n)) == 0 && size_(3) > size_(2) && size_(2) > size_(1) ...
+                    && obj.outsideWindow(br.U(n, :)) && obj.stalledAtEnd(br, a) ...
+                    && ~obj.closedLoop(br)
+                kind = "runs";
+                value = compose("%.3g", a(n));
+            end
+        end
+
+        function tf = outsideWindow(obj, u)
+            % Whether the state U lies outside the window of the plane; a
+            % variable that is on no axis counts against its largest end.
+            plane = obj.Studio.Plane;
+            tf = false;
+            if isempty(plane) || ~isvalid(plane)
+                return
+            end
+            wide = max(abs(plane.Window));
+            for v = 1:numel(u)
+                lim = [-wide wide];
+                if plane.Coordinates == "euclidean"
+                    if v == plane.XIndex
+                        lim = plane.Window(1:2);
+                    elseif v == plane.YIndex
+                        lim = plane.Window(3:4);
+                    elseif v == plane.ZIndex
+                        lim = plane.ZWindow;
+                    end
+                end
+                tf = tf || u(v) < lim(1) || u(v) > lim(2);
+            end
+        end
+
+        function [Y, Lo] = limitValues(obj)
+            % The y values of each drawn branch that count for the limits. Of
+            % a branch that has no end, only those within the values of the
+            % other branches and the window count, until a double click.
+            Y = {obj.Drawn.Y};
+            Lo = {obj.Drawn.Lo};
+            if bitand(obj.Flags, obj.ShowAllBit) ~= 0 || isempty(obj.Drawn)
+                return
+            end
+            away = false(size(Y));
+            for i = 1:numel(Y)
+                k = obj.Drawn(i).Index;
+                call = cell(1, 0);
+                if k <= numel(obj.BranchCalls)
+                    call = obj.BranchCalls{k};
+                end
+                away(i) = obj.endless(obj.Branches{k}, call) ~= "";
+            end
+            if ~any(away)
+                return
+            end
+            frame = zeros(0, 1);
+            plane = obj.Studio.Plane;
+            v = find(obj.Model.Variables == obj.YAxis, 1);
+            if ~isempty(v) && ~isempty(plane) && isvalid(plane) && obj.cycleAxis() == "" ...
+                    && plane.Coordinates == "euclidean"
+                if v == plane.XIndex
+                    frame = plane.Window(1:2).';
+                elseif v == plane.YIndex
+                    frame = plane.Window(3:4).';
+                end
+            end
+            first = cellfun(@(y) y(1), [Y(away), Lo(away)]);
+            frame = [frame; vertcat(Y{~away}, Lo{~away}); first(:); vertcat(obj.Drawn.SY)];
+            lo = min(frame);
+            hi = max(frame);
+            for i = find(away)
+                Y{i}(Y{i} < lo | Y{i} > hi) = NaN;
+                Lo{i}(Lo{i} < lo | Lo{i} > hi) = NaN;
             end
         end
 
@@ -4116,6 +4230,7 @@ classdef RunPanel < handle
             warnings = strings(0, 1);
             advice = strings(1, 0);
             bounded = any(strcmpi("Bounds", string(call(3:2:end))));
+            left = false;
             for k = 1:numel(br)
                 labels = string({br(k).Specials.Label});
                 if isempty(labels)
@@ -4128,7 +4243,15 @@ classdef RunPanel < handle
                     kind = " curve in ";
                 end
                 what = br(k).Type + kind + strjoin(br(k).Free, ", ");
-                if br(k).Stop == "MaxSteps" && obj.closedLoop(br(k))
+                [end_, value] = obj.endless(br(k), call);
+                if end_ ~= ""
+                    left = true;
+                    why = "it runs off without bound as " + br(k).Free(1) + " nears " ...
+                        + value + ", so more Steps would not end it";
+                    parts(end+1) = sprintf("%s: %s, %s, stopped after %s; %s", what, ...
+                        counted(size(br(k).Alpha, 1), "point", "points"), spec, ...
+                        counted(size(br(k).Alpha, 1) - 1, "step", "steps"), why); %#ok<AGROW>
+                elseif br(k).Stop == "MaxSteps" && obj.closedLoop(br(k))
                     once = obj.firstVisits(br(k)) == (1:numel(br(k).Specials)).';
                     if ~isempty(labels)
                         spec = strjoin(labels(once), " ");
@@ -4180,6 +4303,9 @@ classdef RunPanel < handle
                 text = "Cancelled. " + strjoin(parts, "; ") + ".";
             else
                 text = strjoin(parts, "; ") + ".";
+            end
+            if left
+                text = text + " Double click the diagram to see all of it.";
             end
             advice = unique(advice(advice ~= ""), "stable");
             text = strjoin([text, reshape(advice, 1, [])], " ");
@@ -5069,9 +5195,11 @@ classdef RunPanel < handle
             ax = obj.Ui.Axes;
             x = zeros(0, 1);
             y = zeros(0, 1);
-            for d = obj.Drawn
+            [Y, Lo] = obj.limitValues();
+            for i = 1:numel(obj.Drawn)
+                d = obj.Drawn(i);
                 x = [x; d.X(:); d.SX(:)]; %#ok<AGROW>
-                y = [y; d.Y(:); d.Lo(:); d.SY(:)]; %#ok<AGROW>
+                y = [y; Y{i}(:); Lo{i}(:); d.SY(:)]; %#ok<AGROW>
             end
             x = x(isfinite(x));
             y = y(isfinite(y));
@@ -5143,7 +5271,9 @@ classdef RunPanel < handle
             open = false;
             beyond = false;
             y = zeros(0, 1);
-            for d = obj.Drawn
+            [Y, Lo] = obj.limitValues();
+            for i = 1:numel(obj.Drawn)
+                d = obj.Drawn(i);
                 if d.Index > numel(obj.BranchCalls) || isempty(obj.BranchCalls{d.Index})
                     return   % a branch of a session file: its bounds are not known
                 end
@@ -5162,7 +5292,7 @@ classdef RunPanel < handle
                 beyond = beyond || out;
                 in = d.X >= r(1) - tx & d.X <= r(2) + tx;
                 at = d.SX >= r(1) - tx & d.SX <= r(2) + tx;
-                y = [y; d.Y(in); d.Lo(in); d.SY(at)]; %#ok<AGROW>
+                y = [y; Y{i}(in); Lo{i}(in); d.SY(at)]; %#ok<AGROW>
             end
             y = y(isfinite(y));
             if ~open || ~beyond || isempty(y)
@@ -6395,6 +6525,14 @@ function text = counted(n, one, many)
 text = sprintf("%d %s", n, many);
 if n == 1
     text = "1 " + one;
+end
+end
+
+function word = pronoun(n)
+% "it" for one, "them" for more.
+word = "them";
+if n == 1
+    word = "it";
 end
 end
 

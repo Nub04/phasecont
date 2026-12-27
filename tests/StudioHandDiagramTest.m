@@ -106,6 +106,35 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function aBranchThatRunsOffDoesNotFlattenTheDiagram(testCase)
+            st = testCase.open(testCase.Runaway);
+            testCase.range(st, 0, 4);
+            testCase.press(st);
+            ax = testCase.axesOf(st);
+            testCase.verifyLessThan(ax.YLim(2), 30);
+            testCase.verifySubstring(st.Status, "runs off without bound as k nears");
+            testCase.verifyFalse(contains(st.Status, "raise Steps"), st.Status);
+            % Every point is drawn and a double click shows all.
+            br = st.Runner.Branches{end};
+            testCase.verifyGreaterThan(max(br.U(:, 1)), 100);
+            testCase.doubleClick(st, ax);
+            testCase.verifyGreaterThan(ax.YLim(2), 100);
+        end
+
+        function aRunThatRunsOffSaysItFromStartToo(testCase)
+            st = testCase.open(testCase.Runaway);
+            r = st.Runner;
+            st.Plane.selectPoint(1);
+            r.setFree("k");
+            r.setDirection(-1);
+            testCase.start(st);
+            testCase.assertEqual(r.Branches{end}.Stop, "MaxSteps");
+            testCase.verifySubstring(st.Status, "runs off without bound as k nears");
+            testCase.verifyFalse(contains(st.Status, "raise Steps"), st.Status);
+            ax = testCase.axesOf(st);
+            testCase.verifyLessThan(ax.YLim(2), 30);
+        end
+
         function aVerticalCycleBranchIsNotPastTheSliderRange(testCase)
             st = testCase.open(testCase.Vdp);
             testCase.press(st);
