@@ -8129,7 +8129,11 @@ classdef PhasePlane < handle
             end
             codes = app.angleOf(idx);
             for k = find(codes)
-                lo = -pi * double(codes(k) == 2);
+                % Not -pi times 0: the box would show -0.
+                lo = 0;
+                if codes(k) == 2
+                    lo = -pi;
+                end
                 w(2 * k - [1 0]) = [lo, lo + 2 * pi];
             end
             if app.View == "line" && codes(1) && bitand(app.Marks, app.YGivenBit) == 0

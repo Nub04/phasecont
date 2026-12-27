@@ -268,5 +268,15 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             testCase.verifyLessThan(min(alpha), -1.5, st.Status);
             testCase.verifyGreaterThan(max(alpha), 0.9, st.Status);
         end
+
+        % ---- the range boxes under More ----
+
+        function theAngleFromZeroShowsNoMinusZero(testCase)
+            [st, p] = testCase.open("x'=y" + newline + "y'=-sin(x)-0.1*y" + newline ...
+                + "init x=0,y=2.5" + newline + "done" + newline);
+            testCase.choose(st, "pc-wrap-x", 1);
+            testCase.assertEqual(p.Window(1), 0);
+            testCase.verifyEqual(1 / p.Window(1), Inf);
+        end
     end
 end
