@@ -148,6 +148,30 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
             testCase.verifySubstring(string(key.Text), "dashed not stable");
         end
 
+        function onePressStartsBesideABifurcationValue(testCase)
+            st = testCase.open(testCase.Pitchfork);
+            testCase.press(st);
+            r = st.Runner;
+            testCase.verifyNotEmpty(r.Branches);
+            testCase.verifySubstring(st.Status, ...
+                "r = 0 is a bifurcation value: the branch was started at r = 0.01.");
+            % The slider stays where it is.
+            testCase.verifyEqual(st.Plane.Params(1), 0);
+            testCase.verifyFalse(st.Busy);
+            labels = cellfun(@(b) string({b.Specials.Label}), r.Branches, UniformOutput = false);
+            testCase.verifyTrue(any([labels{:}] == "BP"));
+        end
+
+        function aSecondFailureAtABifurcationValueSaysToMoveTheSlider(testCase)
+            st = testCase.open(testCase.Flat);
+            testCase.press(st);
+            testCase.verifySubstring(st.Status, ...
+                "r = 0 is a bifurcation value: move the r slider off it and press Diagram again.");
+            testCase.verifyEmpty(st.Runner.Branches);
+            testCase.verifyFalse(st.Busy);
+            testCase.verifyEqual(st.Plane.Params(1), 0);
+        end
+
         function aModelOfOneParameterOffersNoCurveOfTwo(testCase)
             st = testCase.open(testCase.OneParameter);
             f = @phasecont.app.RunPanel.typesFor;
@@ -204,6 +228,17 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
             testCase.verifyTrue(startsWith(st.Status, "mu stayed at 0 along the whole branch"), st.Status);
             testCase.verifyFalse(contains(st.Status, "raise Steps"), st.Status);
             testCase.verifyFalse(contains(st.Status, "From and To to limit"), st.Status);
+        end
+
+        function theDetectedPeriodIsNotPrintedAsAWarning(testCase)
+            st = testCase.open(testCase.Vdp);
+            st.Plane.clickAt(0.5, 0.5);
+            st.Runner.fromRun();
+            was = warning("query", "phasecont:continuation:detectedPeriod");
+            testCase.verifyWarningFree(@() testCase.start(st));
+            testCase.verifySubstring(st.Status, "read from the run");
+            now_ = warning("query", "phasecont:continuation:detectedPeriod");
+            testCase.verifyEqual(now_.state, was.state);
         end
 
         function diagramSaysThatItFollowedTheEquilibriaOfTheWindow(testCase)

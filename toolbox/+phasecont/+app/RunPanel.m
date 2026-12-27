@@ -753,7 +753,12 @@ classdef RunPanel < handle
             end
             [oldText, oldId] = lastwarn;
             lastwarn("");
+            % The status says the period read from a run, so the warning of
+            % it is not printed; lastwarn still keeps its text.
+            was = warning("off", "phasecont:continuation:detectedPeriod");
+            quiet = onCleanup(@() warning(was));
             run = phasecont.Run.continuation(m, startArg, args{:});
+            clear quiet
             [said, id] = lastwarn;
             if isempty(said)
                 lastwarn(oldText, oldId);
