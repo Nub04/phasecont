@@ -20,6 +20,14 @@
 - `Model.Sets` lists the `set` blocks of an `.ode` file, each with a table of its entries. Loading a model applies none of them.
 - VS Code: Find All References lists the places in a model that write a name, and Rename Symbol changes them all, also in included files, or changes nothing and says why. Hover on a name shows the line that defines it, completion offers the statement words and `pi`, `t`, `if`, `then` and `else` in a formula, and the file name after `#include` is a link.
 - `help phasecont` lists the functions, `ver` shows the version, the toolbox holds this file, and its license file includes the notices of the Rust standard library and the MinGW-w64 runtime.
+- One press of the Diagram button follows every equilibrium in the window and the branches from the branch points it finds, at most 20 of each, and the status line says what was left out. In 1.1.0 you had to pick one equilibrium first.
+- In the plane each run has an arrow head that shows the direction of time, and a click on a marked equilibrium picks it. Beside Run is Continue, which goes on with the last runs over another T. Under More are Hold (keeps a faded copy of the curves while a parameter changes), Manifolds (draws the stable and unstable manifolds of the picked saddle, from 1e-4 of the window size away from it), Section (marks where runs cross a value of a variable, or once every period), Angle x, y (draws a variable whose equations repeat every 2 pi as an angle) and Save picture (png, pdf or jpg).
+- The Time tab gives the period of the last run or says that it found none, plots the aux quantities of the file, and shows the data and the curve of a fit. For an ODE with one variable it draws the slope field and a line at each equilibrium, dashed when it is unstable.
+- The diagram can show the period or the frequency of cycles on its y axis, and Marks draws lines at parameter values that you type; a click on such a line moves the plane there. Delete branch removes the branch you clicked last. From run in the Run tab starts a branch of cycles from the last run of the plane. Export numbers in the Run tab and the Time tab writes the branches or runs to a CSV file or the workspace.
+- The Ensemble tab has Show "Basins", which colors each start by the stable equilibrium that its run ends at (within 1 percent of the window size), and for maps an Orbit diagram over one parameter. A saved session keeps its boxes.
+- An empty Studio window shows the first steps. The list "Examples and recent" opens built-in examples and the last eight files you opened, whose paths are kept in your MATLAB preferences until you press "Clear the list". The Open button also takes model files, and Check says when the opened file has changed on disk. A model file with `set` blocks gets one button per block. Ctrl+S, Ctrl+O, Ctrl+Enter (Check), F5 (Run), F8 (removes the last run) and Shift+F8 (brings it back) work in the window.
+- `exportLatex` takes several branches, such as `Branch = [1 3]`, and puts them into one figure with a table for each. Copy as script also draws the nullclines and arrows of an ODE with two variables.
+- [docs/xppaut.md](docs/xppaut.md) says where each XPPAUT menu is in Studio.
 - In a narrow window, such as half a screen, the side columns of Studio fold into the tabs Points and Model, so the plane keeps its size.
 
 ### Changed
@@ -28,6 +36,8 @@
 - A change of a parameter in Studio, or a model edit that keeps the variables and the kind, computes the runs again instead of removing them.
 - Studio and the editor ask before branches that are in no saved session are thrown away, also at the diagram's Clear button. The LaTeX tab asks before unsaved text is replaced.
 - Studio runs an ODE that has no `@ total` with T = 20, and a name that starts with `total`, such as `totaltime`, counts as `total`. The `Theme` "auto" follows the MATLAB desktop.
+- A map opened in the Studio window runs N = 100 steps when its file gives no `total`; the box shows the number. Scripts still have to give N.
+- Studio opens 1450 pixels wide where the screen has room, so that the diagram stands beside the plane. The Equations box has the whole width of its column.
 - In Studio the settings of the plane (axes, T, direction, window, coordinates and grid) are under the button More.
 - The editor no longer needs initial values and reads more spellings, such as `%` comments, `x'(t)`, `.^` and `1/3` in a value box. The Source tab shows the model that Check built.
 - `phasecont.continuation` accepts a one-sided `Bounds`, a lower-case `Type` and a start from a saved branch of a model with the same text and parameter names. `MaxStep` is refused here and in `simulate`, `ensemble` and `fit`, where 1.1.0 read it as `MaxSteps`: the step length is `Hmax`.
