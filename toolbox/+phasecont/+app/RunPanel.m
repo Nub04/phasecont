@@ -3829,6 +3829,8 @@ classdef RunPanel < handle
             end
             if ~isempty(press)
                 said = obj.halfToSay(said, br, call, press.Halves, first);
+            elseif state ~= "cancelled" && missed == ""
+                said = strip(said + " " + obj.leftBehind(br, call));
             end
             said = strip(said + " " + again);
             text = strip(strip(obj.Took + " " + obj.Earlier) + " " + said);
@@ -4425,6 +4427,40 @@ classdef RunPanel < handle
             elseif empty && bitand(halves, 1)
                 said = "";
             end
+        end
+
+        function text = leftBehind(~, br, call)
+            % Which part of From to To a run of Start did not follow because
+            % it goes one way from a start inside the range, or "". A run
+            % of cycles goes where the cycles are, and Dir does not change
+            % that.
+            text = "";
+            names = string(call(3:2:end));
+            bounds = lastValue(call(3:end), "Bounds");
+            if ~isscalar(br) || br.Type == "LC" || size(br.Alpha, 1) < 2 || numel(bounds) ~= 2 ...
+                    || ~all(isfinite(bounds)) || any(strcmpi("Switch", names))
+                return
+            end
+            a = br.Alpha(:, end);
+            slack = 1e-6 * (bounds(2) - bounds(1));
+            if a(1) <= bounds(1) + slack || a(1) >= bounds(2) - slack
+                return
+            end
+            if all(a >= a(1) - slack)
+                left = [bounds(1) a(1)];
+            elseif all(a <= a(1) + slack)
+                left = [a(1) bounds(2)];
+            else
+                return
+            end
+            dirs = ["-1" "+1"];
+            way = lastValue(call(3:end), "Direction");
+            if isempty(way)
+                way = 1;
+            end
+            text = sprintf("%s from %.6g to %.6g was not followed: Dir %s goes one way " ...
+                + "from the start. Set Dir to %s and press Start for that part.", ...
+                br.Free(end), left, dirs(1 + (way > 0)), dirs(1 + (way < 0)));
         end
 
         function text = stoodStill(obj, br, call)

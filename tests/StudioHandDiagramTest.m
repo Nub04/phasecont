@@ -218,6 +218,30 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "of the window"), st.Status);
         end
 
+        function aRunOneWaySaysWhichPartOfTheRangeItLeft(testCase)
+            st = testCase.open(testCase.Line);
+            r = st.Runner;
+            r.setSeed(phasecont.equilibrium(st.Plane.Model, 0.69, Params = 3.2));
+            r.setFree("r");
+            r.setBounds([2.8 4]);
+            testCase.start(st);
+            br = r.Branches{end};
+            testCase.assertGreaterThanOrEqual(min(br.Alpha), 3.2 - 1e-6);
+            testCase.verifySubstring(st.Status, ...
+                "r from 2.8 to 3.2 was not followed: Dir +1 goes one way from the start. " ...
+                + "Set Dir to -1 and press Start for that part.");
+            r.setDirection(-1);
+            testCase.start(st);
+            testCase.verifySubstring(st.Status, ...
+                "r from 3.2 to 4 was not followed: Dir -1 goes one way from the start. " ...
+                + "Set Dir to +1 and press Start for that part.");
+            % A range that ends at the start has nothing left over.
+            r.setDirection(1);
+            r.setBounds([3.2 4]);
+            testCase.start(st);
+            testCase.verifyFalse(contains(st.Status, "was not followed"), st.Status);
+        end
+
         function aCancelledPressLeavesNothingBehindTheNext(testCase)
             n = 120;
             eq = "v" + (2:n) + "'=v" + (1:n-1) + "-v" + (2:n);
