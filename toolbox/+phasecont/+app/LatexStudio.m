@@ -31,7 +31,7 @@ classdef LatexStudio < handle
     % Methods
     %   newDocument, setSource, setDigits, openFile, saveFile, insertModel,
     %   insertFigure, insertTable, insertDiagramFigure, insertDiagramTable,
-    %   compile, selectError, openPdf, delete
+    %   compile, selectError, openPdf, refreshDiagram, refreshBranches, delete
     %
     % Options of the command: Visible, Executable, Timeout, and Opener, a
     % function handle that Open PDF calls with the path of the PDF.

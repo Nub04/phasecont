@@ -98,7 +98,7 @@ classdef Studio < handle
     %
     % Methods: openModel, openSession, saveSession, show, setTheme,
     % setStatus, applyLayout, scriptText, copyScript, exportLatex,
-    % replaySession, delete. The window
+    % replaySession, exportLatexTo, delete. The window
     % closes with the close button or delete(app); both free the figure and
     % every panel in it.
 
