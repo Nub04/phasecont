@@ -53,6 +53,8 @@ classdef SliderStrip < handle
         ReleaseListener = []
         % True where the narrow row has room for longer limit boxes.
         LongBoxes (1,1) logical = false
+        % The width in pixels of the plot column, as fit got it.
+        Width (1,1) double = Inf
     end
 
     properties (SetAccess = private, Hidden)
@@ -109,6 +111,11 @@ classdef SliderStrip < handle
             end
         end
 
+        function tf = knobHeld(obj)
+            % True while the thumb of a row is held.
+            tf = obj.Grip ~= 0;
+        end
+
         function letGo(obj)
             % The mouse button went up. A drag that still holds a thumb ends
             % here; one that sent ValueChanged holds none.
@@ -136,7 +143,11 @@ classdef SliderStrip < handle
             % slider keeps a length that can be dragged.
             narrow = width < obj.NarrowWidth;
             long = width >= obj.LongWidth;
+            obj.Width = width;
             if narrow == obj.Narrow && long == obj.LongBoxes
+                for k = 1:numel(obj.Ui)
+                    obj.fitLimits(k);
+                end
                 return
             end
             obj.Narrow = narrow;
@@ -146,6 +157,7 @@ classdef SliderStrip < handle
             end
             for k = 1:numel(obj.Ui)
                 obj.fitValue(k);
+                obj.fitLimits(k);
             end
         end
 
@@ -444,6 +456,7 @@ classdef SliderStrip < handle
                 end
             end
             obj.fitValue(k);
+            obj.fitLimits(k);
             isParam = startsWith(code, "p:");
             ui.Diagram.Visible = isParam;
             if obj.Plane.jobBusy()
@@ -493,6 +506,45 @@ classdef SliderStrip < handle
             columns = row.ColumnWidth;
             if ~isequal(columns{box.Layout.Column}, width)
                 columns{box.Layout.Column} = width;
+                row.ColumnWidth = columns;
+            end
+        end
+
+        function fitLimits(obj, k)
+            % The two limit boxes of row K show their numbers whole, as the
+            % value box does, as far as the row keeps a slider that can be
+            % dragged; a number with an exponent takes two digits. While the
+            % mouse holds a thumb no width changes.
+            if obj.Grip == k
+                return
+            end
+            row = obj.Ui(k).From.Parent;
+            base = 56;
+            if obj.Narrow
+                base = 38 + 16 * obj.LongBoxes;
+            end
+            boxes = [obj.Ui(k).From, obj.Ui(k).To];
+            need = [base base];
+            r = obj.Ranges(k, :);
+            for i = 1:2
+                format = "%11.4g";
+                if contains(sprintf("%.4g", r(i)), "e")
+                    format = "%.2g";
+                end
+                boxes(i).ValueDisplayFormat = format;
+                if isfinite(r(i))
+                    need(i) = max(base, 7 * strlength(strtrim(sprintf(format, r(i)))) + 8);
+                end
+            end
+            columns = row.ColumnWidth;
+            % What the row has beside the slider and the two limit boxes.
+            others = [columns{[1 5 6 7]}];
+            room = obj.Width - sum(others) - 6 * row.ColumnSpacing - 40;
+            if sum(need) > room
+                need = base + floor(max(0, room - 2 * base) * (need - base) / max(1, sum(need - base)));
+            end
+            if ~isequal(columns([2 4]), num2cell(need))
+                columns([2 4]) = num2cell(need);
                 row.ColumnWidth = columns;
             end
         end

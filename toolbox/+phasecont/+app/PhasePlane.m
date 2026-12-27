@@ -104,7 +104,25 @@ classdef PhasePlane < handle
     %
     % Points. Each marked point has a name (P1, P2, ...) on the plot, in the
     % points table and in the trace-determinant view. The line under the
-    % plot says what the colors and marks of the present view mean.
+    % plot says what the colors and marks of the present view mean. A click
+    % on a marked equilibrium (within 8 pixels) picks it and starts no run,
+    % and the pick stays while a slider or a table moves a parameter. The
+    % button Manifolds under More draws the stable and unstable
+    % manifolds of a picked saddle.
+    %
+    % Runs. In the 2D view an arrow head on each run shows the way t
+    % increases. Continue, beside Run, goes on the last runs for another T.
+    % Hold, under More, keeps the curves shown now in a lighter color while
+    % parameters change; a second press releases them.
+    %
+    % More. "Angle x, y" draws a variable as an angle, from 0 to 2 pi or
+    % from -pi to pi, and is refused when the right-hand side changes as the
+    % variable grows by 2 pi. "Section" marks where the runs cross a value of
+    % a variable (up, down or both), or, for a model that uses t, the states
+    % every period P. "Save picture" writes the plot, or the bifurcation
+    % diagram, to a png, pdf or jpg file. Graphics tags: pc-wrap-x,
+    % pc-wrap-y, pc-section-cut, pc-section-value, pc-section (the marks;
+    % UserData has their times T and states X), pc-save-picture.
     %
     % Edits. A parameter edited in the table computes the runs on screen
     % again with the new value and solves the equilibria found by click from
@@ -210,7 +228,9 @@ classdef PhasePlane < handle
     % UserData; its vertices are refined on the true right-hand side, and
     % a pole or a jump draws no line), in the cobweb view pc-cobweb,
     % pc-cobweb-graph and pc-cobweb-diagonal, and on the phase line
-    % pc-line-graph, pc-line-zero and pc-line-end (the end of a run).
+    % pc-line-graph, pc-line-zero and pc-line-end (the end of a run). The
+    % arrow head of a run is pc-run-head, a manifold pc-manifold and a held
+    % curve pc-held-* after the tag it copies.
     % The automatic search uses pc-auto-equilibrium, pc-auto-label and the
     % table pc-auto-table; the ring of the picked point is pc-selected-point.
     % moveTo draws pc-moved-state (a diamond) and pc-moved-cycle. The point
@@ -362,10 +382,9 @@ classdef PhasePlane < handle
         % The z variable and the range of the first 3D view (firstThreeD),
         % which Reset gives again; no variable before that view.
         First3D struct = struct("Index", 0, "Range", [0 0])
-        % Every point that has had a name since the parameters and slice
-        % values NamedAt hold, one per row as listedStates gives it, with the
-        % number in its name (P1, P2 ...), and the rows and numbers of the
-        % list shown now.
+        % Every point that has had a name since the parameter values NamedAt,
+        % one per row as listedStates gives it, with the number in its name
+        % (P1, P2 ...), and the rows and numbers of the list shown now.
         NamedStates (:,:) double = zeros(0, 0)
         NameNumbers (1,:) double = zeros(1, 0)
         NamedAt (:,1) double = zeros(0, 1)
@@ -411,6 +430,16 @@ classdef PhasePlane < handle
         % The trajectories of the opening picture: they are not counted when
         % the app says how many runs it removed.
         OpeningRuns (1,:) cell = cell(1, 0)
+        % The runs of the last click, Run or Fill, which Continue goes on.
+        LastRuns (1,:) cell = cell(1, 0)
+        % The saddles whose manifolds are drawn, one state per column, and
+        % the runs of those manifolds.
+        Saddles (:,:) double = zeros(0, 0)
+        ManifoldRuns (1,:) cell = cell(1, 0)
+        % Saddles that a held slider lost, said when the knob is let go.
+        LostSaddles (1,1) double = 0
+        % The parameter values the held curves were made with.
+        HeldAt (1,1) string = ""
         % The runs drawn so far and the place of each in the color order of
         % the axes, which it keeps over every redraw.
         ColorRuns (1,:) cell = cell(1, 0)
@@ -431,6 +460,24 @@ classdef PhasePlane < handle
         % The 3D view that was left last, as struct(Name, Range, View), for
         % the 3D tab to bring back; empty when there is none.
         Last3D = []
+        % The variables drawn as angles (the lists "Angle"), 1 for 0 to 2 pi
+        % and 2 for -pi to pi, the window each one had before, and the
+        % sentence about one that had to be taken back.
+        AngleNames (1,:) string = strings(1, 0)
+        AngleCodes (1,:) uint8 = zeros(1, 0, "uint8")
+        AngleWindows (:,4) double = zeros(0, 4)
+        AngleNote (1,1) string = ""
+        % The row "Section": the cut (0 off, 1 a value of a variable, 2 every
+        % period), the variable, the text of the value box and its number
+        % (NaN while there is none), and the crossings that count (bit 1 up,
+        % bit 2 down). Nothing has a value until the user gives one.
+        SectionKind (1,1) uint8 = 0
+        SectionVariable (1,1) string = ""
+        SectionText (1,1) string = ""
+        SectionValue (1,1) double = NaN
+        SectionWays (1,1) uint8 = 0
+        % True while a copy of the plot is made only to be saved as a file.
+        Exporting (1,1) logical = false
         % The widgets of the side column: a phasecont.app.TraceDetView and a
         % phasecont.app.OrbitPanel.
         TraceView = []
@@ -447,6 +494,10 @@ classdef PhasePlane < handle
             + "In the Run tab, type State, Roots N and ReMin, then press Start."
         ThreeDNote = "3D view: the nullclines are off. Drag to rotate; a click starts a run on the plane z = its slice value."
         NullclineGrid = 101
+        % The colors of the unstable and of the stable manifold of a saddle,
+        % on a light and on a dark background alike.
+        UnstableColor = [0.78 0.15 0.62]
+        StableColor = [0.13 0.60 0.28]
         % The nullclines of the x and of the y axis variable: their colors
         % and line styles, on the plane and in the line under it.
         NullclineColors = [0.85 0.33 0.10; 0.00 0.45 0.74]
@@ -528,9 +579,23 @@ classdef PhasePlane < handle
         % Bit of Marks: the user gave the y range of the phase line, which a
         % zoom then keeps.
         YGivenBit = uint8(128)
+        % The barbs of the arrow head of a run, and the least length of the
+        % run that gets one, both with each axis scaled by its range.
+        HeadBarb = 0.025
+        HeadLeast = 0.04
+        % A click this many pixels or less from the center of a marked
+        % equilibrium picks it.
+        PickPixels = 8
+        % The width of Run and of Continue in the start row.
+        RunWidth = 44
+        ContinueWidth = 62
+        % How far from a saddle the runs of its manifolds start, as a part of
+        % the window size: each axis is scaled by its range.
+        ManifoldStart = 1e-4
         % Bits that say what a run of Items was.
         OpeningBit = uint8(1)
         InitialBit = uint8(2)
+        ManifoldBit = uint8(4)
     end
 
     methods
@@ -555,6 +620,9 @@ classdef PhasePlane < handle
             % marks the point in the plane and SelectedPoint is the start of
             % the next run. K = 0 clears the pick. A K beyond the list is the
             % error phasecont:app:badPoint. A new search clears the pick.
+            % In the window the pick stays when a parameter or a slice value
+            % is changed by a slider or a table: it goes to the same point of
+            % the new list. A click on a marked equilibrium picks it too.
             arguments
                 app (1,1) phasecont.app.PhasePlane
                 k (1,1) {mustBeInteger, mustBeNonnegative}
@@ -963,9 +1031,10 @@ classdef PhasePlane < handle
                 error("phasecont:app:sameAxes", ...
                     "The two axes need different variables.");
             end
+            app.releaseHeld();
             app.XIndex = ix;
             app.YIndex = iy;
-            app.Window = app.defaultWindow(ix, iy);
+            app.Window = app.turnWindow(app.defaultWindow(ix, iy));
             msg = sprintf("Plotting %s against %s.", yname, xname);
             if app.needsZ() && (app.ZIndex == ix || app.ZIndex == iy)
                 % Cylindrical and spherical coordinates need the z axis: it
@@ -987,7 +1056,7 @@ classdef PhasePlane < handle
             end
             app.refreshControls();
             app.redraw();
-            msg = msg + app.tellPanels("view");
+            msg = msg + app.roleNote() + app.tellPanels("view");
             app.setStatus(msg);
             app.updateEquilibria(false);
         end
@@ -1018,6 +1087,8 @@ classdef PhasePlane < handle
                     app.drawEigenvectors(app.Items{k});
                 end
             end
+            % So are the arrow heads of the runs.
+            app.drawRunHeads();
             app.updateEquilibria(false);
         end
 
@@ -1260,7 +1331,7 @@ classdef PhasePlane < handle
             app.redraw();
             % The ensemble marks and the fit overlay were drawn in the old
             % coordinates; they are removed, as for a change of parameter.
-            msg = msg + app.tellPanels("coordinates");
+            msg = msg + app.roleNote() + app.tellPanels("coordinates");
             app.setStatus(msg);
             app.updateEquilibria(false);
             % The new view can hold none of the equilibria: say so, since an
@@ -1300,6 +1371,8 @@ classdef PhasePlane < handle
             app.stashRuns(1:numel(app.Items));
             app.Items = cell(1, 0);
             app.OpeningRuns = cell(1, 0);
+            app.forgetRuns();
+            app.releaseHeld();
             app.Marks = bitand(app.Marks, bitcmp(bitor(app.PendingBit, app.DroppedBit)));
             app.redrawItems();
             note = app.tellPanels("clear");
@@ -1377,6 +1450,7 @@ classdef PhasePlane < handle
             end
             old = app.Model;
             ownedOld = app.OwnsModel;
+            app.releaseHeld();
             app.Model = S.Model;
             app.OwnsModel = true;
             app.Items = S.Items;
@@ -1388,6 +1462,12 @@ classdef PhasePlane < handle
             app.Studio.setModel(app.Model);
             app.resetToModel();
             app.SessionRows = [];
+            % The angles and the section are those of the file, not those of
+            % the last model.
+            app.AngleNames = strings(1, 0);
+            app.AngleCodes = zeros(1, 0, "uint8");
+            app.AngleWindows = zeros(0, 4);
+            app.dropSection();
             app.takeCoordinateOptions(phasecont.internal.sessionCodec.readApp(file), ...
                 struct("Coordinates", "", "Convention", "", "Grid", ""));
             app.refreshControls();
@@ -1421,7 +1501,7 @@ classdef PhasePlane < handle
             end
             src = app.Axes;
             fig = figure(Name = "PhaseCont phase plane (copy)", Tag = "pc-pop-out-figure", ...
-                Visible = app.Figure.Visible, WindowStyle = "normal");
+                Visible = app.popVisibility(), WindowStyle = "normal");
             if isprop(fig, "Theme") && isprop(app.Figure, "Theme")
                 fig.Theme = app.Figure.Theme.BaseColorStyle;
             end
@@ -1458,6 +1538,14 @@ classdef PhasePlane < handle
                 title(ax, cellstr(app.popTitle()), Interpreter = "none");
             else
                 title(ax, src.Title.String);
+            end
+            % Held curves are of other values than those of the title.
+            if ~isempty(findobj(ax, "-regexp", "Tag", "^pc-held-"))
+                note = "lighter: held curves";
+                if app.HeldAt ~= ""
+                    note = "lighter: held at " + app.HeldAt;
+                end
+                ax.Title.String = [cellstr(ax.Title.String); cellstr(note)];
             end
             % The window switches the Cartesian grid off under a guide grid.
             ax.XGrid = src.XGrid;
@@ -1739,6 +1827,7 @@ classdef PhasePlane < handle
             % axes, view, T and the notes.
             m = app.Model;
             n = numel(m.Variables);
+            app.forgetRuns();
             notes = strings(0, 1);
             o = m.Options;
             app.Last3D = [];
@@ -2060,6 +2149,7 @@ classdef PhasePlane < handle
             if app.ZIndex > 0
                 app.NullclinesOn = false;
             end
+            app.releaseHeld();
             app.updateThreeDNote();
             msg = msg + app.dropWrongGrid();
             app.refreshControls();
@@ -2123,6 +2213,7 @@ classdef PhasePlane < handle
             if ~isfield(app.Ui, "ColorLine") || ~isvalid(app.Ui.ColorLine)
                 return
             end
+            app.updateRunButtons();
             app.Ui.ColorLine.Text = char(strjoin(app.colorParts(), " &nbsp; "));
             tip = regexprep(strjoin(app.colorParts(), "   "), ...
                 ["<[^>]*>" "&nbsp;" "&#\d+;"], ["" " " ""]);
@@ -2265,6 +2356,18 @@ classdef PhasePlane < handle
                         + " " + text + "</font>"; %#ok<AGROW>
                 end
             end
+            if app.HeldAt ~= "" || ~isempty(findobj(app.Axes, "-regexp", "Tag", "^pc-held-"))
+                if app.HeldAt == ""
+                    parts(end+1) = "lighter: held curves";
+                else
+                    parts(end+1) = "lighter: held at " + app.HeldAt;
+                end
+            end
+            if ~isempty(app.ManifoldRuns)
+                hex = @(c) sprintf("%02x%02x%02x", round(255 * c));
+                parts(end+1) = "<font color=""#" + hex(app.UnstableColor) + """>&#9644; unstable</font> " ...
+                    + "<font color=""#" + hex(app.StableColor) + """>&#9644; stable</font> manifold";
+            end
             % A delay model has no search, and none runs while a variable off
             % the axes has no value; a point in Items is still marked.
             off = app.offAxes();
@@ -2309,7 +2412,9 @@ classdef PhasePlane < handle
         end
 
         function timeChanged(app)
-            % The items of the plane changed: the Time tab draws them.
+            % The items of the plane changed: the Time tab draws them, and
+            % the section marks their points.
+            app.drawSection();
             if ~isempty(app.Times) && isvalid(app.Times)
                 app.Times.refresh();
             end
@@ -2397,8 +2502,14 @@ classdef PhasePlane < handle
             if back
                 app.NullclinesOn = true;
             end
+            was = app.ZIndex;
             try
                 app.setZAxis(name);
+                if app.ZIndex ~= was
+                    % A z variable chosen in the list: its range holds the
+                    % runs, as at the first click on the 3D tab.
+                    app.fitThreeD();
+                end
             catch err
                 % The 3D view stays, and so do its nullclines off.
                 if back
@@ -2603,6 +2714,7 @@ classdef PhasePlane < handle
                 msg = sprintf("Integrated from %s over |t| up to %.4g.", app.coordText(x0, "%.4g"), T);
             end
             stops = strings(1, 0);
+            app.LastRuns = num2cell(tr);
             for k = 1:numel(tr)
                 app.Items{end+1} = tr(k);
                 app.drawItem(tr(k));
@@ -2729,6 +2841,7 @@ classdef PhasePlane < handle
                 tr = tr([]);
                 return
             end
+            app.LastRuns = {tr};
             app.Items{end+1} = tr;
             app.drawItem(tr);
             if app.View == "cobweb"
@@ -2846,8 +2959,9 @@ classdef PhasePlane < handle
             end
             [V, ~] = eig(c.Jacobian);
             range = [app.Window(2) - app.Window(1), app.Window(4) - app.Window(3)];
-            x0 = pt.U(app.XIndex);
-            y0 = pt.U(app.YIndex);
+            at = app.toDisplay([pt.U(app.XIndex) pt.U(app.YIndex)]);
+            x0 = at(1);
+            y0 = at(2);
             ax0 = app.Axes;
             for k = 1:2
                 d = [V(app.XIndex, k), V(app.YIndex, k)];
@@ -2920,6 +3034,7 @@ classdef PhasePlane < handle
             removed = nnz(isRun);
             app.Items = app.Items(~isRun);
             app.Generation = app.Generation + 1;
+            app.forgetRuns();
         end
 
         function text = describeLoaded(app)
@@ -2934,6 +3049,10 @@ classdef PhasePlane < handle
         end
 
         function setStatus(app, text)
+            if app.AngleNote ~= ""
+                text = text + " " + app.AngleNote;
+                app.AngleNote = "";
+            end
             app.Status = text;
             if isfield(app.Ui, "Status") && isvalid(app.Ui.Status)
                 app.Ui.Status.Text = char(text);
@@ -3042,7 +3161,8 @@ classdef PhasePlane < handle
             % The window in the order of the variables, or [] where the axes
             % do not show the variables themselves.
             w = [];
-            if app.Coordinates == "euclidean" && numel(app.Model.Variables) == 2
+            if app.Coordinates == "euclidean" && numel(app.Model.Variables) == 2 ...
+                    && ~any(app.angleOf([app.XIndex app.YIndex]))
                 w = app.Window;
                 if app.XIndex == 2
                     w = w([3 4 1 2]);
@@ -3053,7 +3173,8 @@ classdef PhasePlane < handle
         function ax = orbitAxes(app)
             % The axes the closed-orbit marks go on, or [].
             ax = [];
-            if app.Coordinates == "euclidean" && app.ZIndex == 0 && app.View == "ode"
+            if app.Coordinates == "euclidean" && app.ZIndex == 0 && app.View == "ode" ...
+                    && ~any(app.angleOf([app.XIndex app.YIndex]))
                 ax = app.Axes;
             end
         end
@@ -3289,6 +3410,7 @@ classdef PhasePlane < handle
                         zw = paddedRange(P(:, 3));
                     end
             end
+            w = app.turnWindow(w);
         end
 
         function pts = equilibriaOfBox(app, w, zw)
@@ -3385,6 +3507,11 @@ classdef PhasePlane < handle
             % by the rule of the opening window. A script's setZAxis keeps
             % the start value +/- max(1, |value|).
             app.setZAxis(name);
+            app.fitThreeD();
+        end
+
+        function fitThreeD(app)
+            % The z range of a new 3D view: the rule of the opening window.
             if app.ZIndex == 0 || ~isempty(app.modelZRange(app.ZIndex))
                 return
             end
@@ -3434,6 +3561,7 @@ classdef PhasePlane < handle
                 app.SearchCount = app.SearchCount + 1;
                 try
                     [app.AutoEquilibria, noStart] = app.searchEquilibria();
+                    app.AutoEquilibria = app.onePerTurn(app.AutoEquilibria);
                     if app.Coordinates ~= "euclidean"
                         app.AutoSingular = app.searchSingular();
                         app.dropCovered();
@@ -3497,6 +3625,10 @@ classdef PhasePlane < handle
             line = app.lineText();
             if line ~= "" && ~contains(app.Status, line)
                 app.setStatus(strtrim(app.Status + " " + line));
+            end
+            % The Time tab of a one-variable model has a line at each one.
+            if any(app.View == ["line" "cobweb"]) && ~app.Held
+                app.timeChanged();
             end
         end
 
@@ -3602,7 +3734,9 @@ classdef PhasePlane < handle
             % a parameter), also after a window that left it out.
             U = app.listedStates();
             if ~isempty(U) && ~isequaln(U, app.ListedPoints)
-                at = [app.Params; app.Slice];
+                % The points move with the parameters only: a start value or
+                % a slice value leaves each where it is.
+                at = app.Params;
                 if ~isequaln(at, app.NamedAt)
                     % The points have moved: one that left the list is gone.
                     app.NamedStates = app.ListedPoints;
@@ -3736,6 +3870,7 @@ classdef PhasePlane < handle
             ax = app.Axes;
             delete(findobj(ax, "Tag", "pc-selected-point"));
             pt = app.SelectedPoint;
+            app.updateManifoldButton();
             if isempty(pt)
                 return
             end
@@ -3763,7 +3898,11 @@ classdef PhasePlane < handle
             color = [0.80 0.20 0.65];
             if ~isempty(app.Moved.Orbit)
                 idx = app.plottedIndices();
-                O = app.toDisplay(app.Moved.Orbit(:, idx));
+                if any(app.angleOf(idx))
+                    O = app.angleCurve(app.Moved.Orbit(:, idx));
+                else
+                    O = app.toDisplay(app.Moved.Orbit(:, idx));
+                end
                 c = num2cell(O, 1);
                 line(ax, c{:}, Color = color, LineWidth = 1.5, ...
                     Tag = "pc-moved-cycle", PickableParts = "none", HitTest = "off");
@@ -3883,8 +4022,7 @@ classdef PhasePlane < handle
                     % The coordinates that are not plotted, so that a point
                     % such as (0, 0, 3) is not read as (0, 0) at the slice.
                     u = app.hiddenZero(pt.U(others), others);
-                    type = strjoin(app.Model.Variables(others) ...
-                    + " = " + compose("%.4g", u.'), ", ") + "; " + type;
+                    type = app.withHidden(type, others, u);
                 end
                 data{j, nc + 1} = char(type);
             end
@@ -3925,7 +4063,7 @@ classdef PhasePlane < handle
                 app.showTraceDet(found);
                 return
             end
-            tbl.ColumnWidth = [widths, {'auto'}];
+            tbl.ColumnWidth = [widths, {app.typeWidth(data, widths)}];
             tbl.ColumnFormat = [repmat({'short g'}, 1, nc), {[]}];
             if ~isequaln(tbl.Data, data) || ~isequal(string(tbl.RowName(:)), rowNames(:))
                 tbl.RowName = {};
@@ -4044,7 +4182,7 @@ classdef PhasePlane < handle
             plain = any(textField(f, "coordinates") == ["" "euclidean"]);
             bad = strings(1, 0);
             for key = ["x" "window" "T" "direction" "field" "nullclines" "parameters" "slice" ...
-                    "sliders" "maxSteps" "clickMode" "equilibria"]
+                    "sliders" "maxSteps" "clickMode" "equilibria" "manifolds" "wrap" "section"]
                 if ~isfield(f, key)
                     continue
                 end
@@ -4072,6 +4210,66 @@ classdef PhasePlane < handle
             vars = reshape(m.Variables, 1, []);
             v = f.(key);
             switch key
+                case "wrap"
+                    ok = isstruct(v) && isscalar(v) && all(isfield(v, ["names" "ranges"]));
+                    if ok
+                        names = reshape(string(v.names), 1, []);
+                        [known, code] = ismember(reshape(string(v.ranges), 1, []), ["0 to 2 pi" "-pi to pi"]);
+                        ok = ~isempty(names) && numel(names) == numel(code) && all(known) ...
+                            && all(ismember(names, vars)) && numel(unique(names)) == numel(names) ...
+                            && any(app.View == ["ode" "map" "line"]);
+                    end
+                    if ok
+                        app.AngleNames = names;
+                        app.AngleCodes = uint8(code);
+                        % Turned off, the window of the model comes back.
+                        app.AngleWindows = repmat(app.defaultWindow(app.XIndex, app.YIndex), numel(names), 1);
+                    end
+                case "section"
+                    ok = isstruct(v) && isscalar(v) && app.noSectionReason() == "";
+                    if ok && isfield(v, "period")
+                        P = givenOrNaN(v.period);
+                        ok = ~m.Autonomous && isfinite(P) && P > 0;
+                        if ok
+                            app.SectionKind = 2;
+                            app.SectionValue = P;
+                        end
+                    elseif ok
+                        ok = all(isfield(v, ["variable" "value" "direction"])) ...
+                            && isTextField(v.variable) && any(vars == string(v.variable)) ...
+                            && isTextField(v.direction) && isfinite(givenOrNaN(v.value));
+                        if ok
+                            ways = find(["up" "down" "both"] == string(v.direction), 1);
+                            ok = ~isempty(ways);
+                        end
+                        if ok
+                            app.SectionKind = 1;
+                            app.SectionVariable = string(v.variable);
+                            app.SectionValue = givenOrNaN(v.value);
+                            app.SectionWays = uint8(ways);
+                        end
+                    end
+                    if ok
+                        app.SectionText = phasecont.internal.exactText(app.SectionValue);
+                        thinned = nnz(cellfun(@(c) ~isempty(c.Thin), app.ownRuns()));
+                        if thinned > 0
+                            app.Notes(end+1, 1) = thinnedNote(thinned);
+                        end
+                    end
+                case "manifolds"
+                    n = numel(vars);
+                    ok = isstruct(v) && isscalar(v) && all(isfield(v, ["items" "saddles"])) ...
+                        && isnumeric(v.items) && isnumeric(v.saddles) && ~isempty(v.items) ...
+                        && all(v.items == fix(v.items) & v.items >= 1 & v.items <= numel(app.Items)) ...
+                        && mod(numel(v.saddles), n) == 0 && all(isfinite(v.saddles));
+                    if ok
+                        list = app.Items(v.items(:).');
+                        ok = all(cellfun(@(c) isa(c, "phasecont.Trajectory"), list));
+                    end
+                    if ok
+                        app.ManifoldRuns = list;
+                        app.Saddles = reshape(double(v.saddles), n, []);
+                    end
                 case "maxSteps"
                     ok = isnumeric(v) && isscalar(v) && isreal(v) && v >= 1 && v <= flintmax && v == fix(v);
                     if ok && v ~= app.DefaultMaxSteps
@@ -4221,6 +4419,20 @@ classdef PhasePlane < handle
             if app.ClickMode ~= "Integrate"
                 f.clickMode = char(app.ClickMode);
             end
+            turned = ismember(app.AngleNames, vars);
+            if any(turned)
+                words = ["0 to 2 pi" "-pi to pi"];
+                f.wrap = struct("names", {cellstr(app.AngleNames(turned))}, ...
+                    "ranges", {cellstr(words(app.AngleCodes(turned)))});
+            end
+            % A section only once it has all it needs.
+            if app.SectionKind == 2 && ~isnan(app.SectionValue)
+                f.section = struct("period", app.SectionValue);
+            elseif app.SectionKind == 1 && ~isnan(app.SectionValue) && app.SectionWays > 0
+                words = ["up" "down" "both"];
+                f.section = struct("variable", char(app.SectionVariable), ...
+                    "value", app.SectionValue, "direction", char(words(app.SectionWays)));
+            end
             if ~isempty(app.Sliders) && isvalid(app.Sliders)
                 init = app.modelStart();
                 rows = app.Sliders.rows();
@@ -4228,6 +4440,11 @@ classdef PhasePlane < handle
                     f.sliders = struct("target", cellstr(rows.Codes).', ...
                         "from", num2cell(rows.Ranges(:, 1)), "to", num2cell(rows.Ranges(:, 2)));
                 end
+            end
+            % The runs that are manifolds, by their place among the items.
+            at = find(cellfun(@(c) holds(app.ManifoldRuns, c), app.Items));
+            if ~isempty(at)
+                f.manifolds = struct("items", at, "saddles", reshape(app.Saddles, 1, []));
             end
             % The values of the file, not those of the model: a copy made by
             % withParams holds others, and a session stores only the text.
@@ -4304,6 +4521,7 @@ classdef PhasePlane < handle
                 msg = msg + sprintf(" The 3D view is on, with %s on the z axis.", app.Model.Variables(app.ZIndex));
             end
             if changed
+                app.releaseHeld();
                 app.Window = app.defaultWindow(app.XIndex, app.YIndex);
                 if app.ZIndex > 0
                     app.ZWindow = app.defaultZWindow(app.ZIndex);
@@ -4444,6 +4662,9 @@ classdef PhasePlane < handle
             idx = app.plottedIndices();
             if app.Coordinates == "euclidean"
                 s = app.Model.Variables(idx(k));
+                if app.angleOf(idx(k))
+                    s = s + " (mod 2 pi)";
+                end
             else
                 L = phasecont.internal.coordMap.labels(app.Coordinates, app.Convention, ...
                     app.Model.Variables(idx));
@@ -4691,6 +4912,37 @@ classdef PhasePlane < handle
             end
         end
 
+        function text = withHidden(app, type, others, u)
+            % The text of the Type column of a point whose variables OTHERS,
+            % with values U, are not plotted. One goes first, as it did; with
+            % two or more the type goes first, so that it is not cut off.
+            values = strjoin(app.Model.Variables(others) + " = " + compose("%.4g", u(:).'), ", ");
+            if isscalar(others)
+                text = values + "; " + type;
+            else
+                text = type + "; " + values;
+            end
+        end
+
+        function width = typeWidth(app, data, widths)
+            % The width of the Type column: it stretches while the table holds
+            % its longest text, and else takes the pixels of that text, so
+            % that the table scrolls.
+            width = 'auto';
+            if isempty(data)
+                return
+            end
+            need = 12 + ceil(app.CharPixels * max(cellfun(@numel, data(:, end))));
+            at = getpixelposition(app.Ui.AutoTable);
+            room = at(3);
+            if room < 100
+                room = 240;
+            end
+            if need > room - sum([widths{:}]) - 40
+                width = need;
+            end
+        end
+
         function rows = singularRows(app, idx, nc)
             % The rows of the list for the equilibria on the singular set:
             % the radius, 0, and a dash where the angle is not defined.
@@ -4732,8 +4984,7 @@ classdef PhasePlane < handle
                 end
                 if ~isempty(others)
                     u = app.startValues(others);
-                    type = strjoin(app.Model.Variables(others) ...
-                        + " = " + compose("%.4g", u(others).'), ", ") + "; " + type;
+                    type = app.withHidden(type, others, u(others));
                 end
                 rows{j, nc + 1} = char(type);
             end
@@ -4933,6 +5184,9 @@ classdef PhasePlane < handle
             app.redrawItems();
             app.drawAuto();
             app.drawMoved();
+            for h = reshape(findobj(app.Axes, "-regexp", "Tag", "^pc-held-"), 1, [])
+                app.paintHeld(h);
+            end
             if ~isempty(app.TraceView) && isvalid(app.TraceView)
                 app.TraceView.refreshTheme();
             end
@@ -4940,7 +5194,7 @@ classdef PhasePlane < handle
 
         function redrawItems(app)
             ax = app.Axes;
-            delete(findobj(ax, "-regexp", "Tag", "^pc-(trajectory|start|cobweb|line-end|eigenvector|equilibrium-.*)$"));
+            delete(findobj(ax, "-regexp", "Tag", "^pc-(trajectory|manifold|run-head|start|cobweb|line-end|eigenvector|equilibrium-.*)$"));
             % Runs that left the plane give up their places.
             kept = cellfun(@(c) ~isempty(runAt(app.Items, c)), app.ColorRuns);
             app.ColorRuns = app.ColorRuns(kept);
@@ -5002,6 +5256,11 @@ classdef PhasePlane < handle
             % A run is drawn in its own place of the color order; a new one
             % takes the next place.
             next = app.Axes.ColorOrderIndex;
+            if holds(app.ManifoldRuns, it)
+                app.drawManifoldRun(it);
+                app.Axes.ColorOrderIndex = next;
+                return
+            end
             at = runAt(app.ColorRuns, it);
             if isempty(at)
                 app.ColorRuns{end+1} = it;
@@ -5019,6 +5278,83 @@ classdef PhasePlane < handle
             for h = reshape(made(1:numel(made) - old), 1, [])
                 if any(strcmp(h.Tag, {'pc-trajectory', 'pc-cobweb'}))
                     setappdata(h, "pcRun", it);
+                    if strcmp(h.Tag, 'pc-trajectory')
+                        app.drawRunHead(it, h.Color);
+                    end
+                end
+            end
+        end
+
+        function drawManifoldRun(app, tr)
+            % A run of a manifold: in its own color, Tag pc-manifold, with no
+            % start dot. It takes no place in the color order of the runs.
+            old = numel(app.Axes.Children);
+            app.drawShapes(tr);
+            made = app.Axes.Children;
+            color = app.StableColor;
+            if tr.TSpan(2) > tr.TSpan(1)
+                color = app.UnstableColor;
+            end
+            for h = reshape(made(1:numel(made) - old), 1, [])
+                if strcmp(h.Tag, 'pc-start')
+                    delete(h);
+                elseif strcmp(h.Tag, 'pc-trajectory')
+                    h.Tag = "pc-manifold";
+                    h.Color = color;
+                    h.LineWidth = 1.8;
+                    setappdata(h, "pcRun", tr);
+                    app.drawRunHead(tr, color);
+                end
+            end
+        end
+
+        function drawRunHead(app, tr, color)
+            % One arrow head halfway along the part of the run TR that the
+            % window shows, pointing the way t increases (Tag pc-run-head).
+            % As the heads of the field it is built with each axis scaled by
+            % its range. A run of one row and one that hardly moves get none.
+            if app.View ~= "ode" || app.ZIndex > 0 || numel(tr.T) < 2
+                return
+            end
+            w = app.Window;
+            corner = [w(1) w(3)];
+            range = [w(2) - w(1), w(4) - w(3)];
+            if any(app.angleOf([app.XIndex app.YIndex]))
+                % No head on the break between the two sides.
+                P = app.angleCurve(tr.X(:, [app.XIndex app.YIndex]));
+            else
+                P = app.toDisplay(tr.X(:, [app.XIndex app.YIndex]));
+            end
+            U = (P(:, 1:2) - corner) ./ range;
+            if tr.T(end) < tr.T(1)
+                U = flipud(U);
+            end
+            D = diff(U, 1, 1);
+            len = hypot(D(:, 1), D(:, 2));
+            inside = all(U >= 0 & U <= 1, 2);
+            len(~(inside(1:end-1) & inside(2:end))) = 0;
+            along = cumsum(len);
+            if ~(along(end) >= app.HeadLeast)
+                return
+            end
+            k = find(along >= along(end) / 2, 1);
+            d = D(k, :) / len(k);
+            tip = U(k, :) + d * (along(end) / 2 - along(k) + len(k) + app.HeadBarb / 2);
+            a = 25;
+            barb = @(s) app.HeadBarb * [cosd(a) * d(1) - s * sind(a) * d(2), ...
+                s * sind(a) * d(1) + cosd(a) * d(2)];
+            Q = corner + [tip - barb(1); tip; tip - barb(-1)] .* range;
+            line(app.Axes, Q(:, 1), Q(:, 2), Color = color, LineWidth = 1.5, ...
+                Tag = "pc-run-head", PickableParts = "none");
+        end
+
+        function drawRunHeads(app)
+            % The heads again, for the window that the axes have now.
+            delete(findobj(app.Axes, "Tag", "pc-run-head"));
+            for h = reshape(findobj(app.Axes, "-regexp", "Tag", "^pc-(trajectory|manifold)$"), 1, [])
+                run = getappdata(h, "pcRun");
+                if ~isempty(run)
+                    app.drawRunHead(run, h.Color);
                 end
             end
         end
@@ -5040,6 +5376,8 @@ classdef PhasePlane < handle
                 app.drawTrajectoryLine(it);
             elseif isa(it, "phasecont.Trajectory") && app.Coordinates ~= "euclidean"
                 app.drawTrajectoryMapped(it);
+            elseif isa(it, "phasecont.Trajectory") && any(app.angleOf(app.plottedIndices()))
+                app.drawTrajectoryWrapped(it);
             elseif isa(it, "phasecont.Trajectory")
                 h = plot(it, Parent = ax, Var = app.plottedIndices());
                 set(h, PickableParts = "none");
@@ -5084,22 +5422,46 @@ classdef PhasePlane < handle
             end
         end
 
+        function drawTrajectoryWrapped(app, tr)
+            % A run with a variable drawn as an angle: the line breaks where
+            % it leaves at one side and comes back in at the other. Colors,
+            % marks and tags are those of Trajectory.plot.
+            ax = app.Axes;
+            idx = app.plottedIndices();
+            [color, after] = phasecont.internal.nextColor(ax);
+            if app.Model.IsMap
+                P = app.toDisplay(tr.X(:, idx));
+                h = line(ax, P(:, 1), P(:, 2), LineStyle = "none", Marker = ".", ...
+                    Color = color, Tag = "pc-trajectory", PickableParts = "none");
+                h.UserData = struct("PhaseContRows", (1:size(P, 1)).');
+            else
+                [P, rows] = app.angleCurve(tr.X(:, idx));
+                h = line(ax, P(:, 1), P(:, 2), Color = color, Tag = "pc-trajectory", ...
+                    PickableParts = "none");
+                phasecont.internal.drawThin(h, P(:, 1), P(:, 2), rows);
+            end
+            line(ax, P(1, 1), P(1, 2), Marker = "o", LineStyle = "none", MarkerSize = 5, ...
+                Color = color, MarkerFaceColor = color, Tag = "pc-start", PickableParts = "none");
+            ax.ColorOrderIndex = after;
+        end
+
         function drawTrajectoryLine(app, tr)
             % A run on the phase line: the part of the line it covers, a dot
             % at its start and an arrow head at its end.
             ax = app.Axes;
             x = tr.X(:, 1);
+            shown = app.angleCurve(x);
             color = phasecont.internal.nextColor(ax);
-            line(ax, x, zeros(size(x)), LineStyle = "-", LineWidth = 2.5, ...
+            line(ax, shown, zeros(size(shown)), LineStyle = "-", LineWidth = 2.5, ...
                 Color = color, Tag = "pc-trajectory", PickableParts = "none");
-            line(ax, x(1), 0, Marker = "o", LineStyle = "none", MarkerSize = 6, ...
+            line(ax, shown(1), 0, Marker = "o", LineStyle = "none", MarkerSize = 6, ...
                 Color = color, MarkerFaceColor = color, Tag = "pc-start", PickableParts = "none");
             if x(end) ~= x(1)
                 head = ">";
                 if x(end) < x(1)
                     head = "<";
                 end
-                line(ax, x(end), 0, Marker = head, LineStyle = "none", MarkerSize = 8, ...
+                line(ax, shown(end), 0, Marker = head, LineStyle = "none", MarkerSize = 8, ...
                     Color = color, MarkerFaceColor = color, Tag = "pc-line-end", ...
                     PickableParts = "none");
             end
@@ -5226,7 +5588,11 @@ classdef PhasePlane < handle
             % line(ax, c{:}): {x, y} or, in the 3D view, {x, y, z}.
             idx = app.plottedIndices();
             if app.View == "line" || app.View == "delay"
+                codes = app.angleOf(idx);
                 c = {u(idx), 0};
+                if codes
+                    c{1} = angleValues(c{1}, codes);
+                end
                 return
             end
             if app.Coordinates ~= "euclidean"
@@ -5235,9 +5601,14 @@ classdef PhasePlane < handle
                 return
             end
             c = num2cell(u(idx));
+            codes = app.angleOf(idx);
+            for k = find(codes)
+                c{k} = angleValues(c{k}, codes(k));
+            end
         end
 
         function redrawBackground(app)
+            app.checkAngles();
             app.drawBackground();
             % The nullclines go to the bottom of the axes, over the marks.
             app.redrawOrbits();
@@ -5515,10 +5886,12 @@ classdef PhasePlane < handle
             colg.Padding = [0 0 0 0];
             colg.RowSpacing = 2;
             colg.RowHeight = {"1x", app.StatusHeight};
-            left = uigridlayout(colg, [18 2]);
+            left = uigridlayout(colg, [20 2]);
             left.Layout.Row = 1;
             left.ColumnWidth = {70, "1x"};
-            left.RowHeight = [repmat({22}, 1, 11), {0}, {22}, {22}, {0}, {22}, {0}, {28}];
+            % The rows Angle (19) and Section (20) are 20 px high, so that the
+            % text below still fits without a scroll bar at 1100x700.
+            left.RowHeight = [repmat({22}, 1, 11), {0}, {22}, {22}, {0}, {22}, {0}, {28}, {20}, {20}];
             left.Padding = [2 2 2 2];
             left.RowSpacing = 1;
             left.Scrollable = "on";
@@ -5633,9 +6006,30 @@ classdef PhasePlane < handle
             ui.ConvLab = uilabel(left, Text = "Spherical");
             place(ui.ConvLab, 15, 1);
             place(ui.ConvDrop, 15, 2);
+            % Hold, and Continue while the start row has no room for it.
+            keep = uigridlayout(left, [1 2], Padding = [0 0 0 0]);
+            keep.ColumnSpacing = 4;
+            keep.RowHeight = {"1x"};
+            place(keep, 12, [1 2]);
+            ui.Hold = uibutton(keep, "state", Text = "Hold", Tag = "pc-btn-hold", ...
+                ValueChangedFcn = @(src, ~) app.guard(@() app.holdCurves(logical(src.Value))));
+            place(ui.Hold, 1, 1);
+            ui.KeepRow = keep;
+            left.RowHeight{12} = 22;
             ui.AutoBox = uicheckbox(left, Text = "Find equilibria", Tag = "pc-auto-box", ...
                 ValueChangedFcn = @(~, ~) app.onAutoBox());
             place(ui.AutoBox, 16, [1 2]);
+            ui.ManifoldBtn = uibutton(left, Text = "Manifolds", Tag = "pc-btn-manifolds", ...
+                ButtonPushedFcn = @(~, ~) app.guard(@() app.drawManifolds()));
+            place(ui.ManifoldBtn, 17, 1);
+            left.RowHeight{17} = 22;
+            % One list for both pictures: two buttons do not fit beside
+            % Manifolds in a narrow column.
+            ui.SaveList = uidropdown(left, Tag = "pc-save-picture", ...
+                Items = {'Save picture', 'of the plot', 'of the diagram'}, ItemsData = [0 1 2], ...
+                Tooltip = "Save the plot that is shown (plane or time), or the bifurcation diagram, as a png, pdf or jpg file.", ...
+                ValueChangedFcn = @(src, ~) app.guard(@() app.onSavePicture(src)));
+            place(ui.SaveList, 17, 2);
             pointsGrid = uigridlayout(host.Points, [1 1], Padding = [4 4 4 4]);
             ui.AutoTable = uitable(pointsGrid, ColumnEditable = false, Tag = "pc-auto-table", ...
                 ColumnName = {'x', 'y', 'Type'}, RowName = {}, ...
@@ -5654,6 +6048,33 @@ classdef PhasePlane < handle
                 ColumnName = {'Slice', 'Value'}, RowName = {}, ...
                 CellEditCallback = @(src, ev) app.onSliceEdited(src, ev));
             place(ui.SliceTable, 13, [1 2]);
+            % The variables of the x and y axis as angles. The two lists
+            % stand in columns 1 and 3: older tests find a list by its row
+            % and column over the whole window.
+            turns = uigridlayout(left, [1 3], Padding = [0 0 0 0]);
+            turns.ColumnSpacing = 2;
+            turns.ColumnWidth = {"1x", 0, "1x"};
+            turns.RowHeight = {"1x"};
+            place(turns, 19, 2);
+            ui.AngleLab = uilabel(left, Text = "Angle x, y");
+            place(ui.AngleLab, 19, 1);
+            for k = 1:2
+                ui.Angle(k) = uidropdown(turns, Items = {'off', '0..2pi', [char(177) 'pi']}, ...
+                    ItemsData = [0 1 2], Tag = "pc-wrap-" + extract("xy", k), ...
+                    ValueChangedFcn = @(src, ~) app.guard(@() app.takeAngle(k, src.Value)));
+                place(ui.Angle(k), 1, 2 * k - 1);
+            end
+            cut = uigridlayout(left, [1 2], Padding = [0 0 0 0]);
+            cut.ColumnSpacing = 2;
+            cut.ColumnWidth = {"3x", "2x"};
+            cut.RowHeight = {"1x"};
+            place(cut, 20, 2);
+            ui.SectionLab = uilabel(left, Text = "Section");
+            place(ui.SectionLab, 20, 1);
+            ui.SectionCut = uidropdown(cut, Tag = "pc-section-cut", ...
+                ValueChangedFcn = @(src, ~) app.guard(@() app.takeSectionCut(src.Value)));
+            ui.SectionValue = uieditfield(cut, "text", Tag = "pc-section-value", ...
+                ValueChangedFcn = @(src, ~) app.guard(@() app.takeSectionValue(src.Value)));
             buttons = uigridlayout(left, [1 3]);
             buttons.Padding = [0 0 0 0];
             place(buttons, 18, [1 2]);
@@ -5819,9 +6240,19 @@ classdef PhasePlane < handle
                     ValueChangedFcn = @(src, ~) app.onStartEdited(src));
                 place(ui.StartField(k), 1, 2 * k + 1);
             end
-            ui.Run = uibutton(row, Text = "Run", Tag = "pc-run-initial", ...
+            % Run and, where the row has room, Continue beside it (fitStart).
+            runs = uigridlayout(row, [1 2], Padding = [0 0 0 0]);
+            place(runs, 1, 8);
+            runs.RowHeight = {"1x"};
+            runs.ColumnWidth = {app.RunWidth, app.ContinueWidth};
+            runs.ColumnSpacing = 3;
+            ui.Run = uibutton(runs, Text = "Run", Tag = "pc-run-initial", ...
                 ButtonPushedFcn = @(~, ~) app.onRunInitial());
-            place(ui.Run, 1, 8);
+            place(ui.Run, 1, 1);
+            ui.Continue = uibutton(runs, Text = "Continue", Tag = "pc-btn-continue", ...
+                ButtonPushedFcn = @(~, ~) app.guard(@() app.continueRuns()));
+            place(ui.Continue, 1, 2);
+            ui.RunGroup = runs;
             group = uigridlayout(row, [1 5], Padding = [0 0 0 0]);
             place(group, 1, 9);
             group.RowHeight = {"1x"};
@@ -5859,7 +6290,7 @@ classdef PhasePlane < handle
                 open = setdiff(open, idx, "stable");
                 idx = [idx, open(1:min(numel(open), 3 - numel(idx)))];
             end
-            widths = {"fit", 0, 0, 0, 0, 0, 0, 44, ui.StartRow.ColumnWidth{9}};
+            widths = {"fit", 0, 0, 0, 0, 0, 0, ui.StartRow.ColumnWidth{8}, ui.StartRow.ColumnWidth{9}};
             for k = 1:3
                 on = k <= numel(idx);
                 ui.StartLabel(k).Visible = on;
@@ -5915,7 +6346,7 @@ classdef PhasePlane < handle
             group = 12 + 54 + mark + 30 + 30 + 4 * ui.TGroup.ColumnSpacing;
             % "Start" and Run, a label and a field per variable, T, and the
             % gaps between the nine columns.
-            need = 32 + 44 + group + 8 * ui.StartRow.ColumnSpacing;
+            need = 32 + app.RunWidth + group + 8 * ui.StartRow.ColumnSpacing;
             fields = ui.StartRow.ColumnWidth;
             for k = 1:3
                 name = ui.StartField(k).UserData;
@@ -5925,6 +6356,12 @@ classdef PhasePlane < handle
             end
             strip = ui.Strip;
             own = need > app.Studio.plotWidth();
+            % Continue stands beside Run when that moves T nowhere; else it
+            % is in the settings column (More).
+            more = app.ContinueWidth + ui.RunGroup.ColumnSpacing;
+            beside = need - group * own + more <= app.Studio.plotWidth();
+            app.placeContinue(beside);
+            run = app.RunWidth + more * beside;
             if own && ui.TGroup.Parent ~= strip
                 strip.RowHeight = {26, 26};
                 ui.TGroup.Parent = strip;
@@ -5940,7 +6377,7 @@ classdef PhasePlane < handle
             shown = find(arrayfun(@(f) ~isempty(f.UserData) && f.UserData ~= "", ui.StartField));
             if ~isempty(shown)
                 names = arrayfun(@(l) ceil(strlength(l.Text) * app.CharPixels), ui.StartLabel(shown));
-                room = app.Studio.plotWidth() - 76 - group * ~own ...
+                room = app.Studio.plotWidth() - 32 - run - group * ~own ...
                     - 8 * ui.StartRow.ColumnSpacing - sum([widths{2 * shown + 1}]) - 4 * numel(shown);
                 if sum(names) > room
                     widths(2 * shown) = {max(24, floor(room / numel(shown)))};
@@ -5948,6 +6385,7 @@ classdef PhasePlane < handle
                     widths(2 * shown) = {"fit"};
                 end
             end
+            widths{8} = run;
             widths{9} = group * ~own;
             ui.StartRow.ColumnWidth = widths;
             app.Studio.setStripHeight(gridHeight(strip));
@@ -6072,6 +6510,8 @@ classdef PhasePlane < handle
             ui.ConvDrop.Value = char(app.convText(app.Convention));
             ui.ConvDrop.Enable = app.Coordinates == "spherical" || app.Grid == "spherical";
             ui.GridDrop.Value = char(app.Grid);
+            app.showAngles();
+            app.showSection();
             ui.GridDrop.Enable = ~app.oneAxis();
             ui.CoordDrop.Enable = app.View == "ode";
             roles = phasecont.internal.coordMap.roles(app.Coordinates, app.Convention);
@@ -6318,6 +6758,470 @@ classdef PhasePlane < handle
             % Last: until here the figure is deleted with the window, so an
             % error leaves none behind.
             app.Studio.keepFigure(fig);
+        end
+
+        function tf = pickNear(app, xy)
+            % TF = pickNear(APP, [X Y]) picks the marked equilibrium whose
+            % center is at most PickPixels pixels from the point (X, Y) of
+            % the axes and starts no run; TF is false when there is none, in
+            % the 3D view and in Click mode "Equilibrium".
+            tf = false;
+            if app.ZIndex > 0 || app.ClickMode ~= "Integrate" || isempty(app.AutoEquilibria)
+                return
+            end
+            ax = app.Axes;
+            ip = ax.InnerPosition;
+            if any(ip(3:4) < 50)
+                ip(3:4) = [400 400];
+            end
+            per = ip(3:4) ./ [diff(ax.XLim) diff(ax.YLim)];
+            if app.AspectSet
+                % Equal scales on both axes.
+                per(:) = min(per);
+            end
+            at = zeros(numel(app.AutoEquilibria), 2);
+            for k = 1:numel(app.AutoEquilibria)
+                c = app.coords(app.AutoEquilibria(k).U);
+                at(k, :) = [c{1:2}];
+            end
+            [least, k] = min(vecnorm((at - xy) .* per, 2, 2));
+            if ~(least <= app.PickPixels)
+                return
+            end
+            tf = true;
+            app.selectPoint(k);
+            more = "";
+            if app.noManifolds(app.SelectedPoint) == ""
+                more = " Manifolds under More draws its manifolds.";
+            end
+            app.setStatus(app.Status + more + sprintf( ...
+                " To start a run, click more than %d px from the point.", app.PickPixels));
+        end
+
+        % ---- Continue ----
+
+        function why = noContinue(app)
+            % Why the button Continue cannot work now, or "".
+            why = "";
+            if app.Model.IsDelay
+                why = "A delay model starts runs in the Run tab.";
+                return
+            end
+            list = app.continuable();
+            if isempty(list)
+                why = "Nothing to continue: start a run first.";
+                return
+            end
+            ended = cellfun(@(c) c.Stop == "End", list);
+            if ~any(ended)
+                run = list{end};
+                why = sprintf("The last run stopped early at %s = %.4g", app.timeName(), run.T(end));
+                if run.Stop == "MaxSteps"
+                    why = why + ": it reached Max steps = " + app.stepLimit() ...
+                        + ". Raise Max steps under More first.";
+                else
+                    why = why + " (" + run.Stop + "), so it has no end to go on from.";
+                end
+            end
+        end
+
+        function continueRuns(app)
+            % The runs of the last click, Run or Fill go on for another T (N
+            % iterates on a map), each in its own direction. The run is
+            % computed again from its own start over the longer time, so it
+            % stays one run: its earlier part is the same but for the last
+            % step. A run that stopped early is left as it is.
+            app.requireStudioIdle();
+            why = app.noContinue();
+            if why ~= ""
+                error("phasecont:app:noContinue", "%s", why);
+            end
+            T = app.runTime();
+            if isempty(T)
+                error("phasecont:app:missingTime", "Enter the integration length T first.");
+            end
+            list = app.continuable();
+            ended = cellfun(@(c) c.Stop == "End", list);
+            left = nnz(~ended);
+            list = list(ended);
+            mine = app.Generation;
+            m = app.Model;
+            p = app.Params;
+            new = cell(size(list));
+            ws = [warning("off", "phasecont:simulate:stoppedEarly"), ...
+                warning("off", "phasecont:simulate:ignoredOption")];
+            restore = onCleanup(@() warning(ws));
+            limit = app.stepArgs();
+            for k = 1:numel(list)
+                old = list{k};
+                if m.IsMap
+                    span = [old.TSpan(1), old.TSpan(2) + T];
+                    if diff(span) > app.MaxIterates
+                        error("phasecont:app:noContinue", ...
+                            "A run has at most %d iterates. Press Clear and start from the end.", app.MaxIterates);
+                    end
+                    new{k} = phasecont.simulate(m, old.X0, span, Params = old.P);
+                else
+                    len = abs(diff(old.TSpan)) + T;
+                    span = old.TSpan(1) + [0, sign(diff(old.TSpan)) * len];
+                    new{k} = phasecont.simulate(m, old.X0, span, limit{:}, ...
+                        Params = old.P, Hmax = app.largestStep(T));
+                end
+                if isvalid(app) && ~isempty(app.ClickHook)
+                    app.ClickHook();
+                end
+                if ~isvalid(app) || app.overtaken(mine, m, p)
+                    return
+                end
+                if abs(new{k}.T(end) - old.T(1)) < abs(old.T(end) - old.T(1))
+                    error("phasecont:app:noContinue", ...
+                        "The longer run does not get as far as the one there is: raise Max steps under More.");
+                end
+            end
+            ends = zeros(1, numel(list));
+            stops = "";
+            for k = 1:numel(list)
+                at = find(cellfun(@(c) holds(list(k), c), app.Items), 1);
+                app.Items{at} = new{k};
+                app.replaceInitial(list{k}, new{k});
+                ends(k) = new{k}.T(end);
+                if new{k}.Stop ~= "End"
+                    stops = sprintf(" Stopped early at %s = %.4g (%s)", app.timeName(), ...
+                        new{k}.T(end), new{k}.Stop) + app.stopReason(new{k});
+                end
+            end
+            app.redrawItems();
+            ends = unique(round(ends, 10), "stable");
+            if numel(ends) > 4
+                ends = ends(1:4);
+            end
+            text = "Continued " + counted(numel(list), "run", "runs") + " to " ...
+                + strjoin(app.timeName() + " = " + compose("%.6g", ends), " and ") + ".";
+            if left > 0
+                text = text + " " + counted(left, "run that had", "runs that had") + " stopped early stayed.";
+            end
+            app.setStatus(text + stops);
+        end
+
+        % ---- Hold ----
+
+        function holdCurves(app, on)
+            % Hold: a lighter copy of the runs, the nullclines and the
+            % equilibria that are shown stays (Tags pc-held-*), also when a
+            % parameter changes; ON false takes the copies away.
+            app.releaseHeld();
+            if ~on
+                app.updateColorLine();
+                app.setStatus("The held curves are released.");
+                return
+            end
+            tags = "^pc-(trajectory|manifold|run-head|cobweb|line-end|nullcline|auto-equilibrium|equilibrium-.*)$";
+            list = findobj(app.Axes, "-regexp", "Tag", tags);
+            if isempty(list)
+                app.showHold();
+                app.setStatus("Nothing to hold yet: start a run or turn on the nullclines first.");
+                return
+            end
+            % findobj lists the newest first: the copies keep the order.
+            for k = numel(list):-1:1
+                app.holdOne(list(k));
+            end
+            app.HeldAt = strjoin(compose("%s = %.6g", app.Model.Parameters(:), app.Params(:)), ", ");
+            app.showHold();
+            app.updateColorLine();
+            what = "these curves";
+            if app.HeldAt ~= ""
+                what = "the curves of " + app.HeldAt;
+            end
+            app.setStatus("Holding " + what + " in a lighter color. Press Hold again (under More) to release them.");
+        end
+
+        function holdOne(app, from)
+            % One lighter copy of the line FROM.
+            x = from.XData;
+            y = from.YData;
+            z = from.ZData;
+            if isappdata(from, "PhaseContFull")
+                full = getappdata(from, "PhaseContFull");
+                x = full{1};
+                y = full{2};
+                if numel(full) > 2
+                    z = full{3};
+                end
+            end
+            h = line(app.Axes, "XData", x, "YData", y, "ZData", z, ...
+                "LineStyle", from.LineStyle, "LineWidth", from.LineWidth, ...
+                "Marker", from.Marker, "MarkerSize", from.MarkerSize, ...
+                "Tag", "pc-held-" + extractAfter(from.Tag, "pc-"), "PickableParts", "none");
+            ink = inkOf(app.Axes);
+            h.UserData = struct("Color", from.Color, "Ink", isequal(from.Color, ink), ...
+                "Filled", ~(ischar(from.MarkerFaceColor) && strcmp(from.MarkerFaceColor, 'none')));
+            app.paintHeld(h);
+            app.sendToBottom(h);
+        end
+
+        function paintHeld(app, h)
+            % The color of a held line: halfway to the background.
+            ax = app.Axes;
+            back = ax.Color;
+            if ~isnumeric(back)
+                back = app.Figure.Color;
+            end
+            c = h.UserData.Color;
+            if h.UserData.Ink
+                c = inkOf(ax);
+            end
+            c = 0.45 * c + 0.55 * back;
+            h.Color = c;
+            if h.UserData.Filled
+                h.MarkerFaceColor = c;
+            end
+        end
+
+        function releaseHeld(app)
+            if isempty(app.Axes) || ~isvalid(app.Axes)
+                return
+            end
+            delete(findobj(app.Axes, "-regexp", "Tag", "^pc-held-"));
+            app.HeldAt = "";
+            app.showHold();
+        end
+
+        function showHold(app)
+            % The button Hold shows whether curves are held.
+            if isfield(app.Ui, "Hold") && isvalid(app.Ui.Hold)
+                app.Ui.Hold.Value = ~isempty(findobj(app.Axes, "-regexp", "Tag", "^pc-held-"));
+            end
+        end
+
+        % ---- Manifolds ----
+
+        function why = noManifolds(app, pt)
+            % Why no manifolds of the point PT can be drawn here, or "".
+            why = "";
+            n = numel(app.Model.Variables);
+            if app.Model.IsMap
+                why = "Manifolds are drawn for ODE models, not for maps.";
+            elseif app.Model.IsDelay || ~app.Model.Autonomous
+                why = "Manifolds need an autonomous ODE model.";
+            elseif n ~= 2 && n ~= 3
+                why = "Manifolds are drawn for models with two or three variables.";
+            elseif n == 3 && app.ZIndex == 0
+                why = "Choose a variable in the z axis list first: the start is measured in the window of all three.";
+            elseif isempty(pt)
+                why = "Pick a saddle in the Points list (or click its mark), then press.";
+            else
+                c = classifyOrEmpty(pt);
+                if isempty(c) || ~c.Hyperbolic || c.NStable == 0 || c.NUnstable == 0
+                    why = "Only a saddle has manifolds to draw (the picked point: " ...
+                        + app.autoTypeOf(pt) + ").";
+                end
+            end
+        end
+
+        function drawManifolds(app)
+            % The stable and unstable manifolds of the picked saddle, where
+            % the direction is one line (the button Manifolds): a run from
+            % each side of the saddle along the eigenvector, forward for the
+            % unstable direction and backward for the stable one, over T.
+            % The start is ManifoldStart of the window size away from the
+            % saddle, with each axis scaled by its range.
+            app.requireStudioIdle();
+            pt = app.SelectedPoint;
+            why = app.noManifolds(pt);
+            if why ~= ""
+                error("phasecont:app:noManifolds", "%s", why);
+            end
+            if isempty(app.runTime())
+                error("phasecont:app:missingTime", "Enter the integration length T first.");
+            end
+            name = app.pointNames(numel(app.AutoEquilibria));
+            name = name(app.SelectedIndex);
+            [made, said] = app.addManifolds(pt);
+            if ~made
+                return
+            end
+            app.setStatus("Manifolds of " + name + ": " + said);
+        end
+
+        function [made, said] = addManifolds(app, pt)
+            % Compute, keep and draw the manifolds of the saddle PT; SAID is
+            % the sentence about them.
+            made = false;
+            said = "";
+            T = app.runTime();
+            m = app.Model;
+            p = app.Params;
+            mine = app.Generation;
+            c = classifyOrEmpty(pt);
+            [V, L] = eig(c.Jacobian);
+            rate = real(diag(L));
+            dirs = zeros(numel(pt.U), 0);
+            forward = false(1, 0);
+            words = strings(1, 0);
+            if c.NUnstable == 1
+                dirs(:, end+1) = real(V(:, find(rate > 0, 1)));
+                forward(end+1) = true;
+                words(end+1) = "unstable (forward)";
+            end
+            if c.NStable == 1
+                dirs(:, end+1) = real(V(:, find(rate < 0, 1)));
+                forward(end+1) = false;
+                words(end+1) = "stable (backward)";
+            end
+            idx = app.plottedIndices();
+            w = app.Window;
+            range = [w(2) - w(1), w(4) - w(3), diff(app.ZWindow)];
+            range = range(1:numel(idx));
+            ws = [warning("off", "phasecont:simulate:stoppedEarly"), ...
+                warning("off", "phasecont:simulate:ignoredOption")];
+            restore = onCleanup(@() warning(ws));
+            limit = app.stepArgs();
+            runs = cell(1, 0);
+            early = strings(1, 0);
+            for k = 1:size(dirs, 2)
+                v = dirs(:, k);
+                % The length of a small step along v on the screen.
+                h = 1e-7 * max(1, norm(pt.U)) / norm(v);
+                moved = app.toDisplayRaw((pt.U(idx) + h * v(idx)).') - app.toDisplayRaw(pt.U(idx).');
+                offset = app.ManifoldStart * h * v / norm(moved(1:numel(idx)) ./ range);
+                for side = [1 -1]
+                    span = [0, T];
+                    if ~forward(k)
+                        span = [0, -T];
+                    end
+                    r = phasecont.simulate(m, pt.U + side * offset, span, limit{:}, ...
+                        Params = p, Hmax = app.largestStep(T));
+                    if isvalid(app) && ~isempty(app.ClickHook)
+                        app.ClickHook();
+                    end
+                    if ~isvalid(app) || app.overtaken(mine, m, p)
+                        return
+                    end
+                    runs{end+1} = r; %#ok<AGROW>
+                    if r.Stop ~= "End"
+                        early(end+1) = sprintf("%.4g (%s)", r.T(end), r.Stop); %#ok<AGROW>
+                    end
+                end
+            end
+            % A second press for the same saddle takes the place of the first.
+            app.dropManifoldsOf(pt.U);
+            app.Saddles(:, end+1) = pt.U(:);
+            app.ManifoldRuns = [app.ManifoldRuns, runs];
+            app.Items = [app.Items, runs];
+            for k = 1:numel(runs)
+                app.drawItemBody(runs{k});
+            end
+            app.raiseAuto();
+            app.timeChanged();
+            app.updateColorLine();
+            made = true;
+            said = strjoin(words, " and ") + " over T = " + sprintf("%.6g", T) ...
+                + ", started 1e-4 of the window size off the saddle.";
+            if size(dirs, 2) < 2 && numel(pt.U) == 3
+                other = "stable";
+                if ~forward(1)
+                    other = "unstable";
+                end
+                said = said + " The " + other + " manifold is a surface and is not drawn.";
+            end
+            if ~isempty(early)
+                said = said + " Stopped early at t = " + strjoin(early, ", ") + ".";
+            end
+        end
+
+        function dropManifoldsOf(app, u)
+            % Take away the manifold runs that start beside the saddle U.
+            at = [];
+            if ~isempty(app.Saddles)
+                at = find(all(app.Saddles == u(:), 1));
+            end
+            if isempty(at)
+                return
+            end
+            gone = cell(1, 0);
+            for k = 1:numel(app.ManifoldRuns)
+                X0 = app.ManifoldRuns{k}.X0;
+                d = vecnorm(app.Saddles - X0, 2, 1);
+                [~, near] = min(d);
+                if any(at == near)
+                    gone{end+1} = app.ManifoldRuns{k}; %#ok<AGROW>
+                end
+            end
+            app.Items = app.Items(~cellfun(@(c) holds(gone, c), app.Items));
+            app.ManifoldRuns = app.ManifoldRuns(~cellfun(@(c) holds(gone, c), app.ManifoldRuns));
+            app.Saddles(:, at) = [];
+            for h = reshape(findobj(app.Axes, "Tag", "pc-manifold"), 1, [])
+                run = getappdata(h, "pcRun");
+                if holds(gone, run)
+                    delete(h);
+                end
+            end
+            app.drawRunHeads();
+        end
+
+        function dropManifoldRuns(app)
+            % The manifold runs, which belong to the values they were made
+            % with; the saddles stay noted, for followSaddles.
+            app.Items = app.Items(~cellfun(@(c) holds(app.ManifoldRuns, c), app.Items));
+            app.ManifoldRuns = cell(1, 0);
+        end
+
+        function lost = followSaddles(app, old)
+            % After a parameter moved: each noted saddle goes to the same
+            % point of the new list (samePoint, from the list OLD). LOST
+            % counts those with none; they are forgotten.
+            lost = 0;
+            keep = false(1, size(app.Saddles, 2));
+            for k = 1:size(app.Saddles, 2)
+                at = 0;
+                for i = 1:numel(old)
+                    if isequal(old(i).U(:), app.Saddles(:, k))
+                        at = i;
+                    end
+                end
+                if at > 0
+                    j = app.samePoint(old, at, app.AutoEquilibria);
+                    if j > 0 && app.noManifolds(app.AutoEquilibria(j)) == ""
+                        app.Saddles(:, k) = app.AutoEquilibria(j).U(:);
+                        keep(k) = true;
+                    end
+                end
+                lost = lost + ~keep(k);
+            end
+            app.Saddles = app.Saddles(:, keep);
+        end
+
+        function text = redrawManifolds(app, lost)
+            % Draw the manifolds of the noted saddles again, at the end of a
+            % parameter change; LOST saddles are said to be gone. TEXT is
+            % what the status says of them.
+            text = "";
+            saddles = app.Saddles;
+            app.Saddles = zeros(size(saddles, 1), 0);
+            made = 0;
+            for k = 1:size(saddles, 2)
+                for i = 1:numel(app.AutoEquilibria)
+                    if isequal(app.AutoEquilibria(i).U(:), saddles(:, k)) && ~isempty(app.runTime())
+                        made = made + app.addManifolds(app.AutoEquilibria(i));
+                        if ~isvalid(app)
+                            return
+                        end
+                    end
+                end
+            end
+            if made > 0
+                text = " The manifolds were drawn again at the new saddle.";
+            end
+            if lost > 0
+                text = text + " Some manifolds were removed: their saddle is not in the new list.";
+                if made == 0
+                    text = " The manifolds were removed: their saddle is not in the new list.";
+                end
+            end
+            if text ~= ""
+                app.setStatus(app.Status + text);
+            end
         end
 
         function releaseSliders(app)
@@ -6675,6 +7579,10 @@ classdef PhasePlane < handle
                 if holds(app.InitialRuns, app.Items{k})
                     s.ItemBits(k) = bitor(s.ItemBits(k), app.InitialBit);
                 end
+                if holds(app.ManifoldRuns, app.Items{k})
+                    % An edit of the model drops them.
+                    s.ItemBits(k) = bitor(s.ItemBits(k), app.ManifoldBit);
+                end
             end
             s.View = [];
             if app.ZIndex > 0
@@ -6833,6 +7741,12 @@ classdef PhasePlane < handle
             if ~isempty(s.Orbits) && ~isempty(app.Orbits) && isvalid(app.Orbits)
                 app.Orbits.setState(s.Orbits);
             end
+            % The manifolds were those of the saddle of the old equations or
+            % values: they go.
+            stay = bitand(s.ItemBits, app.ManifoldBit) == 0;
+            s.Items = s.Items(stay);
+            s.ItemBits = s.ItemBits(stay);
+            s.ColorSlots = s.ColorSlots(stay);
             app.Items = s.Items;
             app.OpeningRuns = s.Items(bitand(s.ItemBits, app.OpeningBit) ~= 0);
             app.InitialRuns = s.Items(bitand(s.ItemBits, app.InitialBit) ~= 0);
@@ -7018,6 +7932,7 @@ classdef PhasePlane < handle
                 end
             end
             app.Items = [app.Items, runs];
+            app.LastRuns = runs;
             for k = 1:numel(runs)
                 app.drawItemBody(runs{k});
             end
@@ -7046,6 +7961,10 @@ classdef PhasePlane < handle
             % button Reset). The diagram branches stay.
             app.requireStudioIdle();
             removed = app.userRunCount();
+            app.AngleNames = strings(1, 0);
+            app.AngleCodes = zeros(1, 0, "uint8");
+            app.AngleWindows = zeros(0, 4);
+            app.dropSection();
             o = app.Opened;
             changed = ~isequal(app.Params, o.Params);
             % The opening run takes the color it had at the opening: its own
@@ -7068,6 +7987,8 @@ classdef PhasePlane < handle
             app.OpeningRuns = cell(1, 0);
             app.ColorRuns = cell(1, 0);
             app.ColorSlots = zeros(1, 0);
+            app.forgetRuns();
+            app.releaseHeld();
             app.Axes.ColorOrderIndex = slot;
             app.Generation = app.Generation + 1;
             if isequal([app.XIndex app.YIndex], o.Pair) && app.Coordinates == o.Coordinates
@@ -7120,6 +8041,13 @@ classdef PhasePlane < handle
             end
             app.Held = true;
             free = onCleanup(@() app.unhold());
+            pick = app.pickState();
+            listed = app.AutoEquilibria;
+            % The manifolds come back when the knob is let go.
+            if ~isempty(app.ManifoldRuns)
+                app.dropManifoldRuns();
+                app.redrawItems();
+            end
             app.Params(app.parameterIndex(name)) = value;
             app.Moved = [];
             app.showValues();
@@ -7127,6 +8055,8 @@ classdef PhasePlane < handle
             app.drawMoved();
             app.setStatus(sprintf("%s = %.6g.", name, value) + app.tellPanels("drag"));
             app.updateEquilibria(false);
+            app.restorePick(pick);
+            app.LostSaddles = app.LostSaddles + app.followSaddles(listed);
             app.checkOrbits(true);
             res = app.rerunItems(false, app.DragBudget);
             if res.Stale
@@ -7138,6 +8068,367 @@ classdef PhasePlane < handle
                 text = text + " The equilibria found by click follow when you let go.";
             end
             app.setStatus(app.Status + text);
+        end
+
+        function dropAngle(app, at)
+            app.AngleNames(at) = [];
+            app.AngleCodes(at) = [];
+            app.AngleWindows(at, :) = [];
+        end
+
+        function w = turnWindow(app, w)
+            % The window W with the range of an angle on each axis that has
+            % one.
+            if isempty(w)
+                return
+            end
+            idx = [app.XIndex app.YIndex];
+            if app.oneAxis()
+                idx = app.XIndex;
+            end
+            codes = app.angleOf(idx);
+            for k = find(codes)
+                lo = -pi * double(codes(k) == 2);
+                w(2 * k - [1 0]) = [lo, lo + 2 * pi];
+            end
+            if app.View == "line" && codes(1) && bitand(app.Marks, app.YGivenBit) == 0
+                w(3:4) = app.lineRange(w(1:2));
+            end
+        end
+
+        function tf = turnsBack(app, i)
+            % True when the right-hand side is the same after variable I
+            % grows by 2 pi, at 12 points spread over one turn (on a map the
+            % variable itself may go on by whole turns).
+            m = app.Model;
+            n = numel(m.Variables);
+            k = 1:12;
+            base = app.Slice;
+            base(isnan(base)) = 0;
+            X = base + max(1, abs(base)) .* sin((1:n).' * k * 0.7548776662 + k * 0.5698402909);
+            % Angles that no small number of waves hits in step.
+            X(i, :) = 2 * pi * mod(k * 0.6180339887, 1);
+            Y = X;
+            Y(i, :) = Y(i, :) + 2 * pi;
+            times = {cell(1, 0)};
+            if ~m.Autonomous
+                times = {{0}, {1.7}};
+            end
+            tf = false;
+            seen = 0;
+            for j = 1:numel(times)
+                t = times{j};
+                f = reshape(m.rhs(X, app.Params, t{:}), n, []);
+                g = reshape(m.rhs(Y, app.Params, t{:}), n, []);
+                d = g - f;
+                if m.IsMap
+                    d(i, :) = d(i, :) - 2 * pi * round(d(i, :) / (2 * pi));
+                end
+                fine = isfinite(f) & isfinite(g);
+                if any(isfinite(f) ~= isfinite(g), "all")
+                    return
+                end
+                big = abs(f);
+                big(~fine) = 0;
+                % Each component in its own size, so that the units of the
+                % model do not decide; the second term covers one that is
+                % nothing but rounding.
+                tol = 1e-9 * max(big, [], 2) + 1e-14 * max(big, [], "all");
+                if any(abs(d) > tol & fine, "all")
+                    return
+                end
+                seen = seen + nnz(fine);
+            end
+            tf = seen > 0;
+        end
+
+        function checkAngles(app)
+            % An angle whose right-hand side is no longer periodic, after a
+            % new parameter value, is drawn as it is again.
+            if isempty(app.AngleNames)
+                return
+            end
+            idx = [app.XIndex app.YIndex];
+            if app.oneAxis()
+                idx = app.XIndex;
+            end
+            for i = idx(app.angleOf(idx) > 0)
+                if app.turnsBack(i)
+                    continue
+                end
+                name = app.Model.Variables(i);
+                at = find(app.AngleNames == name, 1);
+                part = 2 * find(idx == i) - [1 0];
+                app.Window(part) = app.AngleWindows(at, part);
+                app.dropAngle(at);
+                app.AngleNote = name + " is no longer wrapped: the right-hand side now changes when " ...
+                    + name + " grows by 2 pi.";
+                app.refreshControls();
+            end
+        end
+
+        function pts = onePerTurn(app, pts)
+            % The equilibria of a search without the copies that a window of
+            % a whole turn shows at both of its sides.
+            idx = app.plottedIndices();
+            turned = idx(app.angleOf(idx) > 0);
+            if isempty(turned) || numel(pts) < 2
+                return
+            end
+            U = cell2mat(arrayfun(@(q) q.U(:).', pts(:), UniformOutput = false));
+            % The one with the smaller angle stays.
+            [~, order] = sortrows(U(:, turned));
+            V = U(order, :);
+            keep = true(numel(pts), 1);
+            for k = 2:numel(pts)
+                d = V(1:k-1, :) - V(k, :);
+                d(:, turned) = mod(d(:, turned) + pi, 2 * pi) - pi;
+                keep(k) = ~any(keep(1:k-1) & max(abs(d), [], 2) <= 1e-6);
+            end
+            pts = pts(sort(order(keep)));
+        end
+
+        function why = noSectionReason(app)
+            % Why no section can be taken here; "" when one can.
+            why = "";
+            if app.View == "map" || app.View == "cobweb"
+                why = "A map needs no section: its iterates are the points.";
+            elseif app.View == "delay" || app.Model.IsDelay
+                why = "No section is taken of a delay model here.";
+            elseif app.View == "line" && app.Model.Autonomous
+                why = "In one variable a run passes a value once at most.";
+            end
+        end
+
+        function showSection(app)
+            % The row "Section": the list of cuts, the value box, and why
+            % they are grey. A cut of a variable is named by one number, the
+            % index of the variable times 4 plus the crossings that count.
+            ui = app.Ui;
+            vars = reshape(app.Model.Variables, 1, []);
+            words = ["up"; "down"; "both"];
+            names = ["off", reshape(vars + " " + words, 1, [])];
+            codes = [0, reshape(4 * (1:numel(vars)) + (1:3).', 1, [])];
+            if ~app.Model.Autonomous
+                names(end+1) = "every P";
+                codes(end+1) = -1;
+            end
+            why = app.noSectionReason();
+            code = 0;
+            if why == "" && app.SectionKind == 2 && ~app.Model.Autonomous
+                code = -1;
+            elseif why == "" && app.SectionKind == 1
+                at = find(vars == app.SectionVariable, 1);
+                if ~isempty(at)
+                    code = 4 * at + double(app.SectionWays);
+                end
+            end
+            % Only a change is set: a slider step refreshes the controls.
+            if ~isequal(ui.SectionCut.ItemsData, codes) || ~isequal(string(ui.SectionCut.Items), names)
+                set(ui.SectionCut, Items = cellstr(names), ItemsData = codes);
+            end
+            ui.SectionCut.Value = code;
+            ui.SectionCut.Enable = why == "";
+            tip = why;
+            if tip == ""
+                tip = "Mark where the runs cut a Poincare section: a variable and which way it crosses.";
+            end
+            ui.SectionCut.Tooltip = char(tip);
+            ui.SectionValue.Value = char(app.SectionText);
+            ui.SectionValue.Enable = code ~= 0;
+            ui.SectionValue.Placeholder = "value";
+            if code > 0
+                tip = "The value of " + app.SectionVariable + " at which the section cuts.";
+            elseif code < 0
+                ui.SectionValue.Placeholder = "as 2*pi";
+                tip = "The period P: the points are the states at t = 0, P, 2 P and so on.";
+            elseif why == ""
+                tip = "Choose first what the section cuts.";
+            end
+            ui.SectionValue.Tooltip = char(tip);
+        end
+
+        function takeSectionCut(app, code)
+            % The list of the row "Section": 0 off, -1 every period, else a
+            % variable and its crossings. A value typed for one variable
+            % means nothing for another, so the box is emptied then.
+            app.requireStudioIdle();
+            kind = uint8(0);
+            name = "";
+            ways = uint8(0);
+            if code < 0
+                kind = uint8(2);
+            elseif code > 0
+                kind = uint8(1);
+                name = app.Model.Variables(bitshift(uint32(code), -2));
+                ways = uint8(bitand(uint32(code), 3));
+            end
+            if kind ~= app.SectionKind || name ~= app.SectionVariable
+                app.SectionText = "";
+                app.SectionValue = NaN;
+            end
+            app.SectionKind = kind;
+            app.SectionVariable = name;
+            app.SectionWays = ways;
+            app.changeSection();
+        end
+
+        function takeSectionValue(app, text)
+            app.requireStudioIdle();
+            text = strtrim(string(text));
+            v = sectionNumber(text);
+            if text ~= "" && (isnan(v) || (app.SectionKind == 2 && v <= 0))
+                app.showSection();
+                if app.SectionKind == 2
+                    error("phasecont:app:badValue", "Type the period P as a positive number " ...
+                        + "or a multiple of pi, for example 2*pi, with a point for decimals.");
+                end
+                error("phasecont:app:badValue", "Type a number or a multiple of pi, " ...
+                    + "for example 0.5 or 2*pi, with a point for decimals.");
+            end
+            app.SectionText = text;
+            app.SectionValue = v;
+            app.changeSection();
+        end
+
+        function changeSection(app)
+            app.showSection();
+            app.setStatus(app.drawSection());
+        end
+
+        function dropSection(app)
+            app.SectionKind = 0;
+            app.SectionVariable = "";
+            app.SectionText = "";
+            app.SectionValue = NaN;
+            app.SectionWays = uint8(0);
+        end
+
+        function said = drawSection(app)
+            % The points where the runs of the plane cut the section (Tag
+            % pc-section; UserData has their times T and states X), and the
+            % sentence about them. While a knob is moved there are none.
+            delete(findobj(app.Axes, "Tag", "pc-section"));
+            said = "The section is off.";
+            if app.SectionKind == 0 || app.noSectionReason() ~= ""
+                return
+            end
+            if app.SectionKind == 2
+                if isnan(app.SectionValue)
+                    said = "Section: give the period P, for example 2*pi.";
+                    return
+                end
+                cut = struct("Period", app.SectionValue);
+                said = "Section every P = " + app.SectionText;
+            else
+                name = app.SectionVariable;
+                at = find(app.Model.Variables == name, 1);
+                if isempty(at)
+                    return
+                end
+                if isnan(app.SectionValue)
+                    said = "Section: give the value of " + name + " at which it cuts, for example 0.";
+                    return
+                end
+                said = "Section " + name + " = " + app.SectionText;
+                cut = struct("Variable", at, "Value", app.SectionValue, "Direction", app.SectionWays);
+                if app.angleOf(at)
+                    % An angle passes the value once every turn.
+                    cut.Turn = 2 * pi;
+                    said = said + " (and every 2 pi from it)";
+                end
+                words = [", going up" ", going down" ", both ways"];
+                said = said + words(app.SectionWays);
+            end
+            if app.knobHeld()
+                return
+            end
+            runs = app.ownRuns();
+            idx = app.plottedIndices();
+            points = 0;
+            thinned = 0;
+            more = false;
+            for k = 1:numel(runs)
+                tr = runs{k};
+                if ~isempty(tr.Thin)
+                    % Between the rows that are left the curve is not known
+                    % well enough.
+                    thinned = thinned + 1;
+                    continue
+                end
+                [t, x, over] = phasecont.internal.sectionPoints(app.Model, tr.P, tr.T, tr.X, cut);
+                more = more || over;
+                if isempty(t)
+                    continue
+                end
+                points = points + numel(t);
+                P = app.toDisplay(x(:, idx));
+                at3 = {};
+                if size(P, 2) > 2
+                    at3 = {P(:, 3)};
+                end
+                line(app.Axes, P(:, 1), P(:, 2), at3{:}, LineStyle = "none", Marker = "x", ...
+                    MarkerSize = 8, LineWidth = 1.5, Color = [0.93 0.2 0.55], Tag = "pc-section", ...
+                    PickableParts = "none", UserData = struct("T", t, "X", x));
+            end
+            if isempty(runs)
+                said = said + ": there is no run yet, so click in the plane to start one.";
+                return
+            end
+            said = said + ": " + counted(points, "point", "points") + " on " ...
+                + counted(numel(runs) - thinned, "run", "runs") + ".";
+            if more
+                said = said + " Only the first 100000 points of a run are marked.";
+            end
+            if thinned > 0
+                said = said + " " + thinnedNote(thinned);
+            end
+        end
+
+        function showAngles(app)
+            % The two lists "Angle": their values, and why one is grey.
+            vars = app.Model.Variables;
+            idx = [app.XIndex app.YIndex];
+            why = "";
+            if app.Coordinates ~= "euclidean"
+                why = "These coordinates have their angle already.";
+            elseif app.ZIndex > 0
+                why = "Angles are drawn in the 2D view.";
+            elseif app.View == "cobweb"
+                why = "A cobweb shows the values as they are.";
+            elseif app.View == "delay"
+                why = "A delay model has no plot here.";
+            end
+            for k = 1:2
+                h = app.Ui.Angle(k);
+                code = uint8(0);
+                if why == ""
+                    at = [];
+                    if k <= numel(idx) && idx(k) <= numel(vars)
+                        at = find(app.AngleNames == vars(idx(k)), 1);
+                    end
+                    if ~isempty(at) && ~(k == 2 && app.oneAxis())
+                        code = app.AngleCodes(at);
+                    end
+                end
+                h.Value = double(code);
+                reason = why;
+                if reason == "" && k == 2 && app.oneAxis()
+                    reason = "The phase line has one axis.";
+                end
+                h.Enable = reason == "";
+                if reason == ""
+                    reason = "Draw " + vars(idx(k)) + " as an angle: modulo 2 pi, for a model " ...
+                        + "that repeats when it grows by 2 pi.";
+                end
+                h.Tooltip = char(reason);
+            end
+        end
+
+        function endExport(app)
+            if isvalid(app)
+                app.Exporting = false;
+            end
         end
 
         function unhold(app)
@@ -7159,7 +8450,9 @@ classdef PhasePlane < handle
             if any(app.offAxes() == idx)
                 app.redrawBackground();
                 app.setStatus(app.Status + app.tellPanels("slice"));
+                pick = app.pickState();
                 app.updateEquilibria(false);
+                app.restorePick(pick);
                 % The value can be the one a click was waiting for.
                 app.updateColorLine();
             else
@@ -7373,6 +8666,9 @@ classdef PhasePlane < handle
                 before = app.pointCount();
             end
             app.DragFrom = [];
+            pick = app.pickState();
+            listed = app.AutoEquilibria;
+            app.dropManifoldRuns();
             app.Params(idx) = double(values(:));
             app.Moved = [];
             app.refreshControls();
@@ -7380,6 +8676,9 @@ classdef PhasePlane < handle
             msg = strjoin(compose("%s = %.6g", names(:), double(values(:))), ", ") + ".";
             app.setStatus(msg + app.tellPanels("params"));
             app.updateEquilibria(false);
+            app.restorePick(pick);
+            lost = app.LostSaddles + app.followSaddles(listed);
+            app.LostSaddles = 0;
             after = app.pointCount();
             app.checkOrbits(false);
             res = app.rerunItems(true);
@@ -7388,6 +8687,7 @@ classdef PhasePlane < handle
             end
             app.redrawItems();
             app.setStatus(app.Status + app.rerunText(res) + app.countText(before, after));
+            app.redrawManifolds(lost);
         end
 
         function n = pointCount(app)
@@ -7636,7 +8936,20 @@ classdef PhasePlane < handle
         end
 
         function P = toDisplay(app, M)
-            % P = toDisplay(app, M) maps the rows of M, the values of the
+            % toDisplayRaw with the variables drawn as angles taken modulo
+            % 2 pi.
+            P = app.toDisplayRaw(M);
+            if isempty(app.AngleNames) || isempty(P)
+                return
+            end
+            codes = app.angleOf(app.plottedIndices());
+            for k = find(codes(1:min(numel(codes), size(P, 2))))
+                P(:, k) = angleValues(P(:, k), codes(k));
+            end
+        end
+
+        function P = toDisplayRaw(app, M)
+            % P = toDisplayRaw(app, M) maps the rows of M, the values of the
             % plotted variables in model coordinates (one column per plotted
             % variable), to the Cartesian coordinates of the axes. In a
             % Euclidean plane it returns M, and on the phase line (M in x
@@ -7797,6 +9110,11 @@ classdef PhasePlane < handle
             items = app.Items;
             was = app.Params;
             generation = app.Generation;
+            % What moveTo forgets of the runs that stay.
+            last = app.LastRuns;
+            manifolds = app.ManifoldRuns;
+            saddles = app.Saddles;
+            listed = app.AutoEquilibria;
             % moveTo finds no run to remove, and so says nothing of one.
             app.Items = items(~cellfun(@(c) isa(c, "phasecont.Trajectory") ...
                 || isa(c, "phasecont.Point"), items));
@@ -7804,16 +9122,221 @@ classdef PhasePlane < handle
                 app.moveTo(name, value, u, orbit);
             catch err
                 app.Items = items;
+                app.ManifoldRuns = manifolds;
+                app.Saddles = saddles;
                 rethrow(err);
             end
-            app.Items = items;
+            app.LastRuns = last;
+            app.Saddles = saddles;
             moved = ~isequal(was, app.Params);
-            if ~moved
+            if moved
+                % The manifolds belong to the values they were made with:
+                % computeAgain draws them again at the saddle of the new ones.
+                app.Items = items(~cellfun(@(c) holds(manifolds, c), items));
+                app.LostSaddles = app.LostSaddles + app.followSaddles(listed);
+            else
                 % Nothing to compute: runs that are being computed, with
                 % these values, go on (rerunItems).
+                app.Items = items;
+                app.ManifoldRuns = manifolds;
                 app.Generation = generation;
             end
             app.redrawItems();
+        end
+
+        function [values, stable] = lineEquilibria(app, range)
+            % The values of the marked equilibria (fixed points) of a
+            % one-variable model and which of them are stable, for the Time
+            % tab. None when they are not isolated points. RANGE is what the
+            % time plot shows: where it reaches past the window of the plane
+            % it is searched too, unless a knob is moved or "Find
+            % equilibria" is off.
+            values = zeros(1, 0);
+            stable = false(1, 0);
+            if ~any(app.View == ["line" "cobweb"]) || ~app.Model.Autonomous ...
+                    || app.notIsolated()
+                return
+            end
+            clicked = app.Items(cellfun(@(c) isa(c, "phasecont.Point"), app.Items));
+            more = {};
+            if nargin > 1 && app.EquilibriaOn && ~app.knobHeld() ...
+                    && (range(1) < app.Window(1) || range(2) > app.Window(2))
+                try
+                    more = num2cell(app.searchBox([range 0 1], [0 0]));
+                catch
+                    % A range the model cannot be evaluated on: the marked
+                    % ones stay.
+                end
+            end
+            for c = [num2cell(app.AutoEquilibria), clicked, more(:).']
+                pt = c{1};
+                yes = app.stableOf(pt);
+                if isempty(yes) || any(abs(values - pt.U(1)) <= 1e4 * app.roundingLevel())
+                    continue
+                end
+                values(end+1) = pt.U(1); %#ok<AGROW>
+                stable(end+1) = yes; %#ok<AGROW>
+            end
+        end
+
+        function state = popVisibility(app)
+            % Whether a copy of a plot is shown: as the window is, but not
+            % when the copy is made only to save it.
+            state = app.Figure.Visible;
+            if app.Exporting
+                state = "off";
+            end
+        end
+
+        function onSavePicture(app, list)
+            % The list shows "Save picture" again, so the same picture can
+            % be saved twice.
+            what = list.Value;
+            list.Value = 0;
+            if what == 1
+                app.savePicture("plot");
+            elseif what == 2
+                app.savePicture("diagram");
+            end
+        end
+
+        function savePicture(app, what)
+            % The list "Save picture": WHAT "plot" (the plane or the time
+            % plot, whichever is shown) or "diagram". Asks for a file and
+            % writes a png, pdf or jpg picture there.
+            name = "phase plane";
+            file = "phaseplane.png";
+            if what == "diagram"
+                name = "diagram";
+                file = "diagram.png";
+                if isempty(app.diagramBranches())
+                    app.setStatus("The diagram has no branches yet: run a continuation " ...
+                        + "in the Run tab first, then save it.");
+                    return
+                end
+            elseif app.Ui.Tabs.SelectedTab == app.Ui.TimeTab
+                name = "time plot";
+                file = "timeplot.png";
+            end
+            [f, d] = app.Studio.PutFile({'*.png', 'PNG picture (*.png)'; ...
+                '*.pdf', 'PDF (*.pdf)'; '*.jpg', 'JPEG picture (*.jpg)'}, ...
+                'Save picture', char(file));
+            if logical(app.Figure.Visible)
+                figure(app.Figure);
+            end
+            if isequal(f, 0) || ~isvalid(app)
+                return
+            end
+            file = string(fullfile(d, f));
+            [~, ~, ending] = fileparts(file);
+            if ~any(lower(ending) == [".png" ".pdf" ".jpg" ".jpeg"])
+                error("phasecont:app:badValue", ...
+                    "Give the picture a name that ends in .png, .pdf or .jpg.");
+            end
+            if what == "diagram"
+                from = findobj(app.Studio.Panels.Diagram, "-isa", "matlab.ui.control.UIAxes");
+                from = from(1);
+            else
+                app.Exporting = true;
+                shown = onCleanup(@() app.endExport());
+                if name == "time plot"
+                    from = app.Times.popOut();
+                else
+                    from = app.popOut();
+                end
+                closing = onCleanup(@() delete(from));
+            end
+            if lower(ending) == ".pdf"
+                exportgraphics(from, file, ContentType = "vector");
+            else
+                exportgraphics(from, file, Resolution = 150);
+            end
+            app.setStatus("Saved the picture of the " + name + " to " + file + ".");
+        end
+
+        function runs = ownRuns(app)
+            % The trajectories of the plane that are no manifold, in the
+            % order they were made.
+            own = @(c) isa(c, "phasecont.Trajectory") && ~holds(app.ManifoldRuns, c);
+            runs = app.Items(cellfun(own, app.Items));
+        end
+
+        function codes = angleOf(app, idx)
+            % For each variable of IDX how it is drawn now: 0 as it is, 1
+            % from 0 to 2 pi, 2 from -pi to pi. Angles are drawn in the 2D
+            % euclidean plane and on the phase line.
+            codes = zeros(1, numel(idx), "uint8");
+            if isempty(app.AngleNames) || app.Coordinates ~= "euclidean" || app.ZIndex > 0 ...
+                    || ~any(app.View == ["ode" "map" "line"])
+                return
+            end
+            [known, at] = ismember(app.Model.Variables(idx), app.AngleNames);
+            codes(known) = app.AngleCodes(at(known));
+        end
+
+        function [P, rows] = angleCurve(app, M)
+            % The curve through the rows of M, one column per plotted
+            % variable, as it is drawn with its angles: where it leaves at
+            % one side it goes on to that edge, breaks, and comes back in at
+            % the other. ROWS names the row of M behind each row of P.
+            P = M;
+            rows = (1:size(M, 1)).';
+            codes = app.angleOf(app.plottedIndices());
+            for k = find(codes(1:size(M, 2)))
+                [P, rows] = turnColumn(P, rows, k, codes(k));
+            end
+        end
+
+        function takeAngle(app, axis, code)
+            % The list "Angle" of the x (AXIS 1) or y axis: CODE 0 draws the
+            % variable as it is, 1 from 0 to 2 pi and 2 from -pi to pi.
+            app.requireStudioIdle();
+            idx = [app.XIndex app.YIndex];
+            name = app.Model.Variables(idx(axis));
+            if code > 0 && ~app.turnsBack(idx(axis))
+                app.refreshControls();
+                app.setStatus(name + " was not wrapped: the right-hand side changes when " ...
+                    + name + " grows by 2 pi, so the wrapped picture would be wrong.");
+                return
+            end
+            at = find(app.AngleNames == name, 1);
+            old = app.Window;
+            app.releaseHeld();
+            if code > 0
+                if isempty(at)
+                    at = numel(app.AngleNames) + 1;
+                    app.AngleWindows(at, :) = app.Window;
+                    app.AngleNames(at) = name;
+                end
+                app.AngleCodes(at) = code;
+                app.Window = app.turnWindow(app.Window);
+                words = ["0 to 2 pi" "-pi to pi"];
+                msg = name + " is drawn as an angle from " + words(code) ...
+                    + ": runs that leave at one side come back in at the other.";
+            else
+                if ~isempty(at)
+                    was = app.AngleWindows(at, :);
+                    app.dropAngle(at);
+                    part = 2 * axis - [1 0];
+                    old(part) = was(part);
+                    if app.View == "line"
+                        old = was;
+                    end
+                    app.Window = old;
+                end
+                msg = name + " is drawn as it is.";
+            end
+            app.refreshControls();
+            app.redraw();
+            app.setStatus(msg + app.tellPanels("view"));
+            app.updateEquilibria(false);
+        end
+
+        function tf = knobHeld(app)
+            % True while a slider is being moved: what need not follow each
+            % step waits until it is let go.
+            tf = app.Held || (~isempty(app.Sliders) && isvalid(app.Sliders) ...
+                && app.Sliders.knobHeld());
         end
 
         function s = sliderRows(app)
@@ -7836,14 +9359,17 @@ classdef PhasePlane < handle
             end
             app.redrawItems();
             app.checkOrbits(false);
+            lost = app.LostSaddles;
+            app.LostSaddles = 0;
             text = app.rerunText(res);
+            text = text + app.redrawManifolds(lost);
         end
 
         function color = runColor(app, tr)
             % The color of the run TR in the plane, or [] when it is not
             % drawn there.
             color = [];
-            for h = reshape(findobj(app.Axes, "-regexp", "Tag", "^pc-(trajectory|cobweb)$"), 1, [])
+            for h = reshape(findobj(app.Axes, "-regexp", "Tag", "^pc-(trajectory|manifold|cobweb)$"), 1, [])
                 run = getappdata(h, "pcRun");
                 if ~isempty(run) && run == tr
                     color = h.Color;
@@ -8129,11 +9655,14 @@ classdef PhasePlane < handle
 
         function gone = modelGone(app)
             % True when the model of the plane was deleted: the callbacks of
-            % the window then do nothing, and the status says why, once.
+            % the window then do nothing, and the status says why.
             gone = ~isempty(app.Model) && ~isvalid(app.Model);
             text = "The model of this window was deleted. Open a model to go on.";
             if gone && app.Status ~= text
                 app.setStatus(text);
+            elseif gone
+                % Another part of the window can have written over it.
+                app.mirrorStatus();
             end
         end
 
@@ -8180,7 +9709,17 @@ classdef PhasePlane < handle
                 return
             end
             cp = app.Axes.CurrentPoint;
-            app.guard(@() app.clickAt(cp(1, 1), cp(1, 2)));
+            app.guard(@() app.takeClick(cp(1, 1:2)));
+        end
+
+        function takeClick(app, xy)
+            % A plain left press at XY: on a marked equilibrium it picks it,
+            % else it does what clickAt does. A press with no pointer over
+            % the plot picks nothing.
+            if app.overAxes(app.Axes, app.pointerPixel()) && app.pickNear(xy)
+                return
+            end
+            app.clickAt(xy(1), xy(2));
         end
 
         function startTurn(app, click)
@@ -8408,12 +9947,12 @@ classdef PhasePlane < handle
             if sys == "spherical"
                 conv = app.convFromUi();
             end
-            app.guard(@() app.setCoordinates(sys, conv));
+            app.guard(@() app.takeCoordinates(sys, conv));
         end
 
         function onConvention(app)
             conv = app.convFromUi();
-            app.guard(@() app.setCoordinates(app.Coordinates, conv));
+            app.guard(@() app.takeCoordinates(app.Coordinates, conv));
         end
 
         function onGrid(app)
@@ -8636,8 +10175,18 @@ classdef PhasePlane < handle
         end
 
         function replaceInitial(app, old, new)
-            % The records of the runs from the start values, and of the colors,
-            % follow a rerun.
+            % The records of the runs from the start values, of the colors, of
+            % the last runs and of the manifolds follow a rerun.
+            for j = 1:numel(app.LastRuns)
+                if app.LastRuns{j} == old
+                    app.LastRuns{j} = new;
+                end
+            end
+            for j = 1:numel(app.ManifoldRuns)
+                if app.ManifoldRuns{j} == old
+                    app.ManifoldRuns{j} = new;
+                end
+            end
             for j = 1:numel(app.ColorRuns)
                 if app.ColorRuns{j} == old
                     app.ColorRuns{j} = new;
@@ -8867,12 +10416,244 @@ classdef PhasePlane < handle
             end
         end
 
+        function forgetRuns(app)
+            % What is noted of runs that are gone.
+            app.LastRuns = cell(1, 0);
+            app.ManifoldRuns = cell(1, 0);
+            app.Saddles = zeros(numel(app.Model.Variables), 0);
+            app.LostSaddles = 0;
+        end
+
+        function list = continuable(app)
+            % The runs that Continue goes on: those of the last click, Run or
+            % Fill that are still there, else the last run that is no
+            % manifold.
+            here = @(c) holds(app.Items, c);
+            list = app.LastRuns(cellfun(here, app.LastRuns));
+            if isempty(list)
+                for k = numel(app.Items):-1:1
+                    c = app.Items{k};
+                    if isa(c, "phasecont.Trajectory") && ~holds(app.ManifoldRuns, c)
+                        list = {c};
+                        return
+                    end
+                end
+            end
+        end
+
+        function name = timeName(app)
+            name = "t";
+            if app.Model.IsMap
+                name = "n";
+            end
+        end
+
+        function placeContinue(app, beside)
+            % Continue stands beside Run, or in the settings column.
+            ui = app.Ui;
+            if beside && ui.Continue.Parent ~= ui.RunGroup
+                ui.Continue.Parent = ui.RunGroup;
+                place(ui.Continue, 1, 2);
+            elseif ~beside && ui.Continue.Parent ~= ui.KeepRow
+                ui.Continue.Parent = ui.KeepRow;
+                place(ui.Continue, 1, 2);
+            end
+            width = 0;
+            if beside
+                width = app.ContinueWidth;
+            end
+            ui.RunGroup.ColumnWidth = {app.RunWidth, width};
+        end
+
+        function updateRunButtons(app)
+            % Continue and Hold are greyed where they cannot work, and say why.
+            if ~isfield(app.Ui, "Continue") || ~isvalid(app.Ui.Continue) || app.jobBusy()
+                return
+            end
+            why = app.noContinue();
+            app.Ui.Continue.Enable = why == "";
+            if why == ""
+                what = "T";
+                if app.Model.IsMap
+                    what = "N";
+                end
+                why = "Go on from the end of the last run for another " + what + ".";
+            end
+            app.Ui.Continue.Tooltip = char(why);
+            app.Ui.Hold.Enable = app.View ~= "delay";
+            if app.View == "delay"
+                app.Ui.Hold.Tooltip = 'The plane draws no curves for a delay model.';
+            else
+                app.Ui.Hold.Tooltip = 'Keep the curves shown now in a lighter color, to compare parameter values. Press again to release them.';
+            end
+        end
+
+        function updateManifoldButton(app)
+            if ~isfield(app.Ui, "ManifoldBtn") || ~isvalid(app.Ui.ManifoldBtn) || app.jobBusy()
+                return
+            end
+            why = app.noManifolds(app.SelectedPoint);
+            app.Ui.ManifoldBtn.Enable = why == "";
+            if why == ""
+                why = "Draw the stable and unstable manifolds of the picked saddle over T, " ...
+                    + "started 1e-4 of the window size away from it.";
+            end
+            app.Ui.ManifoldBtn.Tooltip = char(why);
+        end
+
+        function note = roleNote(app)
+            % A sentence when a variable named as a coordinate (r, rho,
+            % theta, phi, z) stands where another one is read. Nothing is
+            % swapped.
+            note = "";
+            if app.Coordinates == "euclidean"
+                return
+            end
+            names = lower(app.Model.Variables(app.plottedIndices()));
+            roles = phasecont.internal.coordMap.roles(app.Coordinates, app.Convention);
+            roles = extractBefore(roles(:).' + " ", " ");
+            angle = 2;
+            if app.Coordinates == "spherical"
+                angle = 3;
+            end
+            vars = app.Model.Variables(app.plottedIndices());
+            wrong = strings(1, 0);
+            for k = 1:numel(names)
+                switch names(k)
+                    case {"r", "rho"}
+                        home = 1;
+                    case "theta"
+                        home = 2;
+                    case "phi"
+                        home = angle;
+                    case "z"
+                        home = 3 * (app.Coordinates == "cylindrical");
+                    otherwise
+                        home = 0;
+                end
+                if home == 0 || home == k
+                    continue
+                end
+                if any(roles(k) == ["r" "rho"])
+                    read = "the radius";
+                elseif roles(k) == "z"
+                    read = "the height";
+                elseif any(names(k) == ["r" "rho" "z"])
+                    read = "the angle";
+                else
+                    read = "the angle " + roles(k);
+                end
+                if isempty(wrong)
+                    wrong = vars(k) + " is read as " + read;
+                else
+                    wrong(end+1) = vars(k) + " as " + read; %#ok<AGROW>
+                end
+            end
+            if ~isempty(wrong)
+                note = " " + strjoin(wrong, ", ") ...
+                    + ": the x, y and z axis lists set the roles, so swap them there if that is not meant.";
+            end
+        end
+
+        function takeCoordinates(app, system, convention)
+            % setCoordinates from the list of the window: the runs that there
+            % are then set the window, as the button Fit does.
+            was = [app.Coordinates app.Convention];
+            app.setCoordinates(system, convention);
+            if isequal(was, [app.Coordinates app.Convention]) ...
+                    || ~any(cellfun(@(c) isa(c, "phasecont.Trajectory"), app.Items))
+                return
+            end
+            [w, zw] = app.fittedWindow();
+            if isempty(w)
+                return
+            end
+            said = replace(app.Status, "The view is reset to the default window.", ...
+                "The window is fitted to the runs.");
+            app.ZWindow = zw;
+            app.setWindow(w);
+            if isvalid(app)
+                app.setStatus(said);
+            end
+        end
+
         function takeSlice(app, name, value)
             % A cell of the slice table.
             if ~(isnumeric(value) && isreal(value) && isscalar(value) && isfinite(value))
                 error("phasecont:app:badValue", "Type a finite number for %s.", name);
             end
+            pick = app.pickState();
             app.setSlice(name, value);
+            app.restorePick(pick);
+        end
+
+        % ---- the picked equilibrium ----
+
+        function s = pickState(app)
+            % What restorePick needs after a new search: the Points list as
+            % it is, the picked row and its name; [] when nothing is picked.
+            s = [];
+            k = app.SelectedIndex;
+            if k >= 1 && k <= numel(app.AutoEquilibria)
+                names = app.pointNames(numel(app.AutoEquilibria));
+                s = struct("Points", app.AutoEquilibria, "Index", k, "Name", names(k));
+            end
+        end
+
+        function restorePick(app, s)
+            % Pick the point of the new list that is the one S held, after a
+            % parameter or a slice value moved. The status says which it was.
+            if isempty(s)
+                return
+            end
+            j = app.samePoint(s.Points, s.Index, app.AutoEquilibria);
+            if j > 0
+                names = app.pointNames(numel(app.AutoEquilibria));
+                if names(j) ~= s.Name
+                    j = 0;
+                end
+            end
+            if j == 0
+                app.setStatus(app.Status + " " + s.Name + " is no longer picked.");
+                return
+            end
+            app.SelectedIndex = j;
+            app.drawSelection();
+            app.setStatus(app.Status + " " + s.Name + " stays picked.");
+            % The Run tab takes the new point as its seed; during a slider
+            % drag that waits until the knob is let go.
+            if ~app.Held && ~isempty(app.Studio) && isvalid(app.Studio)
+                app.Studio.planePicked();
+            end
+        end
+
+        function j = samePoint(app, old, k, new)
+            % The place in the list NEW of the point K of the list OLD, or 0.
+            % The lists must be as long as each other, and each of the two
+            % points must be the nearest of the other one, with a plotted
+            % variable measured in its axis and another one in its size.
+            j = 0;
+            if numel(new) ~= numel(old) || isempty(new)
+                return
+            end
+            A = reshape([old.U], [], numel(old));
+            B = reshape([new.U], [], numel(new));
+            scale = max(1, max(abs([A B]), [], 2));
+            if app.Coordinates == "euclidean"
+                w = app.Window;
+                scale(app.XIndex) = w(2) - w(1);
+                if ~app.oneAxis()
+                    scale(app.YIndex) = w(4) - w(3);
+                end
+                if app.ZIndex > 0
+                    scale(app.ZIndex) = diff(app.ZWindow);
+                end
+            end
+            [~, near] = min(vecnorm((B - A(:, k)) ./ scale, 2, 1));
+            [~, back] = min(vecnorm((A - B(:, near)) ./ scale, 2, 1));
+            if back == k
+                j = near;
+            end
         end
 
         function onClear(app)
@@ -8912,7 +10693,8 @@ end
 
 function tf = holds(list, item)
 % True when ITEM, a run of the plane, is one of the trajectories of LIST.
-tf = isa(item, "phasecont.Trajectory") && any(cellfun(@(c) c == item, list));
+tf = isa(item, "phasecont.Trajectory") ...
+    && any(cellfun(@(c) isa(c, "phasecont.Trajectory") && c == item, list));
 end
 
 function at = runAt(list, run)
@@ -9035,6 +10817,53 @@ if isvalid(app) && ~isempty(app.Axes) && isvalid(app.Axes) ...
         && any(abs(app.Axes.InnerPosition(3:4) - app.LabelSize) > 1) && ~app.modelGone()
     app.placeLabels();
 end
+end
+
+function v = angleValues(v, code)
+% V modulo 2 pi, in [0, 2 pi) for CODE 1 and [-pi, pi) for CODE 2.
+lo = -pi * double(code == 2);
+v = mod(v - lo, 2 * pi) + lo;
+end
+
+function [R, rows] = turnColumn(R, rows, k, code)
+% Column K of the curve R drawn as an angle. Between two rows that are on
+% different turns the curve goes on to the edge it leaves by, breaks (a NaN
+% row) and starts again at the other edge. The other columns are
+% interpolated there, linearly.
+lo = -pi * double(code == 2);
+v = R(:, k);
+w = angleValues(v, code);
+at = find(abs(diff(w) - diff(v)) > pi);
+R(:, k) = w;
+if isempty(at)
+    return
+end
+step = v(at + 1) - v(at);
+edge = lo + 2 * pi * (step > 0);
+part = min(1, max(0, (edge - w(at)) ./ step));
+other = R(at + 1, :);
+other(:, k) = v(at + 1);
+here = R(at, :);
+here(:, k) = v(at);
+A = here + part .* (other - here);
+B = A;
+A(:, k) = edge;
+B(:, k) = lo + 2 * pi * (step <= 0);
+n = size(R, 1);
+after = false(n, 1);
+after(at + 1) = true;
+pos = (1:n).' + 3 * cumsum(after);
+out = nan(n + 3 * numel(at), size(R, 2));
+out(pos, :) = R;
+out(pos(at) + 1, :) = A;
+out(pos(at) + 3, :) = B;
+from = zeros(size(out, 1), 1);
+from(pos) = rows;
+from(pos(at) + 1) = rows(at);
+from(pos(at) + 2) = rows(at);
+from(pos(at) + 3) = rows(at + 1);
+R = out;
+rows = from;
 end
 
 function place(component, row, col)
@@ -9541,6 +11370,63 @@ mid = (w(1:2:end) + w(2:2:end)) / 2;
 half = factor * (w(2:2:end) - w(1:2:end)) / 2;
 w(1:2:end) = mid - half;
 w(2:2:end) = mid + half;
+end
+
+function text = thinnedNote(n)
+% N runs of the plane have rows left out, so they get no section points.
+text = counted(n, "thinned run has", "thinned runs have") ...
+    + " no points: run again without Thin to mark them.";
+end
+
+function v = sectionNumber(text)
+% A number, or a multiple of pi such as 2*pi or -pi/2; NaN for anything
+% else. A comma is refused, since str2double reads "1,5" as 15.
+v = NaN;
+if contains(text, ",")
+    return
+end
+if contains(text, "pi")
+    % [-+] [number [*]] pi [/ number]
+    part = split(erase(text, " "), "pi");
+    if numel(part) ~= 2
+        return
+    end
+    times = part(1);
+    sign = 1;
+    if startsWith(times, "-") || startsWith(times, "+")
+        sign = 1 - 2 * startsWith(times, "-");
+        times = extractAfter(times, 1);
+    end
+    if endsWith(times, "*") && strlength(times) > 1
+        times = extractBefore(times, strlength(times));
+    end
+    over = part(2);
+    if startsWith(over, "/")
+        over = extractAfter(over, 1);
+    elseif over == ""
+        over = "1";
+    else
+        return
+    end
+    v = sign * pi * unsignedNumber(times, 1) / unsignedNumber(over, NaN);
+else
+    v = str2double(text);
+end
+if ~(isreal(v) && isfinite(v))
+    v = NaN;
+end
+end
+
+function v = unsignedNumber(text, empty)
+% The number TEXT without a sign; EMPTY when there is no text and NaN when
+% it is no number.
+if text == ""
+    v = empty;
+elseif isempty(regexp(text, "^(\d+(\.\d*)?|\.\d+)$", "once"))
+    v = NaN;
+else
+    v = str2double(text);
+end
 end
 
 function v = givenOrNaN(v)

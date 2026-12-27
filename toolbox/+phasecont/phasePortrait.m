@@ -11,10 +11,12 @@ function fig = phasePortrait(m, options)
 %   Start, over the time T, forward.
 %
 %   Name-value options
-%     Window  the part of the plane to draw, [xlo xhi ylo yhi]. Without it
-%             the window is the one the phase-plane window opens with: @ xlo
-%             to @ yhi of the file, else the initial values +/- max(1, |x|).
-%             The axes show it.
+%     Window  the part of the plane to draw, [xlo xhi ylo yhi] with
+%             xlo < xhi and ylo < yhi. Without it the window is @ xlo to
+%             @ yhi of the file; an axis with no range in the file starts at
+%             the initial value +/- max(1, |x|) and takes in the runs and
+%             equilibria by the rule of the phase-plane window's opening
+%             picture. The axes show it.
 %     Start   one start point per row, in the two variables on the axes
 %             (@ xp and @ yp of the file, else the first two). A model with
 %             one variable takes a vector of start values.
@@ -31,7 +33,9 @@ function fig = phasePortrait(m, options)
 %     map with 2 or more     nullclines, fixed points, iterates (a map has
 %                            no direction field)
 %     map with 1 variable    the cobweb plot
-%     model that uses t      the runs only, so Start and T are needed
+%     model that uses t      the runs only, so Start and T are needed; with
+%                            one variable there is no phase line: use
+%                            phasecont.simulate and plot
 %   The equilibria that are marked are those of the whole model. With 3 or
 %   more variables they need not lie where the drawn nullclines cross.
 %
@@ -71,6 +75,9 @@ if ~isempty(window)
         fail("badWindow", "Window is [xlo xhi ylo yhi], four finite numbers.");
     end
     window = double(window(:)).';
+    if ~(window(1) < window(2) && window(3) < window(4))
+        fail("badWindow", "Window is [xlo xhi ylo yhi] with xlo < xhi and ylo < yhi.");
+    end
 end
 start = options.Start;
 T = options.T;
@@ -95,6 +102,12 @@ if ~isempty(T)
         fail("badT", "T must be a positive finite number.");
     end
     T = double(T);
+end
+if ~m.Autonomous && ~m.IsMap && isscalar(m.Variables)
+    fail("oneVariableUsesT", "A model with one variable that uses t has no " ...
+        + "phase line. Draw " + m.Variables + " against t with " ...
+        + "phasecont.simulate and plot, for example tr = phasecont.simulate(" ...
+        + "m, x0, 20); plot(tr.T, tr.X).");
 end
 if isempty(start) && ~m.Autonomous && ~m.IsMap
     fail("missingStart", "The model uses t, so it has no field, nullclines " ...
@@ -137,6 +150,9 @@ if ~isempty(start)
             end
         end
     end
+end
+if isempty(window)
+    app.fitOpening();
 end
 note = otherVariables(m, app.Slice, plotted);
 

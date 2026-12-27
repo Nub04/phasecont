@@ -27,12 +27,13 @@ classdef StudioScript
     %
     % The runs take the Hmax, the tolerances and the step limit of the run in
     % the window. The equilibria that the window marks by itself are plotted as
-    % numbers, the window limits are set on a 2D plot, and a map with one
-    % variable is drawn with phasecont.cobweb. For a two-variable ODE in
-    % Euclidean coordinates the nullclines and the arrows that the window
-    % shows are drawn from a plain grid (the window refines its nullclines, so
-    % the script's curves can differ). In other views they are not in the
-    % script, and it says so. The ensemble and the fit are not in it either.
+    % numbers, the window limits are set on a 2D plot (not for a variable that
+    % the window draws as an angle), and a map with one variable is drawn with
+    % phasecont.cobweb. For a two-variable ODE in Euclidean coordinates the
+    % nullclines and the arrows that the window shows are drawn from a plain
+    % grid (the window refines its nullclines, so the script's curves can
+    % differ). In other views they are not in the script, and it says so. The
+    % section marks, the ensemble and the fit are not in it either.
     %
     % The script silences phasecont:simulate:stoppedEarly and
     % phasecont:simulate:ignoredOption around the trajectories, as the phase
@@ -431,9 +432,22 @@ classdef StudioScript
                 if ~m.IsMap && ~m.IsDelay && numel(vars) > 1 && isempty(fromGrid)
                     L(end+1, 1) = "% The nullclines and arrows of the window are not in this script.";
                 end
+                if ~isempty(findobj(plane.Axes, "Tag", "pc-section"))
+                    L(end+1, 1) = "% The section marks of the window are not in this script.";
+                end
                 if cobweb || (numel(shown) == 2 && numel(vars) > 1 && plane.Coordinates == "euclidean")
-                    L(end+1, 1) = "xlim(" + val(plane.Window(1:2)) + ");";
-                    L(end+1, 1) = "ylim(" + val(plane.Window(3:4)) + ");";
+                    % A variable that the window draws as an angle is plotted
+                    % as it is here, so the limits of one turn would cut it.
+                    turned = [plane.angleOf(idx) > 0, false];
+                    limits = ["xlim" "ylim"];
+                    for k = 1:2
+                        if turned(k)
+                            L(end+1, 1) = "% " + shown(k) + " is drawn as an angle in the window; " + ...
+                                "here it is plotted as it is."; %#ok<AGROW>
+                        else
+                            L(end+1, 1) = limits(k) + "(" + val(plane.Window(2 * k - 1:2 * k)) + ");"; %#ok<AGROW>
+                        end
+                    end
                 end
                 L(end+1, 1) = "hold off";
             end

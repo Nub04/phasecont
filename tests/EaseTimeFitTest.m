@@ -121,6 +121,41 @@ classdef EaseTimeFitTest < matlab.unittest.TestCase
             testCase.verifyEqual(sort(string({keys.DisplayName})), ["x" "y"]);
         end
 
+        function theSlopeFieldLeavesTheWholeFitInView(testCase)
+            m = phasecont.Model.fromSource("par a=1" + newline + "x'=-a*x" + newline ...
+                + "init x=1" + newline + "done" + newline);
+            testCase.addTeardown(@() delete(m));
+            st = phasecont.app.Studio(Visible = "off", Model = m);
+            testCase.addTeardown(@() delete(st));
+            f = st.Fitter;
+            t = (0.5:0.5:3).';
+            assignin("base", "pcEaseFitData", [t 5 * exp(-0.5 * t)]);
+            testCase.addTeardown(@() evalin("base", "clear pcEaseFitData"));
+            f.setData("pcEaseFitData");
+            f.setFit("a");
+            f.setObserve("x");
+            f.setX0(5);
+            f.setOptions(testCase.Options);
+            f.run();
+            for withRun = [false true]
+                if withRun
+                    % A run that ends before the data and lies below them.
+                    st.Plane.setT(1);
+                    st.Plane.clickAt(0.1, 0);
+                end
+                testCase.showTime(st);
+                testCase.assertNotEmpty(testCase.in(st, "pc-time-field"));
+                d = testCase.in(st, "pc-fit-time-data");
+                p = testCase.in(st, "pc-fit-time-path");
+                testCase.assertNumElements(d, 1);
+                ax = findobj(st.Figure, "Tag", "pc-time-axes");
+                testCase.verifyLessThanOrEqual(ax.XLim(1), min([d.XData p.XData]));
+                testCase.verifyGreaterThanOrEqual(ax.XLim(2), max([d.XData p.XData]));
+                testCase.verifyLessThan(ax.YLim(1), min([d.YData p.YData]));
+                testCase.verifyGreaterThan(ax.YLim(2), max([d.YData p.YData]));
+            end
+        end
+
         function aChangedParameterRemovesItAndThePopOutCopiesIt(testCase)
             [st, f] = testCase.open();
             testCase.fit(f, ["x" "y"], ["a" "c"]);

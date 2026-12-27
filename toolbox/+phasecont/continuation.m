@@ -1454,8 +1454,8 @@ function [u0, p, detected] = orbitStart(m, start, options, grid)
 % struct with fields t, x and p. The start is the last period of the orbit
 % on a uniform mesh, followed by the period. The period is options.Period
 % or, when that is empty, the time since the latest close return of the
-% orbit to its last point (lastReturn). DETECTED is the struct of
-% lastReturn, and is empty with Period.
+% orbit to its last point (phasecont.internal.lastReturn). DETECTED is the
+% struct of lastReturn, and is empty with Period.
 n = numel(m.Variables);
 if isa(start, "phasecont.Trajectory")
     if ~isscalar(start)
@@ -1512,10 +1512,10 @@ end
 period = options.Period;
 detected = [];
 if isempty(period)
-    [i, tc, detected] = lastReturn(m, t, x, p0);
+    [i, tc, detected] = phasecont.internal.lastReturn(m, t, x, p0);
     period = detected.Period;
     D = detected.Size;
-    detected.AtRest = atRest(t, x, period, D);
+    detected.AtRest = phasecont.internal.atRest(t, x, period, D);
     if ~isempty(detected.Shorter)
         % A later return was rejected as too far, so the detected T may be
         % a multiple of the period. One orbit cannot tell which, so the run
@@ -1593,102 +1593,6 @@ rows = out.Points{1};
 n = numel(m.Variables);
 t = rows(1, :).';
 x = rows(2:n+1, :).';
-end
-
-function tf = atRest(t, x, period, D)
-% True when the orbit over its last PERIOD hardly moves: it has come to rest
-% at an equilibrium and holds no cycle. D is the size of the orbit. Either
-% the last period spans almost nothing, or it spans little and half as much
-% as the period before it or less (a damped spiral). Used for a message only.
-tf = false;
-last = x(t >= t(end) - period, :);
-if size(last, 1) < 3
-    return
-end
-span = norm(max(last, [], 1) - min(last, [], 1));
-tf = span <= 1e-6*D;
-if ~tf && span <= 1e-2*D
-    before = x(t >= t(end) - 2*period & t < t(end) - period, :);
-    tf = size(before, 1) >= 3 ...
-        && norm(max(before, [], 1) - min(before, [], 1)) >= 2*span;
-end
-end
-
-function [ic, tc, r] = lastReturn(m, t, x, p)
-% The latest close return of the orbit (t, x) to its last point xe. A
-% crossing is an interval [t(i), t(i+1)], i+1 < k, where g = (x - xe)*fe
-% goes from below 0 to at least 0, with fe = f(xe): the orbit passes the
-% plane through xe normal to fe in the direction it has at the end. The
-% crossing times come from bisection on the pchip interpolant. Of the
-% crossings within max(2*dmin, 1e-3*D) of xe, where dmin is the closest
-% and D the largest distance of a row from xe, the latest is taken, so a
-% settled orbit gives one period and not a multiple of it. R has the
-% fields Period, Time, Distance and Size (D) of the pick, Shorter, the
-% latest crossing after the pick (a shorter period that was rejected), and
-% Closest, the crossing at dmin when it is not the pick, as structs with
-% Period and Distance, or [] when there is none. Floor is true when only
-% 1e-3*D, not 2*dmin, admitted the pick.
-k = numel(t);
-xe = x(k, :);
-fe = m.rhs(xe.', p).';
-if ~all(isfinite(fe)) || ~any(fe)
-    error("phasecont:model:badStart", ...
-        "f is zero or not finite at the last point of the orbit, so it " + ...
-        "does not end on a cycle. Pass Period or simulate from another state.");
-end
-% Blocks of rows keep the temporaries small for a long orbit.
-block = 16384;
-g = zeros(k, 1);
-D = 0;
-for a = 1:block:k
-    b = min(k, a + block - 1);
-    dx = x(a:b, :) - xe;
-    g(a:b) = dx*fe.';
-    D = max(D, sqrt(max(sum(dx.^2, 2))));
-end
-cand = find(g(1:k-2) < 0 & g(2:k-1) >= 0);
-if isempty(cand)
-    error("phasecont:model:badStart", ...
-        "The orbit never comes back to the plane through its last point. " + ...
-        "Simulate longer, or pass Period.");
-end
-nc = numel(cand);
-tcs = zeros(nc, 1);
-ds = zeros(nc, 1);
-j = 1;
-while j <= nc
-    % The crossings whose rows fit in one block share one pchip, built on
-    % one row past each end. A pchip slope at an interior node depends only
-    % on its two neighbors, so this equals the pchip of the whole orbit.
-    last = find(cand <= cand(j) + block, 1, "last");
-    sel = j:last;
-    a = max(1, cand(j) - 1);
-    b = min(k, cand(last) + 2);
-    pp = pchip(t(a:b), x(a:b, :).');
-    lo = t(cand(sel)).';
-    hi = t(cand(sel) + 1).';
-    for it = 1:60
-        mid = (lo + hi)/2;
-        up = fe*(ppval(pp, mid) - xe.') >= 0;
-        hi(up) = mid(up);
-        lo(~up) = mid(~up);
-    end
-    tcs(sel) = hi;
-    ds(sel) = sqrt(sum((ppval(pp, hi) - xe.').^2, 1));
-    j = last + 1;
-end
-[dmin, imin] = min(ds);
-pick = find(ds <= max(2*dmin, 1e-3*D), 1, "last");
-ic = cand(pick);
-tc = tcs(pick);
-r = struct("Period", t(k) - tc, "Time", tc, "Distance", ds(pick), ...
-    "Size", D, "Shorter", [], "Closest", [], "Floor", ds(pick) > 2*dmin);
-if pick < nc
-    r.Shorter = struct("Period", t(k) - tcs(nc), "Distance", ds(nc));
-end
-if imin ~= pick
-    r.Closest = struct("Period", t(k) - tcs(imin), "Distance", dmin);
-end
 end
 
 function u = resampleOrbit(t, x, i, tc, period, grid)
