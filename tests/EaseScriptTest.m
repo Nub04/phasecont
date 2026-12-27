@@ -158,6 +158,35 @@ classdef EaseScriptTest < matlab.unittest.TestCase
             testCase.verifyNumElements(findobj(ax, "Type", "quiver"), 1);
         end
 
+        function anEditOfParamsMovesTheArrowsAroundAPoleToo(testCase)
+            % x = 1 is a point of the arrow grid, so the script takes the
+            % route around a pole; it has to read params like the other one.
+            src = "x' = 1/(x - 1) - a*y" + newline + "y' = x - y" + newline ...
+                + "par a=1" + newline + "done" + newline;
+            st = testCase.studio(src);
+            st.Plane.setWindow([0 19 -1 1]);
+            st.Plane.showField(true);
+            txt = st.scriptText();
+            testCase.assertSubstring(txt, "rhsGaps");
+            edited = regexprep(txt, "(params = [^\n]*;)", "$1" + newline + "params.a = 3;", "once");
+            testCase.assertSubstring(edited, "params.a = 3;");
+            other = testCase.studio(src);
+            other.Plane.setParameter("a", 3);
+            other.Plane.setWindow([0 19 -1 1]);
+            other.Plane.showField(true);
+            before = findall(groot, "Type", "figure");
+            out = StudioScriptTest.evalText(edited);
+            testCase.addTeardown(@() delete(out.m));
+            made = setdiff(findall(groot, "Type", "figure"), before);
+            mine = findobj(made, "Type", "quiver");
+            testCase.assertNumElements(mine, 1);
+            shown = findobj(other.Plane.Axes, "Tag", "pc-field");
+            % At a pole the script leaves NaN where the window has 0: no arrow.
+            gap = @(v) fillmissing(v(:), "constant", 0);
+            testCase.verifyEqual(gap(mine.VData), gap(shown.VData), "AbsTol", 1e-12);
+            testCase.verifyEqual(gap(mine.UData), gap(shown.UData), "AbsTol", 1e-12);
+        end
+
         function parametersAreThoseOfThePlane(testCase)
             st = testCase.studio("x' = y - a*x^2" + newline + "y' = 1 - x - y" + newline ...
                 + "par a=1" + newline + "done" + newline);

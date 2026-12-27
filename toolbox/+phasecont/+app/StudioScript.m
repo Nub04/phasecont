@@ -514,7 +514,7 @@ classdef StudioScript
                 if err.identifier ~= "phasecont:engine:numeric"
                     rethrow(err);
                 end
-                call = "phasecont.internal.rhsGaps(m, " + states + ", " + val(plane.Params(:)) + ")";
+                call = "phasecont.internal.rhsGaps(m, " + states + ", m.paramVector(params))";
                 note = "% rhsGaps leaves a gap where the right-hand side is not finite.";
             end
         end
