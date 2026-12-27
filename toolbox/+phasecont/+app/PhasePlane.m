@@ -1522,6 +1522,14 @@ classdef PhasePlane < handle
             else
                 title(ax, src.Title.String);
             end
+            % Held curves are of other values than those of the title.
+            if ~isempty(findobj(ax, "-regexp", "Tag", "^pc-held-"))
+                note = "lighter: held curves";
+                if app.HeldAt ~= ""
+                    note = "lighter: held at " + app.HeldAt;
+                end
+                ax.Title.String = [cellstr(ax.Title.String); cellstr(note)];
+            end
             % The window switches the Cartesian grid off under a guide grid.
             ax.XGrid = src.XGrid;
             ax.YGrid = src.YGrid;

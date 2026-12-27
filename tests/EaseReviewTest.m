@@ -118,6 +118,21 @@ classdef EaseReviewTest < matlab.unittest.TestCase
             testCase.verifyNumElements(findobj(st.Figure, "Tag", "pc-time-field"), 1);
         end
 
+        function aCopyOfHeldCurvesSaysWhichValuesTheyHave(testCase)
+            [~, p] = testCase.open(testCase.Pendulum);
+            p.addTrajectory(1, 0);
+            fig = p.popOut();
+            testCase.addTeardown(@() close(fig));
+            testCase.verifyFalse(contains(join(string(fig.CurrentAxes.Title.String)), "lighter"));
+            p.holdCurves(true);
+            p.setParameter("b", 0.5);
+            fig = p.popOut();
+            testCase.addTeardown(@() close(fig));
+            title = join(string(fig.CurrentAxes.Title.String));
+            testCase.verifySubstring(title, "b = 0.5");
+            testCase.verifySubstring(title, "lighter: held at b = 0");
+        end
+
         function theSlopeFieldBoxSaysWhatItDid(testCase)
             [st, p] = testCase.open(testCase.Forced);
             p.addTrajectory(0.5, 0);
