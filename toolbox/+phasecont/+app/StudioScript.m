@@ -451,22 +451,6 @@ classdef StudioScript
             if ix == 2
                 states = "[Y(:).'; X(:).']";
             end
-            % The engine refuses a grid with a value that is not finite (a
-            % pole); rhsGaps leaves a gap at such a point instead.
-            call = "m.rhs(" + states + ", params)";
-            [X, Y] = meshgrid(linspace(w(1), w(2), 101), linspace(w(3), w(4), 101));
-            S = zeros(2, numel(X));
-            S(ix, :) = X(:).';
-            S(iy, :) = Y(:).';
-            try
-                m.rhs(S, plane.Params(:));
-            catch err
-                if err.identifier ~= "phasecont:engine:numeric"
-                    rethrow(err);
-                end
-                call = "phasecont.internal.rhsGaps(m, " + states + ", " + val(plane.Params(:)) + ")";
-                L(end+1, 1) = "% rhsGaps leaves a gap where the right-hand side is not finite.";
-            end
             meshLine = @(n) "[X, Y] = meshgrid(linspace(" + val(w(1)) + ", " + val(w(2)) + ", " + n ...
                 + "), linspace(" + val(w(3)) + ", " + val(w(4)) + ", " + n + "));";
             if arrows
@@ -474,6 +458,8 @@ classdef StudioScript
                 wy = w(4) - w(3);
                 grey = "Color = [0.55 0.55 0.55]";
                 L(end+1, 1) = "% The arrows, on a plain grid of 20 by 20 points, all of one length.";
+                [call, note] = phasecont.app.StudioScript.gridCall(m, plane, states, 20);
+                L = [L; note];
                 L(end+1, 1) = meshLine(20);
                 L(end+1, 1) = "F = " + call + ";";
                 L(end+1, 1) = "u = F(" + ix + ", :) / " + val(wx) + ";  % on the screen: per width and height";
@@ -498,12 +484,38 @@ classdef StudioScript
             if curves
                 L(end+1, 1) = "% The nullclines, from a plain grid of 101 by 101 points. They are not the";
                 L(end+1, 1) = "% refined curves of the window: a jump through a pole can show as a line.";
+                [call, note] = phasecont.app.StudioScript.gridCall(m, plane, states, 101);
+                L = [L; note];
                 L(end+1, 1) = meshLine(101);
                 L(end+1, 1) = "F = " + call + ";";
                 L(end+1, 1) = "contour(X, Y, reshape(F(" + ix + ", :), size(X)), [0 0], LineColor = [0.85 0.33 0.1]);";
                 L(end+1, 1) = "contour(X, Y, reshape(F(" + iy + ", :), size(X)), [0 0], LineColor = [0 0.45 0.74], LineStyle = ""--"");";
                 L(end+1, 1) = "xlabel(" + val(m.Variables(ix)) + ");";
                 L(end+1, 1) = "ylabel(" + val(m.Variables(iy)) + ");";
+            end
+        end
+
+        function [call, note] = gridCall(m, plane, states, n)
+            % The call that evaluates the model on the N by N grid of the
+            % script, its states written as STATES. The engine refuses a
+            % grid with a value that is not finite (a pole); rhsGaps leaves a
+            % gap at such a point instead, and NOTE says so.
+            val = @phasecont.app.StudioScript.value;
+            w = plane.Window;
+            [X, Y] = meshgrid(linspace(w(1), w(2), n), linspace(w(3), w(4), n));
+            S = zeros(2, numel(X));
+            S(plane.XIndex, :) = X(:).';
+            S(plane.YIndex, :) = Y(:).';
+            call = "m.rhs(" + states + ", params)";
+            note = strings(0, 1);
+            try
+                m.rhs(S, plane.Params(:));
+            catch err
+                if err.identifier ~= "phasecont:engine:numeric"
+                    rethrow(err);
+                end
+                call = "phasecont.internal.rhsGaps(m, " + states + ", " + val(plane.Params(:)) + ")";
+                note = "% rhsGaps leaves a gap where the right-hand side is not finite.";
             end
         end
 

@@ -146,6 +146,18 @@ classdef EaseScriptTest < matlab.unittest.TestCase
             testCase.verifyNumElements(findobj(ax, "Type", "quiver"), 1);
         end
 
+        function aPoleOnTheArrowGridOnlyDoesNotStopTheScript(testCase)
+            % x = 1 is a point of the 20 point grid of the arrows and not of
+            % the 101 point grid of the nullclines.
+            st = testCase.studio("x' = 1/(x - 1) - y" + newline + "y' = x - y" + newline + "done" + newline);
+            st.Plane.setWindow([0 19 -1 1]);
+            st.Plane.showNullclines(true);
+            st.Plane.showField(true);
+            [~, ax] = testCase.runScript(st);
+            testCase.verifyNumElements(findobj(ax, "Type", "contour"), 2);
+            testCase.verifyNumElements(findobj(ax, "Type", "quiver"), 1);
+        end
+
         function parametersAreThoseOfThePlane(testCase)
             st = testCase.studio("x' = y - a*x^2" + newline + "y' = 1 - x - y" + newline ...
                 + "par a=1" + newline + "done" + newline);
