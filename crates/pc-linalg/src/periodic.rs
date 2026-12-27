@@ -25,8 +25,8 @@ const STEPS: usize = 300;
 /// ones in: `h_pp + s (7/8 +- i/2)` with `s = |h_{p,p-1}| + |h_{p-1,p-2}|`, from the last two
 /// entries under the diagonal of the product. Any pair that breaks the cycle would do. This one
 /// lies about as far from `h_pp` as `s`, the size of what still couples the block, and off both
-/// axes through `h_pp`, so no symmetry of the eigenvalues about them holds it too. They are
-/// still shifts of the product, so a split that is nearly reached stays.
+/// axes through `h_pp`. They are still shifts of the product, so a split that is nearly reached
+/// stays.
 const EXCEPTIONAL_EVERY: usize = 10;
 
 /// Where no row has split after twice `EXCEPTIONAL_EVERY` steps, an entry under the diagonal
@@ -40,9 +40,10 @@ const STALLED_AFTER: usize = 2 * EXCEPTIONAL_EVERY;
 /// Balancing is applied where its scales differ by this many powers of 2 or more.
 const UNBALANCED: i32 = 8;
 
-/// Sweeps over the indices at most. Algorithm 2 ends by itself, after some thousand sweeps at
-/// the worst that was met. Near the small end of the range of `f64`, where an entry and its
-/// sums are rounded, its steps can repeat for ever: no matrix is scaled then.
+/// Sweeps over the indices at most. Algorithm 2 ends by itself, after a few hundred sweeps on
+/// most matrices and about 22,000 on a chain of 400 states graded by 1e100 a step, the most
+/// that was met. Near the small end of the range of `f64`, where an entry and its sums are
+/// rounded, its steps can repeat for ever: no matrix is scaled then.
 const SWEEPS: usize = 100_000;
 
 /// Scales every factor of `a` by one diagonal D of powers of 2, to `D^-1 F D`, so that the
