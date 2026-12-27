@@ -381,6 +381,35 @@ classdef StudioDiagramSpeedTest < matlab.unittest.TestCase
             testCase.verifyEmpty(timerfindall("Tag", "pc-run-timer"));
         end
 
+        function theYLabelOfCyclesStaysWhileAnEquilibriumRunGoes(testCase)
+            st = testCase.open("par mu=-0.5" + newline + "x'=mu*x-y-x*(x^2+y^2)" + newline ...
+                + "y'=x+mu*y-y*(x^2+y^2)" + newline + "init x=0, y=0" + newline + "done" + newline);
+            r = st.Runner;
+            st.Plane.selectPoint(1);
+            r.setFree("mu");
+            r.setBounds([-0.5 0.5]);
+            r.start();
+            testCase.assertTrue(r.waitRun(60));
+            [b, k] = testCase.special(r, "H");
+            r.pickSpecial(b, k);
+            r.setType("LC");
+            r.setSteps(10);
+            r.start();
+            testCase.assertTrue(r.waitRun(60));
+            ax = testCase.diagramAxes(st);
+            testCase.assertEqual(string(ax.YLabel.String), "max, min of x");
+            st.Plane.selectPoint(1);
+            r.setType("EP");
+            testCase.longRuns(st);
+            r.start();
+            testCase.assertTrue(r.Busy);
+            testCase.verifyEqual(string(ax.YLabel.String), "max, min of x", ...
+                "the cycles of the diagram lost what their two lines are");
+            r.cancel();
+            testCase.assertTrue(r.waitRun(90));
+            testCase.verifyEqual(string(ax.YLabel.String), "max, min of x");
+        end
+
         function aFailureInAPressOfDiagramEndsThePress(testCase)
             st = testCase.open(StudioDiagramSpeedTest.Pitchfork);
             st.Plane.setWindow([-2 2 -1 1]);

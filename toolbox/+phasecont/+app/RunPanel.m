@@ -4333,7 +4333,9 @@ classdef RunPanel < handle
                 ylabel(ax, parts(2), Interpreter = "none");
             else
                 xlabel(ax, obj.Free, Interpreter = "none");
-                ylabel(ax, obj.yLabel(obj.Type == "LC"), Interpreter = "none");
+                % The cycles that the diagram holds stay during the run.
+                ylabel(ax, obj.yLabel(obj.Type == "LC" || obj.holdsCycles()), ...
+                    Interpreter = "none");
             end
             delete(obj.Live(isgraphics(obj.Live)));
             obj.Live = gobjects(0, 1);
@@ -4474,9 +4476,7 @@ classdef RunPanel < handle
             obj.drawSeedMark();
             if drawn > 0
                 xlabel(ax, obj.DiagramFree, Interpreter = "none");
-                cyc = any(cellfun(@(b) b.Type == "LC", obj.Branches( ...
-                    cellfun(@(b) isscalar(b.Free) && b.Free == obj.DiagramFree, obj.Branches))));
-                ylabel(ax, obj.yLabel(cyc), Interpreter = "none");
+                ylabel(ax, obj.yLabel(obj.holdsCycles()), Interpreter = "none");
                 obj.padLimits();
                 obj.keepLimits(kept);
                 % The size that the labels are placed for.
@@ -4490,6 +4490,12 @@ classdef RunPanel < handle
             obj.DrawnAs = as;
             obj.markNow();
             obj.showKey();
+        end
+
+        function tf = holdsCycles(obj)
+            % Whether the diagram parameter has a branch of cycles.
+            tf = any(cellfun(@(b) b.Type == "LC" && isscalar(b.Free) ...
+                && b.Free == obj.DiagramFree, obj.Branches));
         end
 
         function tf = onDiagram(obj, br)
