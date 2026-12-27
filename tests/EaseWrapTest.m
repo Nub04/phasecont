@@ -206,6 +206,19 @@ classdef EaseWrapTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(p.Axes.XLabel.String), "x");
         end
 
+        function theScriptDoesNotCutTheRunsToTheTurn(testCase)
+            [st, p] = testCase.open(testCase.Pendulum);
+            p.addTrajectory(0, 3);
+            testCase.verifySubstring(st.scriptText(), "xlim(");
+            testCase.choose(st, "pc-wrap-x", 2);
+            code = st.scriptText();
+            testCase.verifyFalse(contains(code, "xlim("));
+            testCase.verifySubstring(code, "ylim(");
+            testCase.verifySubstring(code, "x is drawn as an angle in the window");
+            testCase.choose(st, "pc-wrap-x", 0);
+            testCase.verifySubstring(st.scriptText(), "xlim(");
+        end
+
         function resetDrawsTheAngleAsItIs(testCase)
             [st, p] = testCase.open(testCase.Pendulum);
             testCase.choose(st, "pc-wrap-x", 1);
