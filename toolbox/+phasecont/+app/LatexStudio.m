@@ -577,7 +577,7 @@ classdef LatexStudio < handle
             merged = [lines(1:at-1); ""; block(:); ""; lines(at:end)];
         end
 
-        function [tex, said] = modelBlock(m)
+        function [tex, said, off] = modelBlock(m)
             % The source text of a model (any object with a Source) in a
             % verbatim block. Text that holds the end of the block cannot be
             % written inside it and raises phasecont:latex:badInput.
@@ -585,7 +585,8 @@ classdef LatexStudio < handle
             % the article of this tab holds 65, 73, 81 and 92 characters in
             % normal, small, footnote and script size (measured with
             % pdflatex). SAID says which size was taken, and names the lines
-            % that are too long even then; "" for a block in normal size.
+            % that are too long even then; "" for a block in normal size. OFF
+            % is true when a line runs off the page.
             src = string(m.Source);
             if contains(src, "\end{verbatim}")
                 error("phasecont:latex:badInput", "%s", ...
@@ -596,6 +597,7 @@ classdef LatexStudio < handle
             end
             tex = "\begin{verbatim}" + newline + src + "\end{verbatim}";
             said = "";
+            off = false;
             fit = [65 73 81 92];
             width = strlength(erase(splitlines(src), char(13)));
             longest = max(width);
@@ -605,7 +607,8 @@ classdef LatexStudio < handle
                 tex = "\begingroup\" + sizes(k) + newline + tex + newline + "\endgroup";
                 said = sprintf(" The model source is in smaller type, for a line of %d characters.", longest);
                 over = find(width > fit(end));
-                if ~isempty(over)
+                off = ~isempty(over);
+                if off
                     named = "Line " + over(1);
                     verb = " runs";
                     if numel(over) > 1

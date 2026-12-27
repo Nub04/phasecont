@@ -59,11 +59,15 @@ classdef EaseLatexTest < matlab.unittest.TestCase
             file = fullfile(testCase.Temp, "model.tex");
             txt = st.exportLatex(file, Model = true);
             testCase.verifySubstring(txt, "\begingroup\footnotesize");
-            testCase.verifyEqual(st.Status, "Exported " + file ...
-                + ". The model source is in smaller type, for a line of 78 characters.");
+            % It fits there, so the status line is as before.
+            testCase.verifyEqual(st.Status, "Exported " + file + ".");
             st.Latex.insertModel(st.Model);
             testCase.verifyEqual(st.Latex.Status, "Inserted the model source. " ...
                 + "The model source is in smaller type, for a line of 78 characters.");
+            st.openModel(testCase.model(100));
+            st.exportLatex(file, Model = true);
+            testCase.verifySubstring(st.Status, "Exported " + file ...
+                + ". Line 1 of the model source runs off the page");
         end
 
         function theSmallerTypeFitsThePage(testCase)

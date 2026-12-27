@@ -508,7 +508,11 @@ classdef Studio < handle
             end
             small = "";
             if options.Model
-                [tex, small] = phasecont.app.LatexStudio.modelBlock(app.Model);
+                % The status line says when a line runs off the page.
+                [tex, said, off] = phasecont.app.LatexStudio.modelBlock(app.Model);
+                if off
+                    small = said;
+                end
                 lines = phasecont.app.LatexStudio.withBlock(lines, tex);
                 lines = phasecont.app.LatexStudio.declareLetters(lines, app.Model.Source);
             end
