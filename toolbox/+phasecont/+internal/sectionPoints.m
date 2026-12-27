@@ -79,7 +79,8 @@ f0 = f(where(1:numel(at)), :);
 f1 = f(where(numel(at)+1:end), :);
 % A step with an end where the model has no finite value is a straight line.
 bare = any(~isfinite(f0) | ~isfinite(f1), 2);
-f0(bare, :) = (x1(bare, :) - x0(bare, :)) ./ h(bare);
+% h(bare, 1), since h(false) of one step is 0-by-0.
+f0(bare, :) = (x1(bare, :) - x0(bare, :)) ./ h(bare, 1);
 f1(bare, :) = f0(bare, :);
 if isfield(section, "Period")
     s = (t - T(at)) ./ h;
