@@ -9,6 +9,9 @@
 //! of dimension n(N+1)+k, which faer's simplicial sparse LU solves. A back substitution
 //! per interval then recovers the interior values.
 //!
+//! Where the reduced system was factored before, the same pivots are tried first on the
+//! stored patterns, without the search for them.
+//!
 //! [`Condenser::factor`] keeps the interval factorizations and the reduced LU, so that
 //! [`Condenser::solve_factored`] and [`Condenser::solve_transpose_factored`] solve with
 //! A and A^T for further right-hand sides. The transposed solve runs the steps of the
@@ -27,13 +30,19 @@ use faer::linalg::triangular_solve::{
     solve_lower_triangular_in_place, solve_unit_lower_triangular_in_place,
     solve_unit_upper_triangular_in_place, solve_upper_triangular_in_place,
 };
-use faer::perm::PermRef;
+use faer::perm::{PermRef, permute_rows_in_place};
 use faer::prelude::{Reborrow, ReborrowMut};
 use faer::sparse::linalg::lu::simplicial::{
     SimplicialLu, factorize_simplicial_numeric_lu, factorize_simplicial_numeric_lu_scratch,
     solve_in_place_scratch, solve_transpose_in_place_scratch,
 };
 use faer::sparse::linalg::lu::{LuSymbolicParams, SymbolicLu, factorize_symbolic_lu};
+use faer::sparse::linalg::triangular_solve::{
+    solve_unit_lower_triangular_in_place as sparse_unit_lower,
+    solve_unit_lower_triangular_transpose_in_place as sparse_unit_lower_t,
+    solve_upper_triangular_in_place as sparse_upper,
+    solve_upper_triangular_transpose_in_place as sparse_upper_t,
+};
 use faer::sparse::linalg::{LuError, SupernodalThreshold};
 use faer::sparse::{
     CreationError, FaerError, SparseColMat, SparseColMatRef, SymbolicSparseColMat, Triplet,
@@ -43,6 +52,9 @@ use rayon::prelude::*;
 
 use crate::dense::{LinalgError, Lu};
 use crate::scale::{MARGIN, column_exponent, row_exponent, times_pow2};
+
+mod refactor;
+use refactor::Refactor;
 
 /// The interval work above which [`CondenseShape::parallel_pays`] holds. Measured with
 /// `timing_sequential_and_parallel` in release mode on 12 logical CPUs (m = 4, k = 2):
@@ -220,6 +232,8 @@ struct Reduced {
     row_perm: Vec<usize>,
     row_perm_inv: Vec<usize>,
     lu: SimplicialLu<usize, f64>,
+    /// The factors on the patterns of `lu`, when the pivots stayed the same.
+    again: Refactor,
     buf: MemBuffer,
 }
 
@@ -556,6 +570,7 @@ impl Condenser {
             row_perm: try_filled(rdim, 0)?,
             row_perm_inv: try_filled(rdim, 0)?,
             lu: SimplicialLu::new(),
+            again: Refactor::default(),
             buf: MemBuffer::try_new(req).map_err(|_| LinalgError::OutOfMemory)?,
         };
         Ok(Condenser {
@@ -817,14 +832,23 @@ impl Condenser {
             }
         }
         let rdim = s.reduced_dim();
-        red.lu.solve_transpose_in_place_with_conj(
-            PermRef::new_checked(&red.row_perm, &red.row_perm_inv, rdim),
-            red.sym.col_perm(),
-            Conj::No,
-            MatMut::from_column_major_slice_mut(&mut red.x, rdim, 1),
-            Par::Seq,
-            MemStack::new(&mut red.buf),
-        );
+        let rows = PermRef::new_checked(&red.row_perm, &red.row_perm_inv, rdim);
+        let cols = red.sym.col_perm();
+        let mut x = MatMut::from_column_major_slice_mut(&mut red.x, rdim, 1);
+        let stack = MemStack::new(&mut red.buf);
+        match red.again.factors(&red.lu) {
+            None => {
+                red.lu
+                    .solve_transpose_in_place_with_conj(rows, cols, Conj::No, x, Par::Seq, stack);
+            }
+            // The same factors transposed: columns into order, U^T, L^T, rows back.
+            Some((l, u)) => {
+                permute_rows_in_place(x.rb_mut(), cols, stack);
+                sparse_upper_t(u, Conj::No, x.rb_mut(), Par::Seq);
+                sparse_unit_lower_t(l, Conj::No, x.rb_mut(), Par::Seq);
+                permute_rows_in_place(x.rb_mut(), rows.inverse(), stack);
+            }
+        }
         if red.x.iter().any(|v| !v.is_finite()) {
             return Err(LinalgError::NotFinite);
         }
@@ -995,19 +1019,32 @@ impl Condenser {
             t += 1;
         });
         let a = SparseColMatRef::new(red.symbolic.as_ref(), &red.vals);
-        factorize_simplicial_numeric_lu(
-            &mut red.row_perm,
-            &mut red.row_perm_inv,
-            &mut red.lu,
-            a,
-            red.sym.col_perm(),
-            MemStack::new(&mut red.buf),
-        )
-        .map_err(|e| match e {
-            LuError::SymbolicSingular { .. } => LinalgError::Singular,
-            LuError::Generic(e) => faer_err(e),
-        })?;
-        let u = red.lu.u_factor_unsorted();
+        // `red.x` holds nothing until the right-hand side is assembled, so it is the
+        // work vector of the attempt.
+        let cols = red.sym.col_perm();
+        if !red
+            .again
+            .attempt(&red.lu, &red.row_perm_inv, cols, a, &mut red.x)
+        {
+            red.again.release();
+            factorize_simplicial_numeric_lu(
+                &mut red.row_perm,
+                &mut red.row_perm_inv,
+                &mut red.lu,
+                a,
+                cols,
+                MemStack::new(&mut red.buf),
+            )
+            .map_err(|e| match e {
+                LuError::SymbolicSingular { .. } => LinalgError::Singular,
+                LuError::Generic(e) => faer_err(e),
+            })?;
+            red.again.hold();
+        }
+        let u = match red.again.factors(&red.lu) {
+            Some((_, u)) => u,
+            None => red.lu.u_factor_unsorted(),
+        };
         let (cp, uv) = (u.symbolic().col_ptr(), u.val());
         check_pivots((0..rdim).map(|j| uv[cp[j + 1] - 1]), rdim, self.limit)
     }
@@ -1042,14 +1079,23 @@ impl Condenser {
     fn solve_reduced(&mut self) -> Result<(), LinalgError> {
         let rdim = self.shape.reduced_dim();
         let red = &mut self.red;
-        red.lu.solve_in_place_with_conj(
-            PermRef::new_checked(&red.row_perm, &red.row_perm_inv, rdim),
-            red.sym.col_perm(),
-            Conj::No,
-            MatMut::from_column_major_slice_mut(&mut red.x, rdim, 1),
-            Par::Seq,
-            MemStack::new(&mut red.buf),
-        );
+        let rows = PermRef::new_checked(&red.row_perm, &red.row_perm_inv, rdim);
+        let cols = red.sym.col_perm();
+        let mut x = MatMut::from_column_major_slice_mut(&mut red.x, rdim, 1);
+        let stack = MemStack::new(&mut red.buf);
+        match red.again.factors(&red.lu) {
+            None => {
+                red.lu
+                    .solve_in_place_with_conj(rows, cols, Conj::No, x, Par::Seq, stack);
+            }
+            // P A Q^T = L U: rows into pivot order, L, U, columns back.
+            Some((l, u)) => {
+                permute_rows_in_place(x.rb_mut(), rows, stack);
+                sparse_unit_lower(l, Conj::No, x.rb_mut(), Par::Seq);
+                sparse_upper(u, Conj::No, x.rb_mut(), Par::Seq);
+                permute_rows_in_place(x.rb_mut(), cols.inverse(), stack);
+            }
+        }
         if red.x.iter().any(|v| !v.is_finite()) {
             return Err(LinalgError::NotFinite);
         }
