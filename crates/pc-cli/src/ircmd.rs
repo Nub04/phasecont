@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
 
+use pc_engine::EngineError;
 use pc_ir::check::{EntryReport, Options, check_model, slot_label};
 use pc_ir::eval::live_set;
 use pc_ir::{Entry, EntryKind, Fallback, IrModel, Slot, lower};
@@ -212,6 +213,19 @@ fn tally(entries: &[EntryReport], jit: &[Row], smooth: bool) -> (String, usize) 
     (s, bad)
 }
 
+/// Evaluates F once at the start values of the model. A recursion without an end fails
+/// here with the message of a run. In the check each of its thousands of evaluations would
+/// go down to the limit on active calls again.
+fn start_value(ir: &IrModel, fb: &Fallback) -> Result<(), EngineError> {
+    let mut p = ir.par_values.clone();
+    p.resize(ir.n_p() + 1, 0.0);
+    let mut x = ir.init.clone();
+    x.resize(ir.n(), 0.0);
+    let mut f = vec![0.0; ir.n()];
+    fb.try_eval(&EntryKind::F, &x, &p, &[], &mut f)
+        .map_err(EngineError::from)
+}
+
 /// `check-derivs`: `check_model` plus the JIT against the DAG and the fallback.
 pub fn check_derivs(file: &Path, points: usize, seed: u64) -> ExitCode {
     let Prepared { loaded, mut ir, .. } = match prepare(file) {
@@ -223,6 +237,10 @@ pub fn check_derivs(file: &Path, points: usize, seed: u64) -> ExitCode {
         return ExitCode::from(1);
     }
     let fb = Fallback::new(&loaded.expanded, &loaded.info, &ir);
+    if let Err(e) = start_value(&ir, &fb) {
+        to_stderr(&format!("pc-cli: {}: {e}\n", file.display()));
+        return ExitCode::from(1);
+    }
     let opt = Options::new(points, seed);
     let report = check_model(&mut ir, &fb, points, seed);
     let smooth = ir.smooth;
