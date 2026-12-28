@@ -4111,7 +4111,10 @@ classdef RunPanel < handle
             % other branches and the window count, until a double click.
             Y = {obj.Drawn.Y};
             Lo = {obj.Drawn.Lo};
-            if bitand(obj.Flags, obj.ShowAllBit) ~= 0 || isempty(obj.Drawn)
+            % In a view of two parameters the y axis is a parameter, and a
+            % branch can be there with its special points alone.
+            if bitand(obj.Flags, obj.ShowAllBit) ~= 0 || isempty(obj.Drawn) ...
+                    || obj.View ~= "branches"
                 return
             end
             away = false(size(Y));
