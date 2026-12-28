@@ -15,7 +15,7 @@ use crate::problem::{Problem, dense_bordered_solve};
 use crate::refine::{
     branch_point_between, branch_point_on, broken_branch_point, refine_specials, refined_hopf,
 };
-use crate::tests_fn::{by_modulus, sign_log_without};
+use crate::tests_fn::{EigenMemo, by_modulus, sign_log_without};
 use pc_ir::EntryKind;
 use pc_linalg::{LinalgError, Lu, LuWork, null_right, room, singular_values};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -72,6 +72,7 @@ pub struct EpProblem<'a> {
     detect_ns: bool,
     /// The storage of the bordered solve, kept between calls for a small model.
     work: Option<LuWork>,
+    memo: EigenMemo,
 }
 
 /// A factor of a PD or NS test of at most this modulus at the start of a run that begins at
@@ -137,6 +138,7 @@ impl<'a> EpProblem<'a> {
             detect_pd: true,
             detect_ns: true,
             work: None,
+            memo: EigenMemo::default(),
         })
     }
 }
@@ -219,6 +221,10 @@ impl Problem for EpProblem<'_> {
         self.remember_jac_u(x);
         out[..n * n].copy_from_slice(&self.jac_u);
         Ok(())
+    }
+
+    fn eigen_memo(&mut self) -> Option<&mut EigenMemo> {
+        Some(&mut self.memo)
     }
 
     fn state_jacobian(&mut self, x: &[f64]) -> Result<Option<Vec<f64>>, EngineError> {

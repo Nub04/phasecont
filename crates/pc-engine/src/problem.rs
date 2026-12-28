@@ -2,6 +2,7 @@
 
 use crate::branch::{Options, Point};
 use crate::error::EngineError;
+use crate::tests_fn::EigenMemo;
 use pc_linalg::Lu;
 use std::sync::atomic::AtomicBool;
 
@@ -51,6 +52,13 @@ pub trait Problem {
     /// default is `None`: no matrix, no eigenvalues, no Hopf test.
     fn state_jacobian(&mut self, _x: &[f64]) -> Result<Option<Vec<f64>>, EngineError> {
         Ok(None)
+    }
+
+    /// Where the eigenvalues of the last state matrix of a run are kept, for a problem that
+    /// is asked for the same one again. The default keeps none.
+    #[doc(hidden)]
+    fn eigen_memo(&mut self) -> Option<&mut EigenMemo> {
+        None
     }
 
     /// Improves the eigenvalues `eigs` of the matrix that `state_jacobian` gave at `x`,
