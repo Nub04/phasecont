@@ -11,7 +11,7 @@
 
 use crate::branch::{Options, Point, SpecialPoint, StopReason};
 use crate::error::EngineError;
-use crate::locate::{detect_tests, distance, on_step};
+use crate::locate::{detect_tests, distance, jumps_off, on_step};
 use crate::palc::{Corrected, correct, make_point, num, tangent_or_kernel};
 use crate::problem::Problem;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -235,7 +235,10 @@ impl Search<'_> {
         let built = tangent_or_kernel(p, &x, self.v)
             .and_then(|(t, d)| make_point(p, &x, t, d, hh, iters, self.opts, &mut unused));
         match built {
-            Ok(pt) => Ok(Some(pt)),
+            Ok(pt) => {
+                let from = &self.points[self.points.len() - 2];
+                Ok((!jumps_off(p, from, &pt, self.opts.tol_x)).then_some(pt))
+            }
             Err(EngineError::Cancelled) => Err(StopReason::Cancelled),
             Err(e) if e.is_call_limit() => Err(StopReason::Error(e)),
             Err(_) => Ok(None),

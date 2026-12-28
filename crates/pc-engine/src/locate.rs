@@ -73,6 +73,8 @@ struct Step<'a> {
     h: f64,
     /// The distance from the start of the step to its end (`distance`).
     reach: f64,
+    /// The point at the start of the step.
+    from: &'a Point,
 }
 
 /// The distance from `xk` to the point `end`.
@@ -93,6 +95,14 @@ pub(crate) fn on_step(x: &[f64], xk: &[f64], v: &[f64], reach: f64, tol_x: f64) 
         .sum();
     let off = off_predictor(xk, v, along, x);
     off <= reach || off <= reach + (x.len() as f64).sqrt() * tol_x.max(FLOOR * norm_inf(x))
+}
+
+/// Whether a state of `pt` is far from its value at `from`, the start of the step, by the rule
+/// for a jump (`state_jump`, SPEC section 5) on an equilibrium or fixed point branch. That
+/// rule holds in any units, `on_step` does not where the parameter's units are far larger
+/// than a state's.
+pub(crate) fn jumps_off(p: &dyn Problem, from: &Point, pt: &Point, tol_x: f64) -> bool {
+    p.checks_other_branch() && crate::ep::state_jump(&[from.clone(), pt.clone()], tol_x).is_some()
 }
 
 enum Trial {
@@ -140,7 +150,7 @@ fn trial(
     match built {
         Ok((vn, r)) if !r.value(t).is_nan() => {
             let n = x.len() - 1;
-            Trial::Ok(Point {
+            let pt = Point {
                 u: x[..n].to_vec(),
                 alpha: x[n],
                 tangent: vn,
@@ -150,7 +160,11 @@ fn trial(
                 h: s * st.h,
                 newton_iters: iters,
                 mesh: p.mesh(),
-            })
+            };
+            if jumps_off(p, st.from, &pt, opts.tol_x) {
+                return Trial::Failed;
+            }
+            Trial::Ok(pt)
         }
         Err(EngineError::Cancelled) => Trial::Stop(StopReason::Cancelled),
         Err(e) if e.is_call_limit() => Trial::Stop(StopReason::Error(e)),
@@ -388,10 +402,11 @@ fn special(label: &str, index: usize, point: Point) -> SpecialPoint {
 /// `psi_h_relative` (test H) or a long product rebuilt from its multipliers. Returns
 /// `Ok(None)` when the search fails, and also when a codim-2 test ends at a value above
 /// `POLE_TOL` times its smaller end value, since that sign change is a pole and not a zero.
-/// So is a BP or H search that passes a pole, which sets `pole`. That is so where, at either
-/// end of the bracket, the latest trial did not come nearer to zero than the one before it, a
-/// value there grew to more than `POLE_GROWTH` times the value at that end of the step, and
-/// the point the search would give is farther from zero than the end of the step on its side.
+/// So is a BP or H search that passes a pole, which sets `pole`. That is so where at neither
+/// end of the bracket the latest trial came nearer to zero than the one before it, a value at
+/// an end of the bracket grew to more than `POLE_GROWTH` times the value at that end of the
+/// step, and the point the search would give is farther from zero than the end of the step
+/// on its side.
 /// The LP test is a part of a unit vector and has no pole.
 ///
 /// Regula falsi creeps where the test spans many orders of magnitude over one step. A search
@@ -649,7 +664,7 @@ fn refine_zero(
         tau = tn;
         det = dn;
         if ds.abs() <= opts.tol_x * scale {
-            return Ok(Some(cur));
+            return Ok((!jumps_off(p, st.from, &cur, opts.tol_x)).then_some(cur));
         }
     }
     Ok(None)
@@ -748,7 +763,13 @@ fn detect_inner(
     };
     let (pk, pk1) = (&points[k], &points[k + 1]);
     let reach = distance(xk, pk1.u.iter().copied().chain([pk1.alpha]));
-    let st = Step { xk, v, h, reach };
+    let st = Step {
+        xk,
+        v,
+        h,
+        reach,
+        from: pk,
+    };
     // Whether the sign change of psi_BP on this step is a pass through a pole.
     let mut bp_pole = false;
     let mut found: Vec<(f64, SpecialPoint)> = Vec::new();

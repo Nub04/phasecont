@@ -154,3 +154,28 @@ fn a_pole_gives_no_hopf_point_or_neutral_saddle() {
     assert!(b.specials.is_empty(), "{:?}", labels(&b));
     assert_eq!(b.stop, StopReason::Bounds, "{:?}", b.warnings);
 }
+
+/// The curve of `an_equilibrium_branch_gets_no_far_bp_beyond_a_pole` with the parameter in units
+/// of 1e-6: the arclength of a step is then that of the parameter alone, and the part with x
+/// near 0 passes for one beside the step. No point is taken from it.
+#[test]
+fn a_far_point_is_refused_also_in_large_parameter_units() {
+    let mut m = model("x'=(a/1000000)/(x-1)-x/2\npar a=200000\ninit x=1.30623\ndone\n");
+    let setup = EpSetup::new(0, vec![2e5], vec![1.3062257748]);
+    let opts = Options {
+        direction: -1.0,
+        bounds: (-1e5, 4e5),
+        h0: 1e4,
+        hmax: 2e4,
+        max_steps: 3000,
+        ..Options::default()
+    };
+    let cancel = AtomicBool::new(false);
+    let b = continue_ep(m.as_mut(), &setup, &opts, &cancel, &mut |_| {}).unwrap();
+    assert_eq!(b.stop, StopReason::Bounds, "{:?}", b.warnings);
+    assert!(
+        b.specials.iter().all(|s| (s.point.u[0] - 1.0).abs() < 0.05),
+        "{:?}",
+        labels(&b)
+    );
+}
