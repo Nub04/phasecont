@@ -301,6 +301,9 @@ classdef RunPanel < handle
         RowMore (1,:) cell = cell(1, 0)
         % The run number of the diagram branch the seed was picked from, or 0.
         SeedRun (1,1) double = 0
+        % Why Start refuses after a pick that no run starts from, or "": a
+        % curve point of a model with one parameter.
+        Refused (1,1) string = ""
         % The run of the plane that a cycle run starts from (From run), or [].
         FromRun = []
         % The call {m, start, Name, Value, ...} that the next start takes in
@@ -994,6 +997,7 @@ classdef RunPanel < handle
             obj.SeedAt = double.empty(1, 0);
             obj.SeedP = double.empty(1, 0);
             obj.SeedRun = 0;
+            obj.Refused = "";
             obj.View = "branches";
             obj.DiagramFree = "";
             if ~isempty(list)
@@ -1045,6 +1049,7 @@ classdef RunPanel < handle
             obj.dropPending();
             obj.DiagramFree = "";
             obj.SeedRun = 0;
+            obj.Refused = "";
             obj.refreshViews();
             obj.Studio.diagramChanged();
             obj.fillState();
@@ -1133,6 +1138,7 @@ classdef RunPanel < handle
             clicked = k == obj.PickedBranch && obj.SeedRun == obj.BranchRuns(k) ...
                 && obj.SeedRun > 0;
             way = obj.cycleAxis();
+            obj.Refused = "";
             obj.Images = obj.Images([]);
             obj.LastPick = double.empty(1, 0);
             obj.Branches(k) = [];
@@ -1211,6 +1217,8 @@ classdef RunPanel < handle
                 return
             end
             obj.SeedParams = p;
+            % A refusal was about the point picked at the old values.
+            obj.Refused = "";
             if ~isempty(obj.Pending)
                 note = "Cleared the switch run picked in the diagram: it belongs to the old values.";
             elseif obj.SeedBranch > 0
@@ -1385,7 +1393,8 @@ classdef RunPanel < handle
             plane = obj.Studio.Plane;
             obj.Took = "";
             if ~obj.Busy && obj.Type == "EP" && isempty(obj.Seed) && isempty(obj.Pending) ...
-                    && obj.SeedBranch == 0 && strtrim(string(obj.Ui.State.Value)) == "" ...
+                    && obj.Refused == "" && obj.SeedBranch == 0 ...
+                    && strtrim(string(obj.Ui.State.Value)) == "" ...
                     && obj.noStart() == "" && ~isempty(plane) && isvalid(plane) ...
                     && isscalar(plane.AutoEquilibria) && isempty(plane.AutoSingular)
                 obj.requireIdle();
@@ -1567,12 +1576,14 @@ classdef RunPanel < handle
             obj.Pressing.Note = "";
             obj.Pressing.Reach = [];
             obj.Pressing.Back = [];
+            obj.Pressing.Other = cell(1, 0);
             obj.Pressing.Points = cell(1, 0);
             obj.Pressing.Listed = false;
-            % Followed, Same and Over count equilibria; Switched, Alone and
-            % OverPoints count branch points.
+            % Followed, Same and Over count equilibria; Switched, Alone, Half
+            % and OverPoints count branch points.
             obj.Pressing.Count = struct("Followed", 1, "Same", 0, "Over", 0, ...
                 "Switched", 0, "Alone", 0, "OverPoints", 0, "Again", 0, "Drawn", 0, "Skipped", 0, ...
+                "Half", 0, ...
                 "Unswitched", false);
             obj.Pressing.First = pt;
             obj.Pressing.Point = pt;
@@ -1587,6 +1598,10 @@ classdef RunPanel < handle
                 obj.Pressing.Note = word + " 1 of " + obj.Pressing.Given;
             end
             obj.Pressing.Failed = strings(1, 0);
+            % The whole text of each failed switch, for the tooltip, and
+            % whether a branch of a line of equilibria was left unfollowed.
+            obj.Pressing.Whole = strings(1, 0);
+            obj.Pressing.OnLine = false;
             try
                 obj.startWith(1, bounds);
             catch err
@@ -2183,6 +2198,7 @@ classdef RunPanel < handle
             obj.SeedIndex = 0;
             obj.FromRun = [];
             obj.SeedRun = 0;
+            obj.Refused = "";
             obj.dropPending();
             obj.Ui.State.Value = '';
             obj.Ui.Index.Value = '';
@@ -2234,6 +2250,7 @@ classdef RunPanel < handle
             obj.SeedBranch = 0;
             obj.SeedIndex = 0;
             obj.FromRun = [];
+            obj.Refused = "";
             obj.dropPending();
             obj.SeedAt = double.empty(1, 0);
             obj.SeedP = double.empty(1, 0);
@@ -2356,6 +2373,8 @@ classdef RunPanel < handle
             why = obj.noStart();
             if why ~= ""
                 text = why;
+            elseif obj.Refused ~= ""
+                text = obj.Refused;
             elseif m.IsDelay
                 text = "There is no seed. A delay model has no Points list: type a State, " ...
                     + "or click a labeled point of the diagram.";
@@ -2571,8 +2590,21 @@ classdef RunPanel < handle
                 what = "the first run";
             end
             obj.Pressing.Held = [];
-            obj.Pressing.Failed(end+1) = what + ": " ...
-                + phasecont.app.RunPanel.plainError(err, true, "EP");
+            whole = phasecont.app.RunPanel.plainError(err, true, "EP");
+            said = whole;
+            if any(obj.Pressing.Kind == ["switch" "back"])
+                obj.Pressing.Whole(end+1) = what + ": " + whole;
+                why = "the run stopped with an error";
+                if contains(whole, "singular matrix")
+                    why = "singular matrix";
+                elseif contains(whole, "not refined")
+                    why = "the point was not located well enough";
+                elseif contains(whole, "did not converge") || contains(whole, "Newton failed")
+                    why = "Newton's method did not converge";
+                end
+                said = why + " (hold the pointer on this line for more)";
+            end
+            obj.Pressing.Failed(end+1) = what + ": " + said;
         end
 
         function br = keepSwitched(obj, br, state)
@@ -2595,7 +2627,8 @@ classdef RunPanel < handle
             end
             n = size(br.Alpha, 1);
             drawn = true;
-            for i = max(1, round(n * [1 2] / 3))
+            % Row 1 is the branch point itself, which both branches hold.
+            for i = max(min(n, 2), round(n * [1 2] / 3))
                 drawn = drawn && obj.onDrawn(br.U(i, :).', br.Alpha(i));
             end
             if drawn
@@ -2603,18 +2636,76 @@ classdef RunPanel < handle
                 br = br([]);
                 return
             end
+            if obj.endless(br, obj.Pressing.Prior) == "line"
+                % The way back would start on the line.
+                obj.Pressing.OnLine = true;
+                return
+            end
             i = min(n, 5);
             way = reach.Alpha - br.Alpha(i);
-            if abs(way) <= 1e-8 * max(1, abs(reach.Alpha))
+            % The width of From and To bounds the measure, as in switchAt, so
+            % that a small unit of the parameter does not read as standing still.
+            width = Inf;
+            bounds = lastValue(obj.Pressing.Prior(3:end), "Bounds");
+            if numel(bounds) == 2 && bounds(2) > bounds(1)
+                width = bounds(2) - bounds(1);
+            end
+            if abs(way) <= 1e-8 * min(max(1, abs(reach.Alpha)), width)
                 du = reach.U - br.U(i, :).';
                 way = du(find(abs(du) > 1e-8 * max(1, max(abs(reach.U))), 1));
             end
-            if i < 2 || isempty(way)
+            extra = {};
+            held = obj.Pressing.Held;
+            if ~isempty(held) && n > 2 && br.Alpha(n - 2) ~= br.Alpha(n - 1)
+                % The switch ran again with a longer step, so its rows at the
+                % branch point are small beside the range. A way back from
+                % those rows can turn onto the branch it came from. It starts
+                % one row before the far end, takes the same step and runs
+                % the rows again.
+                i = n - 1;
+                way = br.Alpha(i - 1) - br.Alpha(i);
+                extra = {"Hmax", str2double(sprintf("%.2g", held.Hmax))};
+            end
+            % Of two rows the second is the far end, which can lie on a bound.
+            if n < 3 || isempty(way)
                 return
             end
-            call = obj.pointCall(br, obj.Pressing.Prior, i, {"Direction", sign(way)});
+            call = obj.pointCall(br, obj.Pressing.Prior, i, [{"Direction", sign(way)}, extra]);
             obj.Pressing.Back = struct("Kind", "back", "Note", obj.Pressing.Note, ...
                 "Point", [], "Call", {call}, "Reach", []);
+            % From the first rows of the switched branch the way back can turn
+            % onto the branch it came from; it then runs once more from one
+            % row before the far end.
+            obj.Pressing.Other = cell(1, 0);
+            if i < n - 1 && br.Alpha(n - 2) ~= br.Alpha(n - 1)
+                obj.Pressing.Other = obj.pointCall(br, obj.Pressing.Prior, n - 1, ...
+                    {"Direction", sign(br.Alpha(n - 2) - br.Alpha(n - 1))});
+            end
+        end
+
+        function tf = repeats(obj, br)
+            % Whether the run back BR lies on branches of this press: a third,
+            % two thirds and nearly all the way along it.
+            tf = isscalar(br) && size(br.Alpha, 1) >= 3;
+            if tf
+                n = size(br.Alpha, 1);
+                for i = max(2, [round(n * [1 2] / 3), n - 1])
+                    tf = tf && obj.onDrawn(br.U(i, :).', br.Alpha(i));
+                end
+            end
+        end
+
+        function tf = backAgain(obj, call)
+            % Start the run back with CALL; TF is false when it cannot start.
+            obj.Busy = false;
+            obj.Studio.setBusy(false);
+            try
+                obj.launch(struct("Kind", "back", "Note", obj.Pressing.Note, ...
+                    "Point", [], "Call", {call}, "Reach", []));
+                tf = true;
+            catch
+                tf = false;
+            end
         end
 
         function call = pointCall(obj, br, call, i, extra)
@@ -2671,6 +2762,12 @@ classdef RunPanel < handle
                 if br.Type ~= "EP" || br.RunBranch == 2
                     continue
                 end
+                if obj.endless(br, obj.BranchCalls{k}) == "line"
+                    % At each of its points the Jacobian is singular, so
+                    % nothing can be started from it.
+                    obj.Pressing.OnLine = true;
+                    continue
+                end
                 for j = 1:numel(br.Specials)
                     sp = br.Specials(j);
                     if sp.Label ~= "BP"
@@ -2713,6 +2810,21 @@ classdef RunPanel < handle
                         "Call", {call}, "Reach", reach);
                     return
                 end
+            end
+            % Too few rows for a start half way, as when one step covers the
+            % range of a parameter in small units: the run of the branch is
+            % repeated with a Switch, as after a click on the branch point.
+            call = obj.BranchCalls{bp.Branch};
+            if all(abs([round((from + sp.Index) / 2), round((sp.Index + to) / 2)] - sp.Index) < 2) ...
+                    && ~any(strcmpi("Switch", string(call(3:2:end))))
+                count = sum(string({br.Specials(1:bp.Special).Label}) == "BP");
+                call = [call, {"Switch", char("BP" + count)}];
+                reach = struct("Alpha", sp.P(br.FreeIndex), "U", sp.U(:));
+                obj.Pressing.Prior = call;
+                note = sprintf("the branch from the branch point at %s = %.6g", ...
+                    obj.Pressing.Free, reach.Alpha);
+                job = struct("Kind", "switch", "Note", note, "Point", [], ...
+                    "Call", {call}, "Reach", reach);
             end
         end
 
@@ -2933,7 +3045,14 @@ classdef RunPanel < handle
             for said = unique(away, "stable")
                 part = split(said, " ");
                 if part(1) == "line"
-                    text = text + " " + obj.lineSentence(press.Free, part(2)) + ".";
+                    if press.OnLine
+                        % Short, so that the line still shows it at 1100
+                        % pixels.
+                        text = text + " " + press.Free + " = " + part(2) + " is a line of " ...
+                            + many + ": it has no end, and Diagram starts nothing more from it.";
+                    else
+                        text = text + " " + obj.lineSentence(press.Free, part(2)) + ".";
+                    end
                 else
                     n = nnz(away == said);
                     text = text + " " + counted(n, "branch runs", "branches run") ...
@@ -2964,6 +3083,11 @@ classdef RunPanel < handle
                 text = text + " The other branch of " + counted(c.Drawn, "branch point", "branch points") ...
                     + " is drawn already.";
             end
+            if c.Half > 0
+                text = text + " The run back from " ...
+                    + counted(c.Half, "branch point", "branch points") + " turned onto a drawn " ...
+                    + "branch, so one side of the new branch may be missing.";
+            end
             if c.Over > 0
                 text = text + sprintf(" At most %d %s are followed in one press, and %s left " ...
                     + "out: pick one in the Points list, press Use pick in the Run tab, then " ...
@@ -2979,7 +3103,7 @@ classdef RunPanel < handle
                     + " could not be followed from there: click that BP in the diagram, then press Start.";
             end
             if ~isempty(press.Failed)
-                text = text + " A run failed, " + strjoin(press.Failed, "; ");
+                text = text + " A run failed, " + strjoin(alike(press.Failed), "; ");
                 % What comes after starts a sentence of its own.
                 if ~endsWith(text, ".")
                     text = text + ".";
@@ -3007,6 +3131,14 @@ classdef RunPanel < handle
             end
             obj.Progress = points;
             obj.setStatus(strip(press.Said + " " + text));
+            if ~isempty(press.Whole)
+                % The status line's tooltip is its text; a failed switch
+                % adds what the line leaves out.
+                line = findall(obj.Studio.Figure, "Tag", "pc-status");
+                if isscalar(line)
+                    line.Tooltip = char(strjoin([obj.Studio.Status, press.Whole], newline));
+                end
+            end
         end
 
         function fillState(obj)
@@ -3842,6 +3974,10 @@ classdef RunPanel < handle
             end
             if kind == "switch"
                 br = obj.keepSwitched(br, state);
+                if ~isempty(obj.Pressing.Held)
+                    % The first try of this switch was counted.
+                    obj.Pressing.Count = obj.Pressing.Held.Count;
+                end
             end
             missed = "";
             reach = obj.Reach;
@@ -3871,10 +4007,22 @@ classdef RunPanel < handle
                         again = sprintf("Ran again with Hmax = %.2g, as the first try " ...
                             + "stayed near its start.", held.Hmax);
                     end
-                elseif kind == "eq" && state ~= "cancelled" && ~obj.Pressing.Stopped ...
+                elseif state ~= "cancelled" && ~obj.Pressing.Stopped ...
                         && obj.runAgain(br, call)
                     return
                 end
+            end
+            if kind == "back" && state ~= "cancelled" && ~obj.Pressing.Stopped && obj.repeats(br)
+                other = obj.Pressing.Other;
+                obj.Pressing.Other = cell(1, 0);
+                % The switched half can be the whole of a closed loop. No side
+                % is missing then, and another try would lie on it as well.
+                whole = obj.closedLoop(obj.Branches{end});
+                if ~whole && ~isempty(other) && obj.backAgain(other)
+                    return
+                end
+                br = br([]);
+                obj.Pressing.Count.Half = obj.Pressing.Count.Half + ~whole;
             end
             if again ~= ""
                 obj.Pressing.Count.Again = obj.Pressing.Count.Again + 1;
@@ -4110,6 +4258,26 @@ classdef RunPanel < handle
             tf = s(2) > s(1) && log(slope(1) / slope(2)) > obj.PoleExponent * log(s(2) / s(1));
         end
 
+        function tf = tallCycles(obj, br, call)
+            % Whether BR is a branch of cycles that used up its steps at one
+            % value of its parameter and reaches past the window of the
+            % plane, on a y axis that the window bounds. Such a branch has no
+            % end, and its full height would flatten the other branches.
+            tf = false;
+            plane = obj.Studio.Plane;
+            n = numel(obj.Model.Variables);
+            if br.Type ~= "LC" || br.Stop ~= "MaxSteps" || size(br.Alpha, 2) ~= 1 ...
+                    || obj.cycleAxis() ~= "" || isempty(plane) || ~isvalid(plane) ...
+                    || plane.Coordinates ~= "euclidean" || mod(size(br.U, 2), n) ~= 0 ...
+                    || ~any(find(obj.Model.Variables == obj.YAxis, 1) == [plane.XIndex plane.YIndex]) ...
+                    || ~obj.constantParameter(br, call)
+                return
+            end
+            % U holds each cycle point after point.
+            x = reshape(br.U.', n, []);
+            tf = obj.outsideWindow(max(x, [], 2)) || obj.outsideWindow(min(x, [], 2));
+        end
+
         function tf = outsideWindow(obj, u)
             % Whether the state U lies outside the window of the plane; a
             % variable that is on no axis counts against its largest end.
@@ -4168,7 +4336,8 @@ classdef RunPanel < handle
             away = false(size(Y));
             for i = 1:numel(Y)
                 k = obj.Drawn(i).Index;
-                away(i) = obj.endless(obj.Branches{k}, obj.callOf(k)) ~= "";
+                away(i) = obj.endless(obj.Branches{k}, obj.callOf(k)) ~= "" ...
+                    || obj.tallCycles(obj.Branches{k}, obj.callOf(k));
             end
             if ~any(away)
                 return
@@ -4200,17 +4369,30 @@ classdef RunPanel < handle
             % that run started; BR waits in Pressing.Held until it ends.
             tf = false;
             h = obj.longerStep(br, call);
-            if h == 0
+            kind = obj.Pressing.Kind;
+            % A branch from a branch point can be a line or run off, which
+            % no step ends.
+            if h == 0 || (kind ~= "eq" && obj.endless(br, call) ~= "")
                 return
             end
             names = lower(string(call(3:2:end)));
             direction = call{2 * find(names == "direction", 1) + 2};
             bounds = call{2 * find(names == "bounds", 1) + 2};
-            obj.Pressing.Held = struct("Br", br, "Call", {call}, "Hmax", h);
+            obj.Pressing.Held = struct("Br", br, "Call", {call}, "Hmax", h, ...
+                "Count", obj.Pressing.Count);
             obj.Busy = false;
             obj.Studio.setBusy(false);
             try
-                obj.startWith(direction, bounds, sprintf("Hmax = %.2g", h));
+                if kind == "eq"
+                    obj.startWith(direction, bounds, sprintf("Hmax = %.2g", h));
+                else
+                    % The call of the switch again, with the step of the
+                    % status line.
+                    longer = [call(1:2), phasecont.app.RunPanel.mergePairs(call(3:end), ...
+                        {"Hmax", str2double(sprintf("%.2g", h))})];
+                    obj.launch(struct("Kind", kind, "Note", obj.Pressing.Note, ...
+                        "Point", obj.Pressing.Point, "Call", {longer}, "Reach", obj.Pressing.Reach));
+                end
                 tf = true;
             catch
                 % It could not start: the short branch stays.
@@ -4555,6 +4737,11 @@ classdef RunPanel < handle
                 stills(end+1) = obj.stoodStill(br(k), call); %#ok<AGROW>
             end
             stills = unique(stills(stills ~= ""), "stable");
+            % The engine's warning stands for the sentence of stoodStill.
+            if isempty(stills) && ~any(ahead) ...
+                    && any(arrayfun(@(b) obj.tallCycles(b, call), br))
+                text = text + " Double click the diagram to see all of it.";
+            end
             if ~isempty(stills)
                 % In front: the line is cut where the window ends.
                 text = strjoin(stills, " ") + " " + text;
@@ -4632,11 +4819,16 @@ classdef RunPanel < handle
                 return
             end
             name = br.Free(1);
-            text = sprintf("%s stayed at %.6g along the whole branch: all these cycles " ...
+            % In front: the line is cut where the window ends.
+            more = "";
+            if obj.tallCycles(br, call)
+                more = " (double click the diagram to see all of it)";
+            end
+            text = sprintf("%s stayed at %.6g along the whole branch%s: all these cycles " ...
                 + "exist at that one value of %s (a conservative model, or a Hopf point " ...
                 + "with first Lyapunov coefficient 0), and their size and period change " ...
                 + "along it. For another %s, set it and start an orbit in the plane.", ...
-                name, obj.oneValue(br, call), name, name);
+                name, obj.oneValue(br, call), more, name, name);
         end
 
         function tf = constantParameter(obj, br, call)
@@ -5913,7 +6105,14 @@ classdef RunPanel < handle
                 end
             end
             hit = list{i};
-            obj.AlsoHere = names(mod(i, numel(list)) + 1);
+            next = mod(i, numel(list)) + 1;
+            obj.AlsoHere = names(next);
+            % Of one parameter, a curve point starts nothing: no click is
+            % asked for it.
+            if isscalar(obj.Model.Parameters) && isempty(phasecont.app.RunPanel.typesFor( ...
+                    obj.Model, obj.Branches{list{next}.Branch}.Type, list{next}.Label))
+                obj.AlsoHere = "";
+            end
         end
 
         function applyPick(obj, hit)
@@ -6093,20 +6292,33 @@ classdef RunPanel < handle
             elseif isempty(types)
                 note = "";
                 if special
+                    why = "";
                     if label == "BP" && obj.Model.IsDelay
                         % No run starts at the value of the point itself.
                         msg = msg + " BP point: a delay model has no switch here. To follow " ...
                             + "the other branch, set " + br.Free + " a little above or below this " ...
                             + "value, type a State near that branch and press Start.";
                     else
-                        why = "";
                         if isscalar(obj.Model.Parameters) && phasecont.app.RunPanel.isCurveType(label)
                             why = ", as " + lower(article(label)) + " " + label ...
                                 + " curve needs two parameters and this model has one";
                         end
                         msg = msg + " " + label + " point: no run starts from it" + why + ".";
                     end
-                    % Such a point changes nothing of what was picked.
+                    % Such a point changes nothing of what was picked, but a
+                    % curve point of one parameter: Start would follow the
+                    % branch again from the seed picked before.
+                    if why ~= ""
+                        obj.SeedAt = double.empty(1, 0);
+                        obj.SeedP = double.empty(1, 0);
+                        obj.clearStart();
+                        obj.offerTypes([]);
+                        obj.showSeed();
+                        obj.Refused = "No run starts from the " + label + " point, as " ...
+                            + lower(article(label)) + " " + label + " curve needs two parameters " ...
+                            + "and this model has one: click a point on a branch instead, " ...
+                            + "then press Start.";
+                    end
                     obj.noteParams();
                 else
                     if phasecont.app.RunPanel.isCurveType(br.Type)
@@ -6115,7 +6327,9 @@ classdef RunPanel < handle
                     % No new start: the one picked before follows the values.
                     note = obj.seedChanged();
                 end
-                if note ~= ""
+                if isscalar(obj.Model.Parameters) && phasecont.app.RunPanel.isCurveType(label)
+                    % Nothing picked before stays.
+                elseif note ~= ""
                     msg = msg + " " + note;
                 elseif ~isempty(obj.Seed)
                     msg = msg + " The Run seed stays the " + obj.Seed.Label + " point picked before";
@@ -6872,6 +7086,22 @@ function text = counted(n, one, many)
 text = sprintf("%d %s", n, many);
 if n == 1
     text = "1 " + one;
+end
+end
+
+function said = alike(failed)
+% The failed runs of a press, each "what: why", with each why said once.
+what = extractBefore(failed, ": ");
+why = extractAfter(failed, ": ");
+[each, ~, k] = unique(why, "stable");
+said = strings(1, numel(each));
+for i = 1:numel(each)
+    runs = what(k == i);
+    said(i) = runs(1);
+    if numel(runs) > 1
+        said(i) = said(i) + " and " + (numel(runs) - 1) + " more";
+    end
+    said(i) = said(i) + ": " + each(i);
 end
 end
 

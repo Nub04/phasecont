@@ -151,12 +151,15 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
         end
 
         function theSentenceAfterAFailedRunStartsAfterAFullStop(testCase)
-            st = testCase.open("par a=1, b=1" + newline + "x'=a*x-x*y" + newline ...
-                + "y'=-y+b*x*y" + newline + "init x=1,y=0.5" + newline + "done" + newline);
+            % The point at r = 0 is too flat to be located, so its switch fails.
+            st = testCase.open("par r=-1" + newline + "x'=x*(r-x)^3" + newline ...
+                + "init x=0.3" + newline + "done" + newline);
             testCase.press(st);
             testCase.assertSubstring(st.Status, "A run failed, ");
-            testCase.verifySubstring(st.Status, "a fold or a branch point.");
+            testCase.verifySubstring(st.Status, "(hold the pointer on this line for more).");
             % The line of equilibria is said where the window still shows it.
+            st = testCase.open(testCase.PredPrey);
+            testCase.press(st);
             testCase.verifyLessThan(strfind(st.Status, ". a = 0 is a line of equilibria"), 180);
         end
 
