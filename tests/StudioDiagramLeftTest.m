@@ -180,6 +180,18 @@ classdef StudioDiagramLeftTest < matlab.unittest.TestCase
             testCase.verifySubstring(string(line.Tooltip), st.Status);
         end
 
+        function aReasonThatManyRunsShareIsSaidOnce(testCase)
+            % At r = 0 every state rests: of the 25 starts of the window, 19
+            % of those that are followed fail with the same words.
+            st = testCase.open("par r=0" + newline + "x'=r*x*(x-r-0.5)" + newline ...
+                + "init x=0.3" + newline + "done" + newline);
+            testCase.range(st, -2, 2);
+            testCase.press(st);
+            testCase.verifySubstring(st.Status, ...
+                "A run failed, equilibrium 2 of 25 and 18 more: singular matrix");
+            testCase.verifyEqual(numel(strfind(st.Status, "the Jacobian is singular")), 1, st.Status);
+        end
+
         function aSwitchInSmallUnitsOfTheParameterIsFollowed(testCase)
             for unit = [1e9 1e6 1e-6]
                 st = testCase.open(sprintf("par r=%g\nx'=r*%g*x-x^3\ninit x=0.3\ndone\n", -1/unit, unit));

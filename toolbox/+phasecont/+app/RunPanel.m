@@ -3056,7 +3056,7 @@ classdef RunPanel < handle
                     + " could not be followed from there: click that BP in the diagram, then press Start.";
             end
             if ~isempty(press.Failed)
-                text = text + " A run failed, " + strjoin(press.Failed, "; ");
+                text = text + " A run failed, " + strjoin(alike(press.Failed), "; ");
                 % What comes after starts a sentence of its own.
                 if ~endsWith(text, ".")
                     text = text + ".";
@@ -7025,6 +7025,22 @@ function text = counted(n, one, many)
 text = sprintf("%d %s", n, many);
 if n == 1
     text = "1 " + one;
+end
+end
+
+function said = alike(failed)
+% The failed runs of a press, each "what: why", with each why said once.
+what = extractBefore(failed, ": ");
+why = extractAfter(failed, ": ");
+[each, ~, k] = unique(why, "stable");
+said = strings(1, numel(each));
+for i = 1:numel(each)
+    runs = what(k == i);
+    said(i) = runs(1);
+    if numel(runs) > 1
+        said(i) = said(i) + " and " + (numel(runs) - 1) + " more";
+    end
+    said(i) = said(i) + ": " + each(i);
 end
 end
 
