@@ -48,7 +48,7 @@
 - `pc-cli`, the language server, the C interface and saved sessions report version 1.1.1.
 - Curves of folds and of Hopf points in two parameters compute 10 to 20 percent faster on two test models, with the same results bit for bit.
 - Delay cycle branches compute about 5 percent faster on two test models, with the same results bit for bit.
-- Equilibrium and fixed point branches of models with up to 64 variables compute 5 to 10 percent faster, with the same results bit for bit.
+- Equilibrium and fixed point branches of models with up to 64 variables compute 5 to 7 percent faster on three test models, with the same results bit for bit.
 - Models with many variables and no `abs`, `lgamma`, step or Bessel function give their first point sooner (a test model with 80 variables after 46 ms instead of 85 ms), with the same results bit for bit.
 - The fallback evaluator (`Evaluator = "fallback"`) runs more than twice as fast, with the same results bit for bit.
 - Equilibrium branches of large models with many Hopf points compute about 10 percent faster, with the same results bit for bit.
