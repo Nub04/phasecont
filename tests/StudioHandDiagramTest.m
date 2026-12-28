@@ -113,6 +113,8 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
             ax = testCase.axesOf(st);
             testCase.verifyLessThan(ax.YLim(2), 30);
             testCase.verifySubstring(st.Status, "runs off without bound as k nears");
+            % Far enough in front that the line at 1100x700 shows it.
+            testCase.verifyLessThan(strfind(st.Status, "runs off without bound"), 180);
             testCase.verifyFalse(contains(st.Status, "raise Steps"), st.Status);
             % Every point is drawn and a double click shows all.
             br = st.Runner.Branches{end};

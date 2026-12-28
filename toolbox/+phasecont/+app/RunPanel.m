@@ -3933,7 +3933,13 @@ classdef RunPanel < handle
                 said = strip(said + " " + obj.leftBehind(br, call));
             end
             said = strip(said + " " + again);
-            text = strip(strip(obj.Took + " " + obj.Earlier) + " " + said);
+            halves = [obj.Earlier, said];
+            if ~isempty(br) && any(arrayfun(@(b) obj.endless(b, call) ~= "", br))
+                % The half without an end first: the line is cut where the
+                % window ends.
+                halves = [said, obj.Earlier];
+            end
+            text = strip(strip(obj.Took + " " + halves(1)) + " " + halves(2));
             text = strip(text + " " + replaced);
             if ~isempty(br) && bitand(obj.Flags, obj.FramedBit) ~= 0
                 % In front: the line is cut where the window ends.
@@ -4405,7 +4411,9 @@ classdef RunPanel < handle
             warnings = strings(0, 1);
             advice = strings(1, 0);
             bounded = any(strcmpi("Bounds", string(call(3:2:end))));
-            left = false;
+            % The branches without an end are said first: the line is cut
+            % where the window ends.
+            ahead = false(1, 0);
             for k = 1:numel(br)
                 labels = string({br(k).Specials.Label});
                 if isempty(labels)
@@ -4419,8 +4427,8 @@ classdef RunPanel < handle
                 end
                 what = br(k).Type + kind + strjoin(br(k).Free, ", ");
                 [end_, value] = obj.endless(br(k), call);
+                ahead(end+1) = end_ ~= ""; %#ok<AGROW>
                 if end_ ~= ""
-                    left = true;
                     why = obj.lineSentence(br(k).Free(1), value);
                     if end_ == "runs"
                         why = "it runs off without bound as " + br(k).Free(1) + " nears " ...
@@ -4477,12 +4485,13 @@ classdef RunPanel < handle
                 [advice(end+1), held] = stopAdvice(br(k)); %#ok<AGROW>
                 warnings = [warnings; br(k).Warnings(~ismember(br(k).Warnings(:), held))]; %#ok<AGROW>
             end
+            parts = [parts(ahead), parts(~ahead)];
             if state == "cancelled"
                 text = "Cancelled. " + strjoin(parts, "; ") + ".";
             else
                 text = strjoin(parts, "; ") + ".";
             end
-            if left
+            if any(ahead)
                 text = text + " Double click the diagram to see all of it.";
             end
             advice = unique(advice(advice ~= ""), "stable");
