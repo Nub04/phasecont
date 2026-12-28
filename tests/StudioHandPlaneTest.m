@@ -614,6 +614,14 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             testCase.verifyEqual(st.Status, "nothing.ode is empty.");
         end
 
+        function aFileThatCannotBeReadIsNamed(testCase)
+            st = testCase.open(testCase.OneRun);
+            file = fullfile(testCase.Temp, "bad.xml");
+            writelines("<sbml><model", file);
+            testCase.verifyFalse(st.openAsked(file));
+            testCase.verifySubstring(st.Editor.Status, "bad.xml could not be read: ");
+        end
+
     end
 
     methods

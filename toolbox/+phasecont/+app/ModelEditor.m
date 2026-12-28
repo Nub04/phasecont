@@ -1599,7 +1599,14 @@ classdef ModelEditor < handle
                 action();
                 ok = true;
             catch err
-                app.report(err);
+                % The words of a reader do not say which file they are about.
+                [~, name, ext] = fileparts(string(file));
+                said = string(err.message);
+                if ~startsWith(string(err.identifier), "phasecont:app:") ...
+                        && ~contains(said, name + ext)
+                    said = name + ext + " could not be read: " + said;
+                end
+                app.report(struct("message", char(said)));
             end
             if ok && isvalid(app) && ~isempty(app.Studio) && isvalid(app.Studio)
                 app.Studio.rememberFile(file);
