@@ -237,12 +237,13 @@ struct Grid {
     solves: Cell<usize>,
 }
 
-/// The heap that the condensers kept by one curve may take together, by the estimate of
-/// [`condenser_bytes`]. A larger mesh or system builds them again at each point.
+/// The heap that the condensers kept by one curve may take together, by
+/// [`Condenser::heap_bytes`]. A larger mesh or system builds them again at each point.
 const KEPT_BYTES: usize = 32 << 20;
 
-/// About the heap that a condenser of `shape` takes: the store of the interval
+/// About the heap that a new condenser of `shape` takes: the store of the interval
 /// eliminations, and indices, values and factors for each entry of the reduced system.
+/// The factors can take many times that, which [`KeptCondensers::used`] counts.
 fn condenser_bytes(shape: CondenseShape) -> usize {
     let (n, k, nint) = (shape.n(), shape.k(), shape.nint());
     let stride = shape
@@ -286,19 +287,31 @@ impl KeptCondensers {
         if across {
             // The mesh or the system of this solve changed.
             self.0.retain(|(o, _)| *o != Some(solve));
-            let held: usize = self
-                .0
-                .iter()
-                .filter(|(o, _)| o.is_some())
-                .map(|(_, c)| condenser_bytes(c.shape()))
-                .sum();
-            if held.saturating_add(condenser_bytes(shape)) <= KEPT_BYTES {
+            if self.kept_bytes().saturating_add(condenser_bytes(shape)) <= KEPT_BYTES {
                 owner = Some(solve);
             }
         }
         let condenser = Condenser::new(shape)?;
         self.0.push((owner, condenser));
         Ok(self.0.len() - 1)
+    }
+
+    /// The heap that the kept condensers hold now.
+    fn kept_bytes(&self) -> usize {
+        self.0
+            .iter()
+            .filter(|(owner, _)| owner.is_some())
+            .map(|(_, c)| c.heap_bytes())
+            .sum()
+    }
+
+    /// Called after each solve with condenser `at`. Its factorization may hold much more
+    /// than the estimate from its shape said. Past the budget it serves every solve of its
+    /// shape for the rest of the call, which then drops it.
+    fn used(&mut self, at: usize) {
+        if self.0[at].0.is_some() && self.kept_bytes() > KEPT_BYTES {
+            self.0[at].0 = None;
+        }
     }
 
     /// Drops what only served the call that ends here.
@@ -524,7 +537,9 @@ impl Grid {
         let solve = self.solves.replace(self.solves.get() + 1);
         let mut kept = self.condensers.borrow_mut();
         let at = kept.find(solve, shape, self.across)?;
-        f(&mut kept.0[at].1)
+        let result = f(&mut kept.0[at].1);
+        kept.used(at);
+        result
     }
 
     /// Solves `lin` for the profile of nn values per base point.
@@ -1136,6 +1151,45 @@ mod tests {
             // The solves of the last call, each with its own condenser.
             assert!(kept.0.len() > 1, "{name}: {}", kept.0.len());
         }
+    }
+
+    /// The entries of L and U can be many times those of the shape: what the factorization
+    /// takes in fact counts against the budget.
+    #[test]
+    fn a_condenser_that_fills_past_the_budget_is_not_kept() {
+        // 17 MB by the shape, about 90 MB with what random values fill in.
+        let shape = CondenseShape::new(8, 7, 400, 2).unwrap();
+        assert!(condenser_bytes(shape) < KEPT_BYTES);
+        let mut x = 12345_u64;
+        let mut values = |len: usize| -> Vec<f64> {
+            (0..len)
+                .map(|_| {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    (x % 20001) as f64 / 10000.0 - 1.0
+                })
+                .collect()
+        };
+        let (n, k) = (shape.n(), shape.k());
+        let blocks = values(shape.nint() * shape.block_rows() * shape.block_cols());
+        let (bc, border) = (values(n * (2 * n + k)), values(k * shape.dim()));
+        let sys = BlockSystem {
+            blocks: &blocks,
+            bc: &bc,
+            border: &border,
+        };
+        let mut sol = vec![0.0; shape.dim()];
+        let mut kept = KeptCondensers::default();
+        for solve in 0..2 {
+            let at = kept.find(solve, shape, true).unwrap();
+            let rhs = values(shape.dim());
+            kept.0[at].1.solve(&sys, &rhs, &mut sol, false).unwrap();
+            kept.used(at);
+        }
+        kept.end_call();
+        let held: usize = kept.0.iter().map(|(_, c)| c.heap_bytes()).sum();
+        assert!(held <= KEPT_BYTES, "{held}");
     }
 
     #[test]

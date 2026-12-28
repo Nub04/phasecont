@@ -592,6 +592,33 @@ impl Condenser {
         self.shape
     }
 
+    /// About the heap this solver holds now: its buffers, and after a factorization the
+    /// entries of L and U, which can be many times those of the reduced matrix.
+    pub fn heap_bytes(&self) -> usize {
+        let r = &self.red;
+        let words = self.store.capacity()
+            + self.perms.capacity()
+            + self.twork.capacity()
+            + r.pos.capacity()
+            + r.vals.capacity()
+            + r.x.capacity()
+            + r.rb.capacity()
+            + r.row_perm.capacity()
+            + r.row_perm_inv.capacity();
+        // Each entry of L and U has a row index and a value, faer leaves spare room behind
+        // them, and a factorization on the same patterns holds its own values.
+        let factors = match r.lu.nrows() {
+            0 => 0,
+            _ => {
+                r.lu.l_factor_unsorted().symbolic().row_idx().len()
+                    + r.lu.u_factor_unsorted().symbolic().row_idx().len()
+            }
+        };
+        // The row indices of the reduced matrix.
+        let pattern = r.vals.len();
+        8 * (words + pattern) + 40 * factors + r.buf.len()
+    }
+
     /// Solves the system `sys` with right-hand side `rhs` into `sol`. With `parallel`
     /// set, the intervals are condensed on the current rayon pool.
     ///
