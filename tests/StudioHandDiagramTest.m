@@ -402,5 +402,29 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
             testCase.verifyLessThan(long, 1.1 * 2 * pi);
         end
 
+        function aLoopFollowedBothWaysIsDrawnOnce(testCase)
+            st = testCase.open(testCase.Circle);
+            st.Plane.setWindow([-2 2 -1 1]);
+            testCase.range(st, -2, 2);
+            testCase.press(st);
+            r = st.Runner;
+            testCase.assertNumElements(r.Branches, 2);
+            testCase.assertSubstring(st.Status, "2 branches are closed loops");
+            % Two halves that draw the same circle fill each other's gaps
+            % where it is dashed: one of them draws it.
+            long = 0;
+            for h = reshape(findobj(st.Figure, "-regexp", "Tag", "^pc-diagram-(stable|unstable)$"), 1, [])
+                long = long + sum(hypot(diff(h.XData), diff(h.YData)), "omitnan");
+            end
+            testCase.verifyGreaterThan(long, 0.95 * 2 * pi);
+            testCase.verifyLessThan(long, 1.1 * 2 * pi);
+            % The lower half, a saddle, is dashed only.
+            solid = findobj(st.Figure, "Tag", "pc-diagram-stable");
+            testCase.verifyGreaterThan(min(horzcat(solid.YData)), -0.05);
+            % Both branches keep all their points.
+            testCase.verifyGreaterThan(size(r.Branches{1}.Alpha, 1), 100);
+            testCase.verifyGreaterThan(size(r.Branches{2}.Alpha, 1), 100);
+        end
+
     end
 end

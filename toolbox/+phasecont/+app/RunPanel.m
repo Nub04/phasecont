@@ -5598,18 +5598,24 @@ classdef RunPanel < handle
             % clicks and the limits.
             rows = (1:numel(x)).';
             drawnSp = sp;
+            % The two halves of a press can go round the same loop: the
+            % second draws no lines over the first.
+            twin = false;
             at = (1:numel(sp)).';
             if br.Stop == "MaxSteps" && br.Type == "EP" ...
                     && ~obj.constantParameter(br, obj.callOf(k))
                 lap = obj.backAtStart(br);
                 if lap > 0
+                    twin = obj.loopDrawn(br, lap);
                     rows = (1:lap).';
                     at = find(arrayfun(@(s) s.Index, sp(:)) <= lap);
                     drawnSp = sp(at);
                 end
             end
-            stabilityRuns(ax, x(rows), hi(rows), stable(rows), color, drawnSp, ...
-                px(at), py(at), unknown);
+            if ~twin
+                stabilityRuns(ax, x(rows), hi(rows), stable(rows), color, drawnSp, ...
+                    px(at), py(at), unknown);
+            end
             if br.Type == "LC" && way == ""
                 stabilityRuns(ax, x, lo, stable, color, sp, px, low, unknown);
             end
@@ -5630,10 +5636,51 @@ classdef RunPanel < handle
             for other = obj.imagesOf(br)
                 [oh, ~] = obj.reduce(br, other.U);
                 [os, ~] = obj.reduce(br, other.Special);
-                stabilityRuns(ax, x(rows), oh(rows), stable(rows), color, drawnSp, ...
-                    px(at), os(at), false);
+                if ~twin
+                    stabilityRuns(ax, x(rows), oh(rows), stable(rows), color, drawnSp, ...
+                        px(at), os(at), false);
+                end
                 obj.Drawn(end+1) = struct("Index", k, "X", x, "Y", oh, ...
                     "Lo", nan(size(oh)), "SX", none, "SY", none, "SK", none);
+            end
+        end
+
+        function tf = loopDrawn(obj, br, lap)
+            % Whether an earlier drawn branch goes round the closed loop of
+            % the equilibrium branch BR, whose first lap ends at row LAP: it
+            % has the same start and the same parameters, and three rows of
+            % the lap of BR lie on it.
+            tf = false;
+            for k = reshape(unique([obj.Drawn.Index]), 1, [])
+                other = obj.Branches{k};
+                if other.Type ~= "EP" || other.Stop ~= "MaxSteps" ...
+                        || ~isequal(other.FreeIndex, br.FreeIndex) ...
+                        || ~isequal(other.P([1:other.FreeIndex-1, other.FreeIndex+1:end]), ...
+                        br.P([1:br.FreeIndex-1, br.FreeIndex+1:end])) ...
+                        || abs(other.Alpha(1) - br.Alpha(1)) ...
+                        > obj.SameBranch * max(1, abs(br.Alpha(1))) ...
+                        || ~obj.sameState(other.U(1, :).', br.U(1, :).')
+                    continue
+                end
+                last = obj.backAtStart(other);
+                if last == 0
+                    continue
+                end
+                line_ = [other.U(1:last, :), other.Alpha(1:last)];
+                from = line_(1:end-1, :);
+                along = diff(line_);
+                long = vecnorm(along, 2, 2);
+                tf = true;
+                for i = max(1, round(lap * [1 2 3] / 4))
+                    q = [br.U(i, :), br.Alpha(i)];
+                    t = min(max(sum((q - from) .* along, 2) ./ max(long.^2, realmin), 0), 1);
+                    off = vecnorm(q - from - t .* along, 2, 2);
+                    % A chord misses its curve by less than its length.
+                    tf = tf && any(off <= long);
+                end
+                if tf
+                    return
+                end
             end
         end
 
