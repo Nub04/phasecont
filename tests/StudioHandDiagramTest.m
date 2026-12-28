@@ -150,7 +150,10 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
 
         function onePressStartsBesideABifurcationValue(testCase)
             st = testCase.open(testCase.Pitchfork);
-            testCase.press(st);
+            % The press prints nothing about the singular matrix that it
+            % goes past.
+            printed = evalc("testCase.press(st)");
+            testCase.verifyFalse(contains(printed, "close to singular"), printed);
             r = st.Runner;
             testCase.verifyNotEmpty(r.Branches);
             testCase.verifySubstring(st.Status, ...

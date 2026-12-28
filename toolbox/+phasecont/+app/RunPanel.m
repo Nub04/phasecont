@@ -3757,6 +3757,10 @@ classdef RunPanel < handle
         function s = typeSuffix(~, pt)
             s = "";
             if pt.Label == "EP"
+                % At a bifurcation value the Jacobian is singular, and the
+                % type says so: MATLAB need not.
+                quiet = warning("off", "MATLAB:nearlySingularMatrix");
+                back = onCleanup(@() warning(quiet));
                 try
                     t = pt.Type;
                     if ~isempty(t) && strlength(string(t)) > 0
