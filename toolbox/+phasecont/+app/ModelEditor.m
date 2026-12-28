@@ -1607,6 +1607,11 @@ classdef ModelEditor < handle
                     said = name + ext + " could not be read: " + said;
                 end
                 app.report(struct("message", char(said)));
+                % The line of the window says it too, not the words of the
+                % file before.
+                if isvalid(app) && ~isempty(app.Studio) && isvalid(app.Studio)
+                    app.Studio.setStatus(said);
+                end
             end
             if ok && isvalid(app) && ~isempty(app.Studio) && isvalid(app.Studio)
                 app.Studio.rememberFile(file);

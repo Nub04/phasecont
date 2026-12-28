@@ -634,6 +634,17 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Editor.Status, "bad.xml could not be read: ");
         end
 
+        function theStatusLineNamesTheFileThatFailedLast(testCase)
+            st = testCase.open(testCase.OneRun);
+            empty = fullfile(testCase.Temp, "empty.ode");
+            fclose(fopen(empty, "w"));
+            bad = fullfile(testCase.Temp, "bad.xml");
+            writelines("<sbml><model", bad);
+            testCase.verifyFalse(st.openAsked(empty));
+            testCase.verifyFalse(st.openAsked(bad));
+            testCase.verifySubstring(st.Status, "bad.xml could not be read: ");
+        end
+
         % ---- the bars of the LaTeX tab ----
 
         function theLatexTabKeepsItsButtonsInANarrowWindow(testCase)
