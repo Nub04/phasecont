@@ -1594,6 +1594,10 @@ classdef RunPanel < handle
                 obj.Pressing.Note = word + " 1 of " + obj.Pressing.Given;
             end
             obj.Pressing.Failed = strings(1, 0);
+            % The whole text of each failed switch, for the tooltip, and
+            % whether a branch of a line of equilibria was left unfollowed.
+            obj.Pressing.Whole = strings(1, 0);
+            obj.Pressing.OnLine = false;
             try
                 obj.startWith(1, bounds);
             catch err
@@ -2582,8 +2586,21 @@ classdef RunPanel < handle
                 what = "the first run";
             end
             obj.Pressing.Held = [];
-            obj.Pressing.Failed(end+1) = what + ": " ...
-                + phasecont.app.RunPanel.plainError(err, true, "EP");
+            whole = phasecont.app.RunPanel.plainError(err, true, "EP");
+            said = whole;
+            if any(obj.Pressing.Kind == ["switch" "back"])
+                obj.Pressing.Whole(end+1) = what + ": " + whole;
+                why = "the run stopped with an error";
+                if contains(whole, "singular matrix")
+                    why = "singular matrix";
+                elseif contains(whole, "not refined")
+                    why = "the point was not located well enough";
+                elseif contains(whole, "did not converge") || contains(whole, "Newton failed")
+                    why = "Newton's method did not converge";
+                end
+                said = why + " (hold the pointer on this line for more)";
+            end
+            obj.Pressing.Failed(end+1) = what + ": " + said;
         end
 
         function br = keepSwitched(obj, br, state)
@@ -2612,6 +2629,11 @@ classdef RunPanel < handle
             if drawn
                 obj.Pressing.Count.Drawn = obj.Pressing.Count.Drawn + 1;
                 br = br([]);
+                return
+            end
+            if obj.endless(br, obj.Pressing.Prior) == "line"
+                % The way back would start on the line.
+                obj.Pressing.OnLine = true;
                 return
             end
             i = min(n, 5);
@@ -2680,6 +2702,12 @@ classdef RunPanel < handle
             for k = find(ismember(obj.BranchRuns, obj.Pressing.Runs))
                 br = obj.Branches{k};
                 if br.Type ~= "EP" || br.RunBranch == 2
+                    continue
+                end
+                if obj.endless(br, obj.BranchCalls{k}) == "line"
+                    % At each of its points the Jacobian is singular, so
+                    % nothing can be started from it.
+                    obj.Pressing.OnLine = true;
                     continue
                 end
                 for j = 1:numel(br.Specials)
@@ -2945,6 +2973,9 @@ classdef RunPanel < handle
                 part = split(said, " ");
                 if part(1) == "line"
                     text = text + " " + obj.lineSentence(press.Free, part(2)) + ".";
+                    if press.OnLine
+                        text = text + " Its branch points are not followed.";
+                    end
                 else
                     n = nnz(away == said);
                     text = text + " " + counted(n, "branch runs", "branches run") ...
@@ -3018,6 +3049,14 @@ classdef RunPanel < handle
             end
             obj.Progress = points;
             obj.setStatus(strip(press.Said + " " + text));
+            if ~isempty(press.Whole)
+                % The status line's tooltip is its text; a failed switch
+                % adds what the line leaves out.
+                line = findall(obj.Studio.Figure, "Tag", "pc-status");
+                if isscalar(line)
+                    line.Tooltip = char(strjoin([obj.Studio.Status, press.Whole], newline));
+                end
+            end
         end
 
         function fillState(obj)

@@ -153,5 +153,29 @@ classdef StudioDiagramLeftTest < matlab.unittest.TestCase
             testCase.start(st);
             testCase.verifyEqual(r.Branches{end}.Type, "LC", st.Status);
         end
+
+        function aLineOfEquilibriaHasNoFailedSwitch(testCase)
+            for text = [testCase.PredPrey, testCase.Line]
+                st = testCase.open(text);
+                testCase.press(st);
+                testCase.verifySubstring(st.Status, "is a line of equilibria");
+                testCase.verifySubstring(st.Status, "Its branch points are not followed.");
+                testCase.verifyFalse(contains(st.Status, "singular matrix"), st.Status);
+                testCase.verifyFalse(contains(st.Status, "A run failed"), st.Status);
+            end
+        end
+
+        function aFailedSwitchIsOneShortSentence(testCase)
+            st = testCase.open(testCase.Flat);
+            testCase.press(st);
+            testCase.verifySubstring(st.Status, "A run failed, the branch from the branch point at r = ");
+            testCase.verifySubstring(st.Status, ": the point was not located well enough " ...
+                + "(hold the pointer on this line for more).");
+            testCase.verifyFalse(contains(st.Status, "switching needs"), st.Status);
+            line = findall(st.Figure, "Tag", "pc-status");
+            testCase.verifySubstring(string(line.Tooltip), ...
+                "bad problem: the BP is not refined; switching needs the refined point");
+            testCase.verifySubstring(string(line.Tooltip), st.Status);
+        end
     end
 end
