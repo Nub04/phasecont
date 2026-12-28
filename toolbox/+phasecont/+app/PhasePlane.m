@@ -438,6 +438,19 @@ classdef PhasePlane < handle
         ManifoldRuns (1,:) cell = cell(1, 0)
         % Saddles that a held slider lost, said when the knob is let go.
         LostSaddles (1,1) double = 0
+        % While a change of parameters restores the pick and the saddles:
+        % rows [place in the old list, place in the new one] of the points
+        % that followPoints followed.
+        Followed (:,2) double = zeros(0, 2)
+        % The arguments of followPoints while a change of parameters
+        % searches: it runs before the points are drawn, so that they are
+        % drawn once.
+        ToFollow cell = {}
+        % Of those, the ones that are still listed and are no saddle any more.
+        TurnedSaddles (1,:) string = strings(1, 0)
+        % The pick and the saddles as they were before a step of a held
+        % slider that lost one of them: the release follows them from there.
+        DragLost = []
         % The parameter values the held curves were made with.
         HeldAt (1,1) string = ""
         % The runs drawn so far and the place of each in the color order of
@@ -694,6 +707,7 @@ classdef PhasePlane < handle
             end
             app.requireStudioIdle();
             app.DragFrom = [];
+            app.DragLost = [];
             app.Params(idx) = double(value(:));
             app.Slice = u;
             removed = app.dropRuns();
@@ -994,6 +1008,7 @@ classdef PhasePlane < handle
             idx = app.parameterIndex(name);
             app.requireStudioIdle();
             app.DragFrom = [];
+            app.DragLost = [];
             app.Params(idx) = value;
             app.Moved = [];
             removed = app.dropRuns();
@@ -1734,6 +1749,11 @@ classdef PhasePlane < handle
             app.updateEquilibria(false);
             app.updateColorLine();
         end
+
+        function tf = listsPoints(app)
+            % True when this view fills the Points list by a search.
+            tf = app.autoApplicable();
+        end
     end
 
     methods (Access = private)
@@ -1873,6 +1893,7 @@ classdef PhasePlane < handle
             o = m.Options;
             app.Last3D = [];
             app.DragFrom = [];
+            app.DragLost = [];
             app.Params = m.ParameterValues;
             app.MaxSteps = [];
             % What a session file does not name is as in a new window.
@@ -3634,6 +3655,9 @@ classdef PhasePlane < handle
             if failure == "" && (app.FieldOn || app.NullclinesOn)
                 missing = app.missingText();
             end
+            if ~isempty(app.ToFollow)
+                app.followPoints(app.ToFollow{:});
+            end
             app.drawAuto();
             app.fillAutoTable();
             app.updateCoordNote();
@@ -3701,6 +3725,7 @@ classdef PhasePlane < handle
             % cylindrical or spherical coordinates searches a model-coordinate
             % box instead.
             % NOSTART is true when Newton's method converged from no start.
+            % With one variable searchBox can add a point to those of the call.
             if app.Coordinates ~= "euclidean"
                 [pts, noStart] = app.searchEquilibriaMapped();
                 return
@@ -3731,6 +3756,103 @@ classdef PhasePlane < handle
                 Variables = app.Model.Variables(idx), At = at, Grid = g, ...
                 Params = app.Params);
             noStart = ~any(raw.Converged);
+            if isscalar(app.Model.Variables)
+                pts = app.withMissed(pts);
+            end
+        end
+
+        function pts = withMissed(app, pts)
+            % One variable: between two neighbouring simple zeros of F
+            % (of f(x) - x on a map) at which F' has the same sign lies
+            % another zero. Where the search returned such a pair, look
+            % between them. The points of PTS stay as they are; what is
+            % found comes after them, so they keep their names.
+            if numel(pts) < 2
+                return
+            end
+            u = arrayfun(@(q) q.U(1), pts);
+            slope = arrayfun(@(q) app.slopeSign(q), pts);
+            [u, order] = sort(u(:).');
+            slope = slope(order);
+            apart = false(size(slope(2:end)));
+            for k = find(slope(1:end-1) .* slope(2:end) > 0)
+                apart(k) = app.simpleZero(pts(order(k))) && app.simpleZero(pts(order(k + 1)));
+            end
+            k = find(apart);
+            if ~isempty(k)
+                pts = [reshape(pts, 1, []), app.zerosBetween(u(k), u(k + 1), slope(k))];
+            end
+        end
+
+        function s = slopeSign(app, pt)
+            % The sign of F' at a zero of one variable; 0 when unknown.
+            s = 0;
+            ev = pt.Eigenvalues;
+            if isscalar(ev) && isfinite(ev)
+                s = sign(real(ev) - double(app.Model.IsMap));
+            end
+        end
+
+        function tf = simpleZero(app, pt)
+            % False for a zero that classify reads as degenerate: a double
+            % zero is found a little beside its place, with a slope of
+            % either sign.
+            tf = app.Model.IsMap;
+            if ~tf
+                c = classifyOrEmpty(pt);
+                tf = isempty(c) || c.Hyperbolic;
+            end
+        end
+
+        function found = zerosBetween(app, a, b, s)
+            % Between the zeros A(i) and B(i), at both of which F' has the
+            % sign S(i), F has the sign S(i) just right of A(i) and the
+            % other one just left of B(i). Halve every interval until it is
+            % as small as the rule for equal points (MergeTol of
+            % phasecont.equilibria), then solve; all intervals go to the
+            % engine together. Nothing is added for one where F does not
+            % take both signs (a double zero at an end), where F is not
+            % finite (a pole) or where the solve gives no third point of the
+            % other slope (a jump).
+            found = phasecont.Point.empty(1, 0);
+            near = @(x, y) abs(x - y) <= 1e-6 * max(1, abs(y));
+            lo = a;
+            hi = b;
+            % Bit 1: a value of the sign S was met; bit 2: the other sign.
+            met = zeros(size(a), "uint8");
+            live = true(size(a));
+            p = app.Params(:);
+            while true
+                k = find(live & ~near(lo, hi));
+                if isempty(k)
+                    break
+                end
+                x = lo(k) + (hi(k) - lo(k)) / 2;
+                F = phasecont.internal.rhsGaps(app.Model, x, p) - double(app.Model.IsMap) * x;
+                live(k(~isfinite(F))) = false;
+                zero = F == 0;
+                same = sign(F) == s(k);
+                other = isfinite(F) & ~zero & ~same;
+                lo(k(zero | same)) = x(zero | same);
+                hi(k(zero | other)) = x(zero | other);
+                met(k(zero)) = 3;
+                met(k(same)) = bitor(met(k(same)), 1);
+                met(k(other)) = bitor(met(k(other)), 2);
+            end
+            k = find(live & met == 3);
+            if isempty(k)
+                return
+            end
+            [q, raw] = phasecont.equilibria(app.Model, lo(k) + (hi(k) - lo(k)) / 2, ...
+                Params = app.Params);
+            for i = find(raw.Group > 0)
+                pt = q(raw.Group(i));
+                j = k(i);
+                if app.slopeSign(pt) == -s(j) && pt.U > a(j) && pt.U < b(j) ...
+                        && ~near(pt.U, a(j)) && ~near(pt.U, b(j))
+                    found(end+1) = pt; %#ok<AGROW>
+                end
+            end
         end
 
         function pts = searchAround(app)
@@ -6002,15 +6124,17 @@ classdef PhasePlane < handle
             place(ui.ModeDrop, 5, 2);
             % One row for each range (from, to), so the z axis list and
             % the z range fit above the slice table, which stays in row 13.
+            % A range row spans both columns, its label as wide as its words,
+            % so that the boxes hold a number such as -0.0001235.
             ranges = {"x", 6, "XLo", "XHi", "pc-x-range"; ...
                 "y", 7, "YLo", "YHi", "pc-y-range"};
             for k = 1:2
-                row = uigridlayout(left, [1 3]);
-                row.ColumnWidth = {"1x", 14, "1x"};
+                row = uigridlayout(left, [1 4]);
+                row.ColumnWidth = {"fit", "1x", 14, "1x"};
                 row.Padding = [0 0 0 0];
                 row.ColumnSpacing = 1;
-                place(row, ranges{k, 2}, 2);
-                place(uilabel(left, Text = ranges{k, 1} + " from"), ranges{k, 2}, 1);
+                place(row, ranges{k, 2}, [1 2]);
+                uilabel(row, Text = ranges{k, 1} + " from");
                 ui.(ranges{k, 3}) = uieditfield(row, "numeric", ...
                     ValueChangedFcn = @(~, ~) app.onWindowChanged());
                 uilabel(row, Text = "to", HorizontalAlignment = "center");
@@ -6022,12 +6146,12 @@ classdef PhasePlane < handle
             ui.ZLab = uilabel(left, Text = "z axis");
             place(ui.ZLab, 8, 1);
             place(ui.ZDrop, 8, 2);
-            zrow = uigridlayout(left, [1 3]);
-            zrow.ColumnWidth = {"1x", 14, "1x"};
+            zrow = uigridlayout(left, [1 4]);
+            zrow.ColumnWidth = {"fit", "1x", 14, "1x"};
             zrow.Padding = [0 0 0 0];
             zrow.ColumnSpacing = 1;
-            place(zrow, 9, 2);
-            place(uilabel(left, Text = "z from"), 9, 1);
+            place(zrow, 9, [1 2]);
+            uilabel(zrow, Text = "z from");
             ui.ZLo = uieditfield(zrow, "numeric", Tag = "pc-z-from", ...
                 ValueChangedFcn = @(~, ~) app.onZWindowChanged());
             uilabel(zrow, Text = "to", HorizontalAlignment = "center");
@@ -7252,10 +7376,20 @@ classdef PhasePlane < handle
                     end
                 end
                 if at > 0
-                    j = app.samePoint(old, at, app.AutoEquilibria);
-                    if j > 0 && now(j) == names(at) && app.noManifolds(app.AutoEquilibria(j)) == ""
-                        app.Saddles(:, k) = app.AutoEquilibria(j).U(:);
-                        keep(k) = true;
+                    j = app.pointNow(old, at);
+                    if j > 0 && now(j) == names(at)
+                        q = app.AutoEquilibria(j);
+                        if app.noManifolds(q) == ""
+                            app.Saddles(:, k) = q.U(:);
+                            keep(k) = true;
+                        else
+                            % Still listed: say what it is now.
+                            c = classifyOrEmpty(q);
+                            if ~isempty(c) && (~c.Hyperbolic || c.NStable == 0 || c.NUnstable == 0)
+                                app.TurnedSaddles(end+1) = names(at) ...
+                                    + " is no longer a saddle (now: " + app.autoLabelOf(q) + ").";
+                            end
+                        end
                     end
                 end
                 lost = lost + ~keep(k);
@@ -7284,11 +7418,19 @@ classdef PhasePlane < handle
             if made > 0
                 text = " The manifolds were drawn again at the new saddle.";
             end
+            turned = app.TurnedSaddles;
+            app.TurnedSaddles = strings(1, 0);
             if lost > 0
-                text = text + " Some manifolds were removed: their saddle is not in the new list.";
+                lead = " Some manifolds were removed: ";
                 if made == 0
-                    text = " The manifolds were removed: their saddle is not in the new list.";
+                    lead = " The manifolds were removed: ";
+                    text = "";
                 end
+                why = turned;
+                if lost > numel(turned)
+                    why = ["their saddle is not in the new list.", why];
+                end
+                text = text + lead + strjoin(why, " ");
             end
             if text ~= ""
                 app.setStatus(app.Status + text);
@@ -8126,6 +8268,8 @@ classdef PhasePlane < handle
             pick = app.pickState();
             listed = app.AutoEquilibria;
             listedNames = app.pointNames(numel(listed));
+            before = struct("From", app.Params, "Listed", listed, "Names", listedNames, ...
+                "Pick", pick, "Saddles", app.Saddles);
             % The manifolds come back when the knob is let go.
             if ~isempty(app.ManifoldRuns)
                 app.dropManifoldRuns();
@@ -8140,6 +8284,14 @@ classdef PhasePlane < handle
             app.updateEquilibria(false);
             app.restorePick(pick);
             app.LostSaddles = app.LostSaddles + app.followSaddles(listed, listedNames);
+            % A step can jump past the rule of restorePick, as a click on the
+            % track of a slider does. A held cobweb is not searched, so its
+            % list is still the one of before.
+            if isempty(app.DragLost) && (size(app.Saddles, 2) < size(before.Saddles, 2) ...
+                    && isempty(pick) || ~isempty(pick) && (app.SelectedIndex == 0 ...
+                    || app.CobwebSearch && app.View == "cobweb"))
+                app.DragLost = before;
+            end
             app.checkOrbits(true);
             res = app.rerunItems(false, app.DragBudget);
             if res.Stale
@@ -8759,16 +8911,31 @@ classdef PhasePlane < handle
             listed = app.AutoEquilibria;
             listedNames = app.pointNames(numel(listed));
             app.dropManifoldRuns();
+            from = app.Params;
+            was = app.DragLost;
+            app.DragLost = [];
+            if ~isempty(was) && (isempty(pick) || isequal([listed.U], [was.Listed.U]))
+                % The held slider lost something: go from the values it had
+                % before that step.
+                [from, listed, listedNames, pick] = deal(was.From, was.Listed, ...
+                    was.Names, was.Pick);
+                app.Saddles = was.Saddles;
+                app.LostSaddles = 0;
+                app.TurnedSaddles = strings(1, 0);
+            end
             app.Params(idx) = double(values(:));
             app.Moved = [];
             app.refreshControls();
             app.redraw();
             msg = strjoin(compose("%s = %.6g", names(:), double(values(:))), ", ") + ".";
             app.setStatus(msg + app.tellPanels("params"));
+            app.ToFollow = {from, listed, listedNames, pick};
             app.updateEquilibria(false);
+            app.ToFollow = {};
             app.restorePick(pick);
             lost = app.LostSaddles + app.followSaddles(listed, listedNames);
             app.LostSaddles = 0;
+            app.Followed = zeros(0, 2);
             after = app.pointCount();
             app.checkOrbits(false);
             res = app.rerunItems(true);
@@ -10321,18 +10488,33 @@ classdef PhasePlane < handle
         end
 
         function onRunInitial(app)
-            % Put the cursor where the first missing value goes.
+            % With a start value missing, the status line says so and the
+            % cursor stands where the first one goes. No dialog is shown
+            % for that: it would take the keyboard from the box.
             missing = find(isnan(app.Slice), 1);
-            if ~isempty(missing) && logical(app.Figure.Visible)
-                f = app.Ui.StartField(arrayfun(@(h) string(h.UserData) ...
-                    == app.Model.Variables(missing), app.Ui.StartField));
-                if isempty(f)
-                    focus(app.Ui.SliceTable);
-                else
-                    focus(f(1));
+            if isempty(missing) || app.modelGone()
+                app.guard(@() app.runInitial());
+                return
+            end
+            try
+                app.runInitial();
+            catch err
+                app.refreshControls();
+                if err.identifier ~= "phasecont:app:missingInitial"
+                    app.report(err);
+                    return
+                end
+                app.setStatus(phasecont.app.RunPanel.plainError(err));
+                if logical(app.Figure.Visible)
+                    f = app.Ui.StartField(arrayfun(@(h) string(h.UserData) ...
+                        == app.Model.Variables(missing), app.Ui.StartField));
+                    if isempty(f)
+                        focus(app.Ui.SliceTable);
+                    else
+                        focus(f(1));
+                    end
                 end
             end
-            app.guard(@() app.runInitial());
         end
 
         function idx = parameterIndex(app, name)
@@ -10587,10 +10769,12 @@ classdef PhasePlane < handle
 
         function forgetRuns(app)
             % What is noted of runs that are gone.
+            app.DragLost = [];
             app.LastRuns = cell(1, 0);
             app.ManifoldRuns = cell(1, 0);
             app.Saddles = zeros(numel(app.Model.Variables), 0);
             app.LostSaddles = 0;
+            app.TurnedSaddles = strings(1, 0);
         end
 
         function list = continuable(app)
@@ -10775,7 +10959,7 @@ classdef PhasePlane < handle
             if isempty(s) || (app.Held && app.CobwebSearch && app.View == "cobweb")
                 return
             end
-            j = app.samePoint(s.Points, s.Index, app.AutoEquilibria);
+            j = app.pointNow(s.Points, s.Index);
             if j > 0
                 names = app.pointNames(numel(app.AutoEquilibria));
                 if names(j) ~= s.Name
@@ -10794,6 +10978,157 @@ classdef PhasePlane < handle
             if ~app.Held && ~isempty(app.Studio) && isvalid(app.Studio)
                 app.Studio.planePicked();
             end
+        end
+
+        function j = pointNow(app, old, k)
+            % The place in the list of now of the point K of the list OLD, or
+            % 0: where followPoints followed it, else by samePoint.
+            at = find(app.Followed(:, 1) == k, 1);
+            if isempty(at)
+                j = app.samePoint(old, k, app.AutoEquilibria);
+            else
+                j = app.Followed(at, 2);
+            end
+        end
+
+        function followPoints(app, from, old, names, pick)
+            % After the parameters went from FROM to the values of now in one
+            % step: where the rule of restorePick and followSaddles loses the
+            % picked point or a saddle with manifolds of the list OLD, with the
+            % names NAMES, go from FROM to now in parts. Each part solves from
+            % the points of the part before (Newton) and is taken when the
+            % point that the solve reaches is also the one that samePoint and
+            % the names give and at which det J has the sign it had (it
+            % changes along a branch only where the branch meets another one);
+            % a part that is not taken is halved. Followed then
+            % says where each point went, and it keeps its name. Nothing
+            % changes for a point that does not get to the end, as one that
+            % merged with another on the way: after 20 refused parts, each of
+            % them half the one before (2^-20 is about 1e-6, the rule for
+            % equal points), the way is given up. No clock: the same change
+            % keeps the same points on a busy machine.
+            app.Followed = zeros(0, 2);
+            new = app.AutoEquilibria;
+            to = app.Params(:);
+            from = from(:);
+            if isempty(old) || isempty(new) || isequal(from, to)
+                return
+            end
+            want = zeros(1, 0);
+            if ~isempty(pick)
+                want = pick.Index;
+            end
+            for i = 1:numel(old)
+                if any(all(app.Saddles == old(i).U(:), 1))
+                    want(end+1) = i; %#ok<AGROW>
+                end
+            end
+            want = unique(want);
+            now = app.pointNames(numel(new));
+            % The points of the new list that the rule already gives to a
+            % point of the old one.
+            taken = zeros(1, numel(old));
+            for i = 1:numel(old)
+                j = app.samePoint(old, i, new);
+                if j > 0 && now(j) == names(i)
+                    taken(i) = j;
+                end
+            end
+            want = want(taken(want) == 0);
+            % With every new point taken, a lost one has no place to go: it
+            % left, or merged with another, and no part is solved.
+            if isempty(want) || numel(unique(taken(taken > 0))) == numel(new)
+                return
+            end
+            numbers = str2double(extractAfter(names, 1));
+            cur = old;
+            track = want;
+            num = numbers;
+            done = 0;
+            part = 1;
+            refused = 0;
+            while done < 1
+                next = min(1, done + part);
+                if next == done || refused > 20
+                    return
+                end
+                try
+                    [pts, raw] = phasecont.equilibria(app.Model, [cur.U], ...
+                        Params = from + next * (to - from));
+                catch
+                    % The way can leave the domain of the model.
+                    return
+                end
+                numNext = sameNumbers(stateRows(cur), num, stateRows(pts), false);
+                at = zeros(size(track));
+                for i = 1:numel(track)
+                    j = app.samePoint(cur, track(i), pts);
+                    % Two points that Newton takes to one have merged:
+                    % the part is not taken, so no point passes a merge.
+                    if j > 0 && j == raw.Group(track(i)) && numNext(j) == num(track(i)) ...
+                            && nnz(raw.Group == j) == 1 ...
+                            && app.detSign(pts(j)) * app.detSign(cur(track(i))) > 0
+                        at(i) = j;
+                    end
+                end
+                if all(at > 0)
+                    cur = pts;
+                    num = numNext;
+                    track = at;
+                    done = next;
+                    part = 2 * part;
+                else
+                    part = part / 2;
+                    refused = refused + 1;
+                end
+            end
+            % The last part ends at the values of now: take the same points
+            % of the list.
+            found = zeros(0, 2);
+            for i = 1:numel(want)
+                j = app.samePoint(cur, track(i), new);
+                u = cur(track(i)).U;
+                if j > 0 && all(abs(new(j).U - u) <= 1e-6 * max(1, abs(u)))
+                    found(end+1, :) = [want(i), j]; %#ok<AGROW>
+                end
+            end
+            if isempty(found)
+                return
+            end
+            app.Followed = found;
+            app.keepNames(found(:, 2), numbers(found(:, 1)));
+        end
+
+        function s = detSign(app, pt)
+            % The sign of det J at a point of the Points list (of
+            % det(J - I) on a map), 0 where an eigenvalue is 0 or unknown.
+            % Only real eigenvalues below 0 change the sign of the product.
+            ev = pt.Eigenvalues - double(app.Model.IsMap);
+            s = 0;
+            if all(isfinite(ev) & ev ~= 0)
+                s = 1 - 2 * mod(nnz(imag(ev) == 0 & real(ev) < 0), 2);
+            end
+        end
+
+        function keepNames(app, rows, numbers)
+            % Give the rows ROWS of the Points list the NUMBERS of their
+            % names; another row that had one of them takes the smallest free
+            % number.
+            all_ = app.ListedNumbers;
+            clash = ismember(all_, numbers);
+            clash(rows) = false;
+            all_(rows) = numbers;
+            for i = find(clash)
+                k = 1;
+                while any(all_([1:i-1, i+1:end]) == k)
+                    k = k + 1;
+                end
+                all_(i) = k;
+            end
+            app.ListedNumbers = all_;
+            app.NamedStates = app.ListedPoints;
+            app.NameNumbers = all_;
+            app.NamedAt = app.Params;
         end
 
         function j = samePoint(app, old, k, new)
@@ -11102,6 +11437,14 @@ function place(component, row, col)
 % Put a component in a grid cell.
 component.Layout.Row = row;
 component.Layout.Column = col;
+end
+
+function U = stateRows(pts)
+% The points PTS as rows of listedStates, for sameNumbers.
+U = zeros(numel(pts), 0);
+if ~isempty(pts)
+    U = [zeros(numel(pts), 1), reshape([pts.U], [], numel(pts)).'];
+end
 end
 
 function [num, mem, memNum] = sameNumbers(old, oldNum, new, reserve)
