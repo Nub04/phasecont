@@ -206,6 +206,19 @@ classdef StudioDiagramLeftTest < matlab.unittest.TestCase
             end
         end
 
+        function theWayBackOfAFallingBranchInSmallUnitsGoesBack(testCase)
+            % x = -1e9 r leaves x = 0: its state falls as the parameter rises,
+            % and only one equilibrium lies in the window.
+            st = testCase.open("par r=-1e-9" + newline + "x'=r*1e9*x+x^2" + newline ...
+                + "init x=0.1" + newline + "@ xlo=-0.5,xhi=0.5" + newline + "done" + newline);
+            testCase.range(st, -2e-9, 1e-9);
+            testCase.press(st);
+            br = testCase.switched(st);
+            % From x = -1 at r = 1e-9 to x = 2 at r = -2e-9.
+            testCase.verifyEqual(min(cellfun(@(b) min(b.U(:, 1)), br)), -1, AbsTol = 1e-3);
+            testCase.verifyEqual(max(cellfun(@(b) max(b.U(:, 1)), br)), 2, AbsTol = 1e-3);
+        end
+
         function aSwitchWithSmallStatesDrawsOneSideAndWarns(testCase)
             st = testCase.open("par r=-1" + newline + "x'=r*x-x^3*1e18" + newline ...
                 + "init x=3e-10" + newline + "@ xlo=-2e-9,xhi=2e-9" + newline + "done" + newline);

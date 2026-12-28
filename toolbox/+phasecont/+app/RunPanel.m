@@ -2641,7 +2641,14 @@ classdef RunPanel < handle
             end
             i = min(n, 5);
             way = reach.Alpha - br.Alpha(i);
-            if abs(way) <= 1e-8 * max(1, abs(reach.Alpha))
+            % The width of From and To bounds the measure, as in switchAt, so
+            % that a small unit of the parameter does not read as standing still.
+            width = Inf;
+            bounds = lastValue(obj.Pressing.Prior(3:end), "Bounds");
+            if numel(bounds) == 2 && bounds(2) > bounds(1)
+                width = bounds(2) - bounds(1);
+            end
+            if abs(way) <= 1e-8 * min(max(1, abs(reach.Alpha)), width)
                 du = reach.U - br.U(i, :).';
                 way = du(find(abs(du) > 1e-8 * max(1, max(abs(reach.U))), 1));
             end
