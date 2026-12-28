@@ -263,6 +263,56 @@ classdef StudioHandLastPlaneTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "is no longer picked");
         end
 
+        % ---- a slider whose step jumps ----
+
+        function aSliderStepThatJumpsKeepsThePickAndTheManifolds(testCase)
+            % A click on the track of a slider sends the new value as a held
+            % step and then as the release.
+            [st, p] = testCase.open("par m=-0.5" + newline + "x'=m*x-x^2" + newline + "y'=-y" ...
+                + newline + "init x=0.5, y=1" + newline + "@ xlo=-1,xhi=1,ylo=-1,yhi=1" ...
+                + newline + "done" + newline);
+            p.setWindow([-1 1 -1 1]);
+            testCase.pickAt(p, [-0.5; 0]);
+            name = extractBetween(st.Status, "Point ", ":");
+            p.drawManifolds();
+            n = numel(findobj(p.Axes, "Tag", "pc-manifold"));
+            testCase.assertGreaterThan(n, 0, p.Status);
+            p.dragParameter("m", -0.1, false);
+            p.dragParameter("m", -0.1, true);
+            testCase.assertNotEmpty(p.SelectedPoint, st.Status);
+            testCase.verifyEqual(p.SelectedPoint.U, [-0.1; 0], AbsTol = 1e-8);
+            testCase.verifySubstring(st.Status, name + " stays picked.");
+            testCase.verifyNumElements(findobj(p.Axes, "Tag", "pc-manifold"), n, st.Status);
+            testCase.verifyFalse(contains(st.Status, "were removed"), st.Status);
+        end
+
+        function aPointThatMergesUnderAHeldSliderStaysDropped(testCase)
+            % Across the transcritical the two points pass each other.
+            [st, p] = testCase.open("par m=-0.5" + newline + "x'=m*x-x^2" + newline + "y'=-y" ...
+                + newline + "init x=0.5, y=1" + newline + "@ xlo=-1,xhi=1,ylo=-1,yhi=1" ...
+                + newline + "done" + newline);
+            p.setWindow([-1 1 -1 1]);
+            testCase.pickAt(p, [-0.5; 0]);
+            p.dragParameter("m", 0.5, false);
+            p.dragParameter("m", 0.5, true);
+            testCase.verifyEmpty(p.SelectedPoint, st.Status);
+            testCase.verifySubstring(st.Status, "is no longer picked");
+        end
+
+        function aPickLostUnderAHeldSliderIsForgottenByAnotherChange(testCase)
+            [~, p] = testCase.open("par r=1" + newline + "x'=r*x-x^3" + newline + "y'=-y" ...
+                + newline + "init x=0.5, y=1" + newline + "@ xlo=-2,xhi=2,ylo=-1,yhi=1" ...
+                + newline + "done" + newline);
+            p.setWindow([-2 2 -1 1]);
+            testCase.pickAt(p, [1; 0]);
+            p.dragParameter("r", 0.1, false);
+            testCase.assertEmpty(p.SelectedPoint);
+            % A script sets the value: the drag is over.
+            p.setParameter("r", 1);
+            p.editParameter("r", 0.5);
+            testCase.verifyEmpty(p.SelectedPoint);
+        end
+
         % ---- the range boxes ----
 
         function theRangeBoxesHoldALongNumber(testCase)

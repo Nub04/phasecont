@@ -448,6 +448,9 @@ classdef PhasePlane < handle
         ToFollow cell = {}
         % Of those, the ones that are still listed and are no saddle any more.
         TurnedSaddles (1,:) string = strings(1, 0)
+        % The pick and the saddles as they were before a step of a held
+        % slider that lost one of them: the release follows them from there.
+        DragLost = []
         % The parameter values the held curves were made with.
         HeldAt (1,1) string = ""
         % The runs drawn so far and the place of each in the color order of
@@ -704,6 +707,7 @@ classdef PhasePlane < handle
             end
             app.requireStudioIdle();
             app.DragFrom = [];
+            app.DragLost = [];
             app.Params(idx) = double(value(:));
             app.Slice = u;
             removed = app.dropRuns();
@@ -1004,6 +1008,7 @@ classdef PhasePlane < handle
             idx = app.parameterIndex(name);
             app.requireStudioIdle();
             app.DragFrom = [];
+            app.DragLost = [];
             app.Params(idx) = value;
             app.Moved = [];
             removed = app.dropRuns();
@@ -1888,6 +1893,7 @@ classdef PhasePlane < handle
             o = m.Options;
             app.Last3D = [];
             app.DragFrom = [];
+            app.DragLost = [];
             app.Params = m.ParameterValues;
             app.MaxSteps = [];
             % What a session file does not name is as in a new window.
@@ -8252,6 +8258,8 @@ classdef PhasePlane < handle
             pick = app.pickState();
             listed = app.AutoEquilibria;
             listedNames = app.pointNames(numel(listed));
+            before = struct("From", app.Params, "Listed", listed, "Names", listedNames, ...
+                "Pick", pick, "Saddles", app.Saddles);
             % The manifolds come back when the knob is let go.
             if ~isempty(app.ManifoldRuns)
                 app.dropManifoldRuns();
@@ -8266,6 +8274,14 @@ classdef PhasePlane < handle
             app.updateEquilibria(false);
             app.restorePick(pick);
             app.LostSaddles = app.LostSaddles + app.followSaddles(listed, listedNames);
+            % A step can jump past the rule of restorePick, as a click on the
+            % track of a slider does. A held cobweb is not searched, so its
+            % list is still the one of before.
+            if isempty(app.DragLost) && (size(app.Saddles, 2) < size(before.Saddles, 2) ...
+                    && isempty(pick) || ~isempty(pick) && (app.SelectedIndex == 0 ...
+                    || app.CobwebSearch && app.View == "cobweb"))
+                app.DragLost = before;
+            end
             app.checkOrbits(true);
             res = app.rerunItems(false, app.DragBudget);
             if res.Stale
@@ -8886,6 +8902,17 @@ classdef PhasePlane < handle
             listedNames = app.pointNames(numel(listed));
             app.dropManifoldRuns();
             from = app.Params;
+            was = app.DragLost;
+            app.DragLost = [];
+            if ~isempty(was) && (isempty(pick) || isequal([listed.U], [was.Listed.U]))
+                % The held slider lost something: go from the values it had
+                % before that step.
+                [from, listed, listedNames, pick] = deal(was.From, was.Listed, ...
+                    was.Names, was.Pick);
+                app.Saddles = was.Saddles;
+                app.LostSaddles = 0;
+                app.TurnedSaddles = strings(1, 0);
+            end
             app.Params(idx) = double(values(:));
             app.Moved = [];
             app.refreshControls();
@@ -10732,6 +10759,7 @@ classdef PhasePlane < handle
 
         function forgetRuns(app)
             % What is noted of runs that are gone.
+            app.DragLost = [];
             app.LastRuns = cell(1, 0);
             app.ManifoldRuns = cell(1, 0);
             app.Saddles = zeros(numel(app.Model.Variables), 0);
