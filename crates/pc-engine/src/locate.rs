@@ -739,7 +739,7 @@ fn detect_inner(
         None => return Ok(false),
     };
     let (pk, pk1) = (&points[k], &points[k + 1]);
-    let reach = distance(xk, unknown(pk1));
+    let reach = distance(xk, pk1.u.iter().copied().chain([pk1.alpha]));
     let st = Step { xk, v, h, reach };
     // Whether the sign change of psi_BP on this step is a pass through a pole.
     let mut bp_pole = false;
