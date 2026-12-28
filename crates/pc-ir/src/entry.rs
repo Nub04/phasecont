@@ -204,23 +204,42 @@ impl IrModel {
     }
 
     /// `n` rows by `cols` columns, column major: `out[i + n*j] = df_i/dw_j`.
+    ///
+    /// Above [`SPARSE_ABOVE`] entries, a variable that the equation does not read gives the
+    /// constant 0. Below it, such a pair is differentiated, but once for each row: a rule
+    /// reads the variable only to say whether a leaf is that variable, so in a row without
+    /// calls every unread variable makes the same requests of the DAG and gets the same node,
+    /// and no node that the first of them had not made.
     fn jacobian(&mut self, cols: usize, wrt_u: bool) -> Vec<NodeId> {
         let n = self.n();
         let mut out = Vec::with_capacity(n * cols);
-        let reads = (n.saturating_mul(cols) > SPARSE_ABOVE).then(|| self.reads(cols, wrt_u));
+        let reads = self.reads(cols, wrt_u);
+        let sparse = n.saturating_mul(cols) > SPARSE_ABOVE;
+        // The derivative of each row by a variable that it does not read, once it is built.
+        // A row with a call reads every variable, so it has none.
+        let mut unread: Vec<Option<NodeId>> = vec![None; n];
         for j in 0..cols {
             let w = if wrt_u {
                 Wrt::U(j as u32)
             } else {
                 Wrt::P(j as u32)
             };
-            for i in 0..n {
-                let fi = self.f.get(i).copied();
-                let di = match fi {
-                    Some(fi) if reads.as_ref().is_none_or(|r| r.get(i, j)) => {
-                        d(&mut self.dag, &mut self.diff_memo, fi, w)
-                    }
-                    Some(_) => self.dag.konst(0.0),
+            for (i, seen) in unread.iter_mut().enumerate() {
+                let di = match self.f.get(i).copied() {
+                    Some(fi) if reads.get(i, j) => d(&mut self.dag, &mut self.diff_memo, fi, w),
+                    Some(_) if sparse => self.dag.konst(0.0),
+                    Some(fi) => match *seen {
+                        Some(id) => id,
+                        None => {
+                            let hits = self.dag.refusal_hits();
+                            let id = d(&mut self.dag, &mut self.diff_memo, fi, w);
+                            // A refused derivative is asked for again at every column.
+                            if self.dag.refusal_hits() == hits {
+                                *seen = Some(id);
+                            }
+                            id
+                        }
+                    },
                     None => {
                         self.dag.note_refusal(NoDerivative::NoRule);
                         self.dag.konst(f64::NAN)
@@ -230,5 +249,99 @@ impl IrModel {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod jacobian_tests {
+    use super::*;
+    use crate::lower::lower;
+    use pc_ode::{MapLoader, Severity, SourceMap, load};
+
+    fn model(src: &str) -> IrModel {
+        let mut map = SourceMap::new();
+        let top = map.add("t.ode", src);
+        let l = load(top, &mut map, &mut MapLoader::new());
+        assert!(
+            l.diagnostics.iter().all(|d| d.severity != Severity::Error),
+            "{:?}",
+            l.diagnostics
+        );
+        lower(&l.expanded, &l.info).unwrap_or_else(|e| panic!("{e:?}"))
+    }
+
+    /// Every pair differentiated, in the order of [`IrModel::jacobian`].
+    fn every_pair(ir: &mut IrModel, cols: usize, wrt_u: bool) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        for j in 0..cols as u32 {
+            let w = if wrt_u { Wrt::U(j) } else { Wrt::P(j) };
+            for i in 0..ir.n() {
+                out.push(d(&mut ir.dag, &mut ir.diff_memo, ir.f[i], w));
+            }
+        }
+        out
+    }
+
+    /// The nodes of a DAG, constants by their bits.
+    fn nodes(ir: &IrModel) -> Vec<Op> {
+        (0..ir.dag.len() as u32)
+            .map(|i| *ir.dag.op(NodeId(i)))
+            .collect()
+    }
+
+    /// Leaves out the pairs that no row reads and gets the same nodes in the same order, so
+    /// the C text and the compiled code are unchanged: after `JacU`, after `JacP` and for the
+    /// directional entries built on top of them, which ask for pairs that were left out.
+    #[test]
+    fn a_jacobian_has_the_nodes_of_every_pair_differentiated() {
+        let chain: String = (0..12)
+            .map(|i| {
+                let left = (i + 11) % 12;
+                format!("v{i}'=-v{i}+tanh(a*v{left})-b*v{i}^3\n")
+            })
+            .collect();
+        let sources = [
+            format!("par a=2, b=0.1, c=3\n{chain}done\n"),
+            // A derivative that is -0, a row that reads nothing, shared subexpressions.
+            "par a=1, b=2\nx'=-y\ny'=3\nz'=-(x*y)+sin(x*y)\nw'=-(x*y)*b\ndone\n".into(),
+            "par a=1, b=2, c=3\nx'=abs(x)+flr(y)*a+heav(z-b)\ny'=max(x,0)^2+min(y,c)\n\
+             z'=if(x>a)then(-z)else(mod(y,b))\nw'=besselj(0,w)+x^y\ndone\n"
+                .into(),
+            // Calls: those rows read every variable.
+            "par a=1, b=2\nf(s)=s*s+a\nx'=f(y)\ny'=-x\nz'=f(f(z))*b\nw'=-w\ndone\n".into(),
+            "x'=-x\ny'=-y\ndone\n".into(),
+        ];
+        for src in &sources {
+            let (mut new, mut old) = (model(src), model(src));
+            let (n, n_p) = (new.n(), new.n_p());
+            for (cols, wrt_u) in [(n, true), (n_p, false)] {
+                let got = new.jacobian(cols, wrt_u);
+                let want = every_pair(&mut old, cols, wrt_u);
+                assert_eq!(got, want, "{src}");
+                assert_eq!(nodes(&new), nodes(&old), "{src}");
+            }
+            for kind in [
+                EntryKind::Dir(vec![Slot::U, Slot::Full]),
+                EntryKind::Dir(vec![Slot::P]),
+                EntryKind::Dir(vec![Slot::U; 3]),
+            ] {
+                assert_eq!(
+                    new.entry(&kind).unwrap(),
+                    old.entry(&kind).unwrap(),
+                    "{src}"
+                );
+                assert_eq!(nodes(&new), nodes(&old), "{kind:?}, {src}");
+            }
+            // The second order derivative of each entry by each variable, pair by pair.
+            for k in 0..n as u32 {
+                let row = new.jacobian(n, true);
+                for &id in &row {
+                    let a = d(&mut new.dag, &mut new.diff_memo, id, Wrt::U(k));
+                    let b = d(&mut old.dag, &mut old.diff_memo, id, Wrt::U(k));
+                    assert_eq!(a, b, "{src}");
+                }
+                assert_eq!(nodes(&new), nodes(&old), "{src}");
+            }
+        }
     }
 }
