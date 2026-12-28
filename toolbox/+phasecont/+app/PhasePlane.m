@@ -810,6 +810,13 @@ classdef PhasePlane < handle
             app.keepOpened();
             app.sayNoRun();
             app.takeSessionRun(appFields);
+            if app.OwnsStudio
+                % A window of the Studio says this where it opens the model.
+                note = app.Studio.takeDropNote();
+                if note ~= ""
+                    app.setStatus(app.Status + note);
+                end
+            end
         end
 
         function tr = clickAt(app, x, y)
@@ -8593,6 +8600,8 @@ classdef PhasePlane < handle
                 why = "A diagram needs an autonomous model, and this model uses t.";
             elseif app.View == "cobweb" && ~app.CobwebSearch
                 why = "The cobweb view has no Points list: start the run in the Run tab.";
+            elseif ~isempty(app.Studio) && isvalid(app.Studio) && app.Studio.runPanelMissing()
+                why = "The Run panel could not be built, so there is no diagram.";
             end
         end
 

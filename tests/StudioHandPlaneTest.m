@@ -492,5 +492,157 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             testCase.verifyNotEmpty(findobj(st.Figure, "Tag", "pc-run-initial"));
             testCase.verifyEqual(string(st.Model.Variables(:)), ["theta"; "omega"]);
         end
+
+        % ---- every route to another model ----
+
+        function everyRouteOpensAfterACycleBranch(testCase)
+            testCase.everyRouteOpensAfter(@cycleBranchState);
+        end
+
+        function everyRouteOpensAfterACurveOnTheParameterPlane(testCase)
+            testCase.everyRouteOpensAfter(@parameterPlaneState);
+        end
+
+        function aPanelThatCannotBeBuiltLeavesThePlane(testCase)
+            for name = ["Run" "Ensemble" "Fit"]
+                st = phasecont.app.Studio(Visible = "off");
+                testCase.addTeardown(@() delete(st));
+                % The tab that this panel is built into is gone.
+                delete(st.Panels.(name));
+                st.openExample(4);
+                testCase.verifyNotEmpty(findobj(st.Figure, "Tag", "pc-run-initial"), name);
+                testCase.verifySubstring(st.Status, "The " + name + " panel could not be built");
+                st.Confirm = @(~, ~) true;
+                st.openExample(1);
+                testCase.verifyNotEmpty(findobj(st.Figure, "Tag", "pc-run-initial"), name);
+                testCase.verifyEqual(string(st.Model.Variables(:)), ["x"; "y"], name);
+                testCase.verifySubstring(st.Status, "The " + name + " panel could not be built");
+            end
+        end
+
+        function theDiagramButtonSaysThatThereIsNoRunPanel(testCase)
+            st = phasecont.app.Studio(Visible = "off");
+            testCase.addTeardown(@() delete(st));
+            delete(st.Panels.Run);
+            st.openExample(1);
+            b = testCase.one(st, "pc-slider-diagram-1");
+            testCase.verifyFalse(logical(b.Enable));
+            testCase.verifySubstring(string(b.Tooltip), "Run panel");
+        end
+
+    end
+
+    methods
+        function everyRouteOpensAfter(testCase, prepare)
+            st = phasecont.app.Studio(Visible = "off");
+            testCase.addTeardown(@() delete(st));
+            st.Confirm = @(~, ~) true;
+            % The other models share no variable name with the one that
+            % runs, which is what made the old list keys stick.
+            session = fullfile(testCase.Temp, "pendulum.json");
+            st.openExample(4);
+            st.saveSession(session);
+            recent = fullfile(testCase.Temp, "other.ode");
+            writelines(["par c=1" "p'=q" "q'=-c*p" "init p=1,q=0" "done"], recent);
+            routes = ["example" "recent file" "session" "check" "script"];
+            for route = routes
+                prepare(testCase, st);
+                switch route
+                    case "example"
+                        st.openExample(4);
+                    case "recent file"
+                        st.openPicked(recent);
+                    case "session"
+                        st.openSession(session);
+                    case "check"
+                        st.Editor.setEquations("p' = q" + newline + "q' = -p");
+                        st.Editor.setParameters("");
+                        st.Editor.setInitial("p = 1" + newline + "q = 0");
+                        testCase.verifyTrue(st.Editor.check(), route + ": " + st.Editor.Status);
+                    case "script"
+                        m = phasecont.Model.fromSource(string(fileread(recent)));
+                        testCase.addTeardown(@() delete(m));
+                        st.openModel(m);
+                end
+                testCase.settle(st);
+                testCase.verifyFalse(contains(st.Status, "ItemsData"), route + ": " + st.Status);
+                testCase.verifyNotEmpty(findobj(st.Figure, "Tag", "pc-run-initial"), route);
+                testCase.verifyNotEmpty(st.Runner, route);
+                testCase.verifyTrue(logical(testCase.one(st, "pc-diagram-var").Enable), route);
+                testCase.checkLists(st, route);
+            end
+        end
+
+        function cycleBranchState(testCase, st)
+            st.openEdited(testCase.modelOf(["par mu=-1" "x'=mu*x-y-x*(x^2+y^2)" ...
+                "y'=x+mu*y-y*(x^2+y^2)" "init x=0,y=0" "done"]), true);
+            r = st.Runner;
+            r.setState([0; 0]);
+            r.setFree("mu");
+            r.setBounds([-1 1]);
+            r.start();
+            testCase.assertTrue(r.waitRun(300), "the equilibrium branch did not stop");
+            [b, j] = testCase.hopfOf(r);
+            r.pickSpecial(b, j);
+            r.setType("LC");
+            r.setSteps(10);
+            r.start();
+            testCase.assertTrue(r.waitRun(300), "the cycle branch did not stop");
+            testCase.settle(st);
+            testCase.assertTrue(any(string(testCase.one(st, "pc-diagram-var").ItemsData) == "period"));
+        end
+
+        function parameterPlaneState(testCase, st)
+            st.openEdited(testCase.modelOf(["par a=-1,b=1" "x'=a+b*x-x^3" "y'=-y" ...
+                "init x=-1.3,y=0" "done"]), true);
+            r = st.Runner;
+            r.setState([-1.3; 0]);
+            r.setFree("a");
+            r.setBounds([-2 2]);
+            r.start();
+            testCase.assertTrue(r.waitRun(300), "the equilibrium branch did not stop");
+            sp = r.Branches{1}.Specials;
+            r.pickSpecial(1, find(string({sp.Label}) == "LP", 1));
+            r.setType("LP");
+            r.setFree2("b");
+            r.setSteps(20);
+            r.start();
+            testCase.assertTrue(r.waitRun(300), "the fold curve did not stop");
+            testCase.settle(st);
+            testCase.assertEqual(string(testCase.one(st, "pc-diagram-view").Value), "a|b");
+        end
+
+        function m = modelOf(testCase, lines)
+            m = phasecont.Model.fromSource(strjoin(lines, newline) + newline);
+            testCase.addTeardown(@() delete(m));
+        end
+
+        function checkLists(testCase, st, route)
+            % Every list of the window shows one of its own items.
+            lists = [findall(st.Figure, "Type", "uidropdown"); findall(st.Figure, "Type", "uilistbox")];
+            testCase.assertNotEmpty(lists);
+            for h = lists.'
+                if isempty(h.ItemsData)
+                    have = h.Items;
+                else
+                    have = h.ItemsData;
+                    testCase.verifyEqual(numel(h.ItemsData), numel(h.Items), ...
+                        route + ": " + h.Tag);
+                end
+                value = h.Value;
+                if isempty(value)
+                    continue
+                end
+                if isnumeric(have)
+                    ok = all(ismember(value, have));
+                elseif iscell(have) && all(cellfun(@isnumeric, have))
+                    ok = any(cellfun(@(c) isequal(c, value), have));
+                else
+                    ok = all(ismember(string(value), string(have)));
+                end
+                testCase.verifyTrue(ok, route + ": the list " + h.Tag + " shows no item of its own");
+            end
+        end
+
     end
 end

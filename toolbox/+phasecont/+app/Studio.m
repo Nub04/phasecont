@@ -232,6 +232,8 @@ classdef Studio < handle
         % What the panels dropped with the old model (a sentence for the
         % status line that follows the new model), or "".
         DropNote (1,1) string = ""
+        % True when the Run panel of the plane of now could not be built.
+        NoRunPanel (1,1) logical = false
         % True while a question about unsaved branches or text is open.
         Asking (1,1) logical = false
         % True while an export leaves the text of the LaTeX tab as it is.
@@ -353,6 +355,10 @@ classdef Studio < handle
                 app.Plane.openSession(file);
             else
                 phasecont.app.PhasePlane(file, Studio = app);
+                note = app.takeDropNote();
+                if note ~= ""
+                    app.setStatus(app.Status + note);
+                end
             end
             app.show("Plane");
         end
@@ -1369,6 +1375,11 @@ classdef Studio < handle
             app.Ui.PlaneGrid.RowHeight{4} = h;
         end
 
+        function tf = runPanelMissing(app)
+            % True when the Run panel of the plane could not be built.
+            tf = app.NoRunPanel;
+        end
+
         function tf = planeAutoOpens(app)
             % True when the editor's Check opens the plane by itself.
             tf = ismember("Plane", app.Live);
@@ -1492,12 +1503,26 @@ classdef Studio < handle
             % live in the window. The plane calls this once it is built.
             app.requireWindow();
             app.detachRunner();
+            app.NoRunPanel = false;
             if isempty(app.Model) || isempty(app.Plane) || ~isvalid(app.Plane)
                 return
             end
-            app.Runner = phasecont.app.RunPanel(app);
-            app.Ensembler = phasecont.app.EnsemblePanel(app);
-            app.Fitter = phasecont.app.FitPanel(app);
+            % A panel that cannot be built costs its own tab only: the plane
+            % and the other panels stay, and the status line says so.
+            names = ["Run" "Ensemble" "Fit"];
+            slots = ["Runner" "Ensembler" "Fitter"];
+            make = {@phasecont.app.RunPanel, @phasecont.app.EnsemblePanel, ...
+                @phasecont.app.FitPanel};
+            for k = 1:3
+                try
+                    app.(slots(k)) = make{k}(app);
+                catch err
+                    app.NoRunPanel = app.NoRunPanel || k == 1;
+                    why = regexprep(string(err.message), "\s+", " ");
+                    app.DropNote = strip(app.DropNote + " The " + names(k) ...
+                        + " panel could not be built: " + why);
+                end
+            end
         end
 
         function detachRunner(app)
@@ -1650,6 +1675,8 @@ classdef Studio < handle
             xlabel(ax, "parameter");
             ylabel(ax, "state");
             title(ax, "Bifurcation diagram");
+            % The box may hold the keys of a cycle branch.
+            app.Ui.DiagramVar.ItemsData = [];
             app.Ui.DiagramVar.Items = {'-'};
             app.Ui.DiagramVar.Enable = "off";
             app.Ui.DiagramClear.Enable = "off";
