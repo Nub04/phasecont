@@ -938,8 +938,8 @@ fn step_options_message(opts: &Options) -> String {
 }
 
 /// Whether the failed searches of a step, whose `flags` `detect_tests` returned and whose
-/// warnings are `new`, all failed at a pole and one of them says so. Such a step is told: a
-/// change of the number of unstable values there is no sign of a missing point (SPEC section 5).
+/// warnings are `new`, all failed at a pole and one of them says so. On such a step one
+/// eigenvalue of a flow changes sides with no special point (SPEC section 5).
 fn told_at_pole(flags: &Result<u8, StopReason>, new: &[String]) -> bool {
     matches!(flags, Ok(f) if *f != 0 && f & OTHER_FAILURE == 0)
         && new.iter().any(|w| w.starts_with("could not locate "))

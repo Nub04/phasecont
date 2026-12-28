@@ -845,8 +845,9 @@ pub(crate) fn state_jump(points: &[Point], tol_x: f64) -> Option<usize> {
     })
 }
 
-/// Adds the warnings of `lost::lost_points` to an equilibrium or fixed point branch. The steps
-/// in `poles` have their warning already.
+/// Adds the warnings of `lost::lost_points` to an equilibrium or fixed point branch. Each step
+/// in `poles` passed a pole, which accounts for one eigenvalue of a flow, as a BP does. A
+/// multiplier of a map stays outside the circle there.
 fn lost_warnings(
     branch: &mut Branch,
     map: bool,
@@ -884,8 +885,10 @@ fn lost_warnings(
         .iter()
         .map(|p| (p.alpha, lost::count_in(kind, &p.eigenvalues, unit)))
         .collect();
+    let poles = if map { &[] } else { poles };
     let specials = branch.specials.iter().map(|s| (s.index, s.label.as_str()));
-    let found = lost::lost_points(kind, &points, specials, skip_first, poles);
+    let specials = specials.chain(poles.iter().map(|&k| (k + 1, "BP")));
+    let found = lost::lost_points(kind, &points, specials, skip_first, &[]);
     branch.warnings.extend(found);
 }
 

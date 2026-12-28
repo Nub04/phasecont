@@ -278,3 +278,25 @@ fn a_failed_search_beside_a_pole_keeps_the_warning_on_a_missing_point() {
     }
     assert!(says_missing(&b), "{:?}", b.warnings);
 }
+
+/// Two equal oscillators cross at a = -0.005 on the step that passes the pole of x. The pole
+/// moves one eigenvalue and four cross, so the step is still told as missing a point.
+#[test]
+fn a_pole_does_not_hide_that_two_equal_pairs_cross_on_its_step() {
+    let mut m = model(
+        "x'=a/(x-1)-x/2\n\
+         u'=(a+0.005)*u-v\nv'=u+(a+0.005)*v\ns'=(a+0.005)*s-w\nw'=s+(a+0.005)*w\n\
+         par a=1\ninit x=2\ndone\n",
+    );
+    let opts = Options {
+        h0: 0.1,
+        hmax: 0.1,
+        max_steps: 200,
+        ..Options::default()
+    };
+    let u0 = vec![2.0, 0.0, 0.0, 0.0, 0.0];
+    let b = one_run(m.as_mut(), u0, 1.0, (-0.1, 2.0), &opts, -1.0);
+    let w = "could not locate BP between points 14 and 15".to_string();
+    assert!(b.warnings.contains(&w), "{:?}", b.warnings);
+    assert!(says_missing(&b), "{:?}", b.warnings);
+}
