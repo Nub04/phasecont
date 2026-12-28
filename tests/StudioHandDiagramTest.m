@@ -434,6 +434,16 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "raise Steps");
         end
 
+        function aSmallRangeStartsBesideABifurcationValueInsideIt(testCase)
+            st = testCase.open("par r=0" + newline + "x'=r*1e9*x-x^3" + newline ...
+                + "y'=-y" + newline + "init x=0.3,y=0" + newline + "done" + newline);
+            testCase.range(st, -2e-9, 2e-9);
+            testCase.press(st);
+            testCase.verifyNotEmpty(st.Runner.Branches);
+            testCase.verifySubstring(st.Status, ...
+                "r = 0 is a bifurcation value: the branch was started at r = 4e-11.");
+        end
+
         function aLoopFollowedBothWaysIsDrawnOnce(testCase)
             st = testCase.open(testCase.Circle);
             st.Plane.setWindow([-2 2 -1 1]);

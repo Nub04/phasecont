@@ -1604,7 +1604,8 @@ classdef RunPanel < handle
             % A run of Diagram failed with ERR. When its start has a zero
             % eigenvalue, the parameter is at a bifurcation value: the press
             % goes on from a value moved into the range by the first step of
-            % the run, with the equilibrium solved there. The slider stays.
+            % the run (without H0 at most a hundredth of the range), with the
+            % equilibrium solved there. The slider stays.
             % DONE is true when that run started. Where it cannot, or failed
             % as well, ERR says so and what to do.
             done = false;
@@ -1625,7 +1626,7 @@ classdef RunPanel < handle
             end
             step = lastValue(press.More, "H0");
             if isempty(step)
-                step = obj.FirstStep;
+                step = min(obj.FirstStep, 0.01 * diff(press.Bounds));
             end
             p = obj.Studio.Plane.Params;
             at = find(obj.Model.Parameters == name, 1);
