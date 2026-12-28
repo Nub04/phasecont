@@ -5,7 +5,9 @@
 //! the Illinois modification of regula falsi). The trial point at s is the corrector
 //! solution on the hyperplane `v_kᵀ(x - x_k) = s h` started from the predictor
 //! `x_k + s h v_k`, and the tangent and psi_BP at it use the border `v_k`, as at the
-//! accepted point k+1. The values at s = 0 and s = 1 are the stored test values, except
+//! accepted point k+1. A corrector can reach another part of the curve on that hyperplane, so
+//! a trial that does not lie on the step (`on_step`) is a failed trial.
+//! The values at s = 0 and s = 1 are the stored test values, except
 //! for H, where every value is the plain product scaled by its modulus at point k
 //! (`psi_h_relative`), and for a long product over the multipliers (PD, NS and the curve tests
 //! built the same way) that underflowed to 0 or to a subnormal at an end of the step, where
@@ -19,7 +21,8 @@ use crate::cycle::times_two_500;
 use crate::error::EngineError;
 use crate::normal::zero_to_rounding;
 use crate::palc::{
-    Corrected, classify, correct, det_is_noise, tangent_or_kernel, unless_cancelled,
+    Corrected, FLOOR, classify, correct, det_is_noise, norm_inf, off_predictor, tangent_or_kernel,
+    unless_cancelled,
 };
 use crate::problem::Problem;
 use crate::tests_fn::{self, BP, H, HopfZero, LP, Pair, classify_h_zero_without, value_at};
@@ -30,6 +33,11 @@ use std::sync::atomic::AtomicBool;
 /// smaller end value of the step. A sign change through a pole (the first Lyapunov coefficient
 /// at a zero-Hopf point, say) leaves the search at a large value and fails this check.
 pub(crate) const POLE_TOL: f64 = 1e-2;
+
+/// A BP or H search passes a pole only where a value at its bracket grew to more than this
+/// times the value at that end of the step (`locate_one` states the whole rule). A jump between
+/// two finite values stays near the values beside it.
+const POLE_GROWTH: f64 = 10.0;
 
 /// A codim-2 value at an end of a step of at most this times the other values around it is
 /// zero up to rounding. Landings measured at 1e-17 to 1e-15 against values of 1e-4 and more.
@@ -63,6 +71,38 @@ struct Step<'a> {
     xk: &'a [f64],
     v: &'a [f64],
     h: f64,
+    /// The distance from the start of the step to its end (`distance`).
+    reach: f64,
+    /// The point at the start of the step.
+    from: &'a Point,
+}
+
+/// The distance from `xk` to the point `end`.
+pub(crate) fn distance(xk: &[f64], end: impl IntoIterator<Item = f64>) -> f64 {
+    let d2: f64 = xk.iter().zip(end).map(|(a, b)| (b - a) * (b - a)).sum();
+    d2.sqrt()
+}
+
+/// Whether a point `x` that a search found lies on the step from `xk` with the tangent `v`:
+/// across `v` it is no farther from `xk` than the end of the step is from the start, `reach`
+/// (SPEC section 5). A point of another part of the curve can lie on the same hyperplane
+/// `v^T (x - xk)`, far across. The rounding of the corrector is allowed on top.
+pub(crate) fn on_step(x: &[f64], xk: &[f64], v: &[f64], reach: f64, tol_x: f64) -> bool {
+    let along: f64 = v
+        .iter()
+        .zip(x.iter().zip(xk))
+        .map(|(v, (a, b))| v * (a - b))
+        .sum();
+    let off = off_predictor(xk, v, along, x);
+    off <= reach || off <= reach + (x.len() as f64).sqrt() * tol_x.max(FLOOR * norm_inf(x))
+}
+
+/// Whether a state of `pt` is far from its value at `from`, the start of the step, by the rule
+/// for a jump (`state_jump`, SPEC section 5) on an equilibrium or fixed point branch. That
+/// rule holds in any units; `on_step` does not where the parameter's units are far larger
+/// than a state's.
+pub(crate) fn jumps_off(p: &dyn Problem, from: &Point, pt: &Point, tol_x: f64) -> bool {
+    p.checks_other_branch() && crate::ep::state_jump(&[from.clone(), pt.clone()], tol_x).is_some()
 }
 
 enum Trial {
@@ -72,8 +112,8 @@ enum Trial {
 }
 
 /// Corrects at `s` on the step and evaluates the tests there. A cancel is a `Stop`. A
-/// failed corrector, a failed tangent or a NaN value of test `t` is `Failed`, and so is
-/// any other error: a locate failure never stops the run. A recursion cap error is a `Stop`
+/// failed corrector, a point off the step (`on_step`), a failed tangent or a NaN value of
+/// test `t` is `Failed`, and so is any other error: a locate failure never stops the run. A recursion cap error is a `Stop`
 /// too, so it is never hidden as a failed trial (SPEC 8af-5).
 fn trial(
     p: &mut dyn Problem,
@@ -100,6 +140,9 @@ fn trial(
         // because of a locate failure).
         Corrected::Stop(_) => return Trial::Failed,
     };
+    if !on_step(&x, st.xk, st.v, st.reach, opts.tol_x) {
+        return Trial::Failed;
+    }
     let built = tangent_or_kernel(p, &x, st.v).and_then(|(vn, d)| {
         unless_cancelled(cancel)?;
         tests_fn::evaluate(p, &x, &vn, d, opts, warnings).map(|r| (vn, r))
@@ -107,7 +150,7 @@ fn trial(
     match built {
         Ok((vn, r)) if !r.value(t).is_nan() => {
             let n = x.len() - 1;
-            Trial::Ok(Point {
+            let pt = Point {
                 u: x[..n].to_vec(),
                 alpha: x[n],
                 tangent: vn,
@@ -117,7 +160,11 @@ fn trial(
                 h: s * st.h,
                 newton_iters: iters,
                 mesh: p.mesh(),
-            })
+            };
+            if jumps_off(p, st.from, &pt, opts.tol_x) {
+                return Trial::Failed;
+            }
+            Trial::Ok(pt)
         }
         Err(EngineError::Cancelled) => Trial::Stop(StopReason::Cancelled),
         Err(e) if e.is_call_limit() => Trial::Stop(StopReason::Error(e)),
@@ -355,6 +402,12 @@ fn special(label: &str, index: usize, point: Point) -> SpecialPoint {
 /// `psi_h_relative` (test H) or a long product rebuilt from its multipliers. Returns
 /// `Ok(None)` when the search fails, and also when a codim-2 test ends at a value above
 /// `POLE_TOL` times its smaller end value, since that sign change is a pole and not a zero.
+/// So is a BP or H search that passes a pole, which sets `pole`. That is so where at neither
+/// end of the bracket the latest trial came nearer to zero than the one before it, a value at
+/// an end of the bracket grew to more than `POLE_GROWTH` times the value at that end of the
+/// step, and the point the search would give is farther from zero than the end of the step
+/// on its side.
+/// The LP test is a part of a unit vector and has no pole.
 ///
 /// Regula falsi creeps where the test spans many orders of magnitude over one step. A search
 /// that used all `max_locate` trials and left a bracket wider than `WIDE_BRACKET` is finished
@@ -374,9 +427,15 @@ fn locate_one(
     cancel: &AtomicBool,
     warnings: &mut Vec<String>,
     left: &mut Option<Point>,
+    pole: &mut bool,
 ) -> Result<Option<(f64, Point, bool)>, StopReason> {
     let (mut lo, mut hi, mut flo, mut fhi) = (0.0, 1.0, fa, fb);
     let mut side = 0i8;
+    // The values at the ends of the bracket, without the halving of the Illinois rule, and
+    // for each end whether its latest trial came nearer to zero (bit 0 lo, bit 1 hi).
+    let (mut vlo, mut vhi) = (fa, fb);
+    let mut fell = 0u8;
+    // Parameter, value and point of the trial that is nearest to zero.
     let mut best: Option<(f64, f64, Point)> = None;
     let mut ran_out = true;
     for _ in 0..opts.max_locate {
@@ -409,11 +468,10 @@ fn locate_one(
         // A determinant or an H product below the range of f64 is +-f64::MIN_POSITIVE
         // (`Lu::det`, `psi_h_relative`): only its sign is known, so among such trials the
         // latest, nearest to the zero, is kept.
-        if best
-            .as_ref()
-            .is_none_or(|(_, b, _)| fs.abs() < *b || (fs.abs() == *b && *b == f64::MIN_POSITIVE))
-        {
-            best = Some((s, fs.abs(), pt));
+        if best.as_ref().is_none_or(|(_, b, _)| {
+            fs.abs() < b.abs() || (fs.abs() == b.abs() && b.abs() == f64::MIN_POSITIVE)
+        }) {
+            best = Some((s, fs, pt));
         }
         if fs == 0.0 {
             ran_out = false;
@@ -421,14 +479,16 @@ fn locate_one(
         }
         if same_sign(fs, fhi) {
             hi = s;
-            fhi = fs;
+            fell = (fell & !2) | (u8::from(fs.abs() < vhi.abs()) << 1);
+            (fhi, vhi) = (fs, fs);
             if side == -1 {
                 flo /= 2.0;
             }
             side = -1;
         } else {
             lo = s;
-            flo = fs;
+            fell = (fell & !1) | u8::from(fs.abs() < vlo.abs());
+            (flo, vlo) = (fs, fs);
             if side == 1 {
                 fhi /= 2.0;
             }
@@ -442,7 +502,7 @@ fn locate_one(
     // trials would only change what a problem keeps between evaluations. One that the pole
     // guard below would drop is bisected as well: a product over many multipliers can change
     // by many powers of ten in one step.
-    let kept = t >= 3 && best.as_ref().is_some_and(|(_, v, _)| *v <= tol);
+    let kept = t >= 3 && best.as_ref().is_some_and(|(_, v, _)| v.abs() <= tol);
     if !kept && ran_out && opts.max_locate >= STALL_TRIALS && wide(lo, hi) {
         // Bisection halves the bracket whatever the values are.
         let mut last = None;
@@ -458,15 +518,17 @@ fn locate_one(
             };
             let data = (&pt.tests, pt.codim2.as_slice(), pt.eigenvalues.as_slice());
             let fs = score(&*p, how, t, &unknown(&pt), data);
-            last = Some((s, fs.abs(), pt));
+            last = Some((s, fs, pt));
             if fs == 0.0 {
                 (lo, hi) = (s, s);
                 break;
             }
             if same_sign(fs, fhi) {
-                hi = s;
+                fell = (fell & !2) | (u8::from(fs.abs() < vhi.abs()) << 1);
+                (hi, vhi) = (s, fs);
             } else {
-                lo = s;
+                fell = (fell & !1) | u8::from(fs.abs() < vlo.abs());
+                (lo, vlo) = (s, fs);
             }
         }
         unfinished = wide(lo, hi);
@@ -475,14 +537,21 @@ fn locate_one(
         if let Some(l) = last
             && !best
                 .as_ref()
-                .is_some_and(|(s, v, _)| (lo..=hi).contains(s) && *v <= l.1)
+                .is_some_and(|(s, v, _)| (lo..=hi).contains(s) && v.abs() <= l.1.abs())
         {
             *left = best.replace(l).map(|(_, _, pt)| pt);
         }
     }
+    let grew = |v: f64, end: f64| v.abs() > POLE_GROWTH * end.abs();
+    *pole = (t == BP || t == H)
+        && fell == 0
+        && (grew(vlo, fa) || grew(vhi, fb))
+        && best
+            .as_ref()
+            .is_some_and(|&(_, v, _)| v.abs() > if same_sign(v, fa) { fa } else { fb }.abs());
     // A search that ended on a failed trial still returns the best valid trial so far.
     Ok(best
-        .filter(|(_, v, _)| t < 3 || *v <= tol)
+        .filter(|(_, v, _)| !*pole && (t < 3 || v.abs() <= tol))
         .map(|(s, _, pt)| (s, pt, unfinished)))
 }
 
@@ -573,7 +642,10 @@ fn refine_zero(
                 .zip(xn.iter().zip(st.xk))
                 .map(|(v, (a, b))| v * (a - b))
                 .sum();
-        if along * st.h < 0.0 || along.abs() > st.h.abs() {
+        if along * st.h < 0.0
+            || along.abs() > st.h.abs()
+            || !on_step(&xn, st.xk, st.v, st.reach, opts.tol_x)
+        {
             return Ok(None);
         }
         let n = xn.len() - 1;
@@ -592,7 +664,7 @@ fn refine_zero(
         tau = tn;
         det = dn;
         if ds.abs() <= opts.tol_x * scale {
-            return Ok(Some(cur));
+            return Ok((!jumps_off(p, st.from, &cur, opts.tol_x)).then_some(cur));
         }
     }
     Ok(None)
@@ -624,6 +696,7 @@ pub(crate) fn detect_step(
         specials,
         u64::MAX,
     )
+    .map(drop)
 }
 
 /// Looks for sign changes of the tests whose bit is set in `only` (test t in bit t) between
@@ -632,7 +705,8 @@ pub(crate) fn detect_step(
 /// that reached point k+1: the start, its tangent and the length of the step. Only a cancel
 /// or a recursion cap error is returned as an `Err`; a failed search pushes a warning. A run
 /// that starts at a special point looks at fewer tests on its first step, and gives the
-/// start point no label there.
+/// start point no label there. The result is true when psi_BP changed its sign on the step by
+/// passing a pole (`locate_one`), which says nothing about another branch.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn detect_tests(
     p: &mut dyn Problem,
@@ -645,7 +719,7 @@ pub(crate) fn detect_tests(
     warnings: &mut Vec<String>,
     specials: &mut Vec<SpecialPoint>,
     only: u64,
-) -> Result<(), StopReason> {
+) -> Result<bool, StopReason> {
     // Trials write to a scratch vector; its entries are merged without repeats.
     let mut scratch = Vec::new();
     let r = detect_inner(
@@ -682,13 +756,22 @@ fn detect_inner(
     warnings: &mut Vec<String>,
     specials: &mut Vec<SpecialPoint>,
     only: u64,
-) -> Result<(), StopReason> {
+) -> Result<bool, StopReason> {
     let k = match points.len().checked_sub(2) {
         Some(k) => k,
-        None => return Ok(()),
+        None => return Ok(false),
     };
     let (pk, pk1) = (&points[k], &points[k + 1]);
-    let st = Step { xk, v, h };
+    let reach = distance(xk, pk1.u.iter().copied().chain([pk1.alpha]));
+    let st = Step {
+        xk,
+        v,
+        h,
+        reach,
+        from: pk,
+    };
+    // Whether the sign change of psi_BP on this step is a pass through a pole.
+    let mut bp_pole = false;
     let mut found: Vec<(f64, SpecialPoint)> = Vec::new();
     let n_tests = 3 + pk.codim2.len().min(pk1.codim2.len());
     for t in 0..n_tests {
@@ -858,7 +941,11 @@ fn detect_inner(
                 ((a, b), how)
             };
             let mut left = None;
-            let located = locate_one(p, &st, t, ends, how, opts, cancel, scratch, &mut left)?;
+            let mut pole = false;
+            let located = locate_one(
+                p, &st, t, ends, how, opts, cancel, scratch, &mut left, &mut pole,
+            )?;
+            bp_pole |= pole && t == BP;
             // The bisection may have gone to another zero of the step than the one that the
             // earlier trials closed in on. A Hopf point that the defining system reaches
             // from the trial it left is one more point of this step. It is not sought where
@@ -880,7 +967,8 @@ fn detect_inner(
                 && let Some(x) = p
                     .hopf_from(&from, sitting, opts, cancel)
                     .map_err(classify)?
-                && let Some(s) = place_on(&st, &x, located.as_ref().map(|(_, pt, _)| pt))
+                && let Some(s) =
+                    place_on(&st, &x, located.as_ref().map(|(_, pt, _)| pt), opts.tol_x)
             {
                 found.push((s, special("H", k + 1, from)));
             }
@@ -953,15 +1041,15 @@ fn detect_inner(
     }
     found.sort_by(|x, y| x.0.total_cmp(&y.0));
     specials.extend(found.into_iter().map(|(_, sp)| sp));
-    Ok(())
+    Ok(bp_pole)
 }
 
 /// Two points of a step within this of each other, relative to `1 + |x|`, are one zero.
 const SAME_ZERO: f64 = 1e-6;
 
 /// Where on the step `x` lies, from 0 at its start to 1 at its end; `None` outside the step
-/// and for the point `other`.
-fn place_on(st: &Step, x: &[f64], other: Option<&Point>) -> Option<f64> {
+/// (`on_step`) and for the point `other`.
+fn place_on(st: &Step, x: &[f64], other: Option<&Point>, tol_x: f64) -> Option<f64> {
     let along: f64 = x
         .iter()
         .zip(st.xk.iter().zip(st.v))
@@ -974,7 +1062,7 @@ fn place_on(st: &Step, x: &[f64], other: Option<&Point>) -> Option<f64> {
             .zip(unknown(pt))
             .all(|(a, b)| (a - b).abs() <= near)
     });
-    (!same && (0.0..=1.0).contains(&s)).then_some(s)
+    (!same && (0.0..=1.0).contains(&s) && on_step(x, st.xk, st.v, st.reach, tol_x)).then_some(s)
 }
 
 /// Name of test slot `t` in a warning: `LP`, `BP`, `H`, or the problem's own codim-2 name.
@@ -2299,6 +2387,243 @@ mod rounding_end_tests {
                 sp.len() == n && w.is_empty(),
                 "{noisy}: {:?} {w:?}",
                 found(&sp)
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod off_step_tests {
+    use super::*;
+
+    /// Two unknowns and the equation x0 = 0, except near alpha = `window.0`, within
+    /// `window.1`, where the corrector reaches x0 = 100: another part of the curve on the
+    /// same hyperplanes. One codim-2 test "ZZ", with the value 1e-12 on the far part, which
+    /// reads as a zero.
+    struct Sheets {
+        window: (f64, f64),
+        pole: bool,
+    }
+    impl Problem for Sheets {
+        fn dim(&self) -> usize {
+            2
+        }
+        fn residual(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            let far = (x[1] - self.window.0).abs() < self.window.1;
+            out[0] = x[0] - if far { 100.0 } else { 0.0 };
+            Ok(())
+        }
+        fn jacobian(&mut self, _x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            out.copy_from_slice(&[1.0, 0.0]);
+            Ok(())
+        }
+        fn ep_tests(&self) -> bool {
+            false
+        }
+        fn codim2_labels(&self) -> &'static [&'static str] {
+            &["ZZ"]
+        }
+        fn codim2_tests(
+            &mut self,
+            x: &[f64],
+            _tangent: &[f64],
+            _eigs: &[(f64, f64)],
+        ) -> Result<Vec<f64>, EngineError> {
+            Ok(vec![if x[0] > 50.0 {
+                1e-12
+            } else if self.pole {
+                1.0 / (x[1] - 0.05)
+            } else {
+                (x[1] - 0.07).powi(3)
+            }])
+        }
+    }
+
+    /// The step of length 0.1 in alpha from alpha = 0.
+    fn run(mut p: Sheets) -> (Vec<String>, Vec<SpecialPoint>) {
+        let point = |alpha: f64, value: f64| Point {
+            u: vec![0.0],
+            alpha,
+            tangent: vec![0.0, 1.0],
+            eigenvalues: Vec::new(),
+            tests: [f64::NAN; 3],
+            codim2: vec![value],
+            h: 0.1,
+            newton_iters: 1,
+            mesh: Vec::new(),
+        };
+        let ends = if p.pole {
+            (-20.0, 20.0)
+        } else {
+            (-3.43e-4, 2.7e-5)
+        };
+        let (mut w, mut sp) = (Vec::new(), Vec::new());
+        detect_step(
+            &mut p,
+            &[0.0, 0.0],
+            &[0.0, 1.0],
+            0.1,
+            &[point(0.0, ends.0), point(0.1, ends.1)],
+            &Options::default(),
+            &AtomicBool::new(false),
+            &mut w,
+            &mut sp,
+        )
+        .unwrap();
+        (w, sp)
+    }
+
+    #[test]
+    fn a_trial_on_another_part_of_the_curve_is_no_zero() {
+        let (w, sp) = run(Sheets {
+            window: (0.05, 0.02),
+            pole: true,
+        });
+        assert!(sp.is_empty(), "{:?}", sp[0].point.u);
+        assert_eq!(w, ["could not locate ZZ between points 0 and 1"]);
+    }
+
+    #[test]
+    fn the_zero_is_still_found_after_a_trial_that_left_the_step() {
+        // The first trial, at alpha = 0.0927, reaches the far part.
+        let (w, sp) = run(Sheets {
+            window: (0.0927, 0.003),
+            pole: false,
+        });
+        assert_eq!(sp.len(), 1, "{w:?}");
+        assert_eq!(sp[0].point.u, [0.0]);
+        assert!(
+            (sp[0].point.alpha - 0.07).abs() < 1e-3,
+            "{}",
+            sp[0].point.alpha
+        );
+    }
+
+    #[test]
+    fn on_step_allows_the_reach_of_the_step_across_the_tangent() {
+        let (xk, v) = ([1.0, 2.0], [0.0, 1.0]);
+        assert!(on_step(&[1.0, 2.05], &xk, &v, 0.1, 1e-10));
+        assert!(on_step(&[1.1, 2.05], &xk, &v, 0.1, 1e-10));
+        assert!(!on_step(&[1.2, 2.05], &xk, &v, 0.1, 1e-10));
+        assert!(!on_step(&[-4.0, 2.05], &xk, &v, 0.1, 1e-10));
+        // The same in other units.
+        let big = [1e6, 2.05e6];
+        assert!(!on_step(&[1.2e6, 2.05e6], &[1e6, 2e6], &v, 1e5, 1e-10));
+        assert!(on_step(&big, &[1e6, 2e6], &v, 1e5, 1e-10));
+    }
+}
+
+#[cfg(test)]
+mod pole_rule_tests {
+    use super::*;
+
+    /// Two unknowns, the equation x0 = 0, and psi_BP = `psi(alpha)`: the border solve returns
+    /// it as its determinant.
+    struct Shape {
+        alpha: f64,
+        psi: fn(f64) -> f64,
+    }
+    impl Problem for Shape {
+        fn dim(&self) -> usize {
+            2
+        }
+        fn residual(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            self.alpha = x[1];
+            out[0] = x[0];
+            Ok(())
+        }
+        fn jacobian(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            self.alpha = x[1];
+            out.copy_from_slice(&[1.0, 0.0]);
+            Ok(())
+        }
+        fn bordered_solve(
+            &mut self,
+            _jac: &[f64],
+            _border: &[f64],
+            rhs: &[f64],
+            sol: &mut [f64],
+        ) -> Result<f64, EngineError> {
+            sol.copy_from_slice(rhs);
+            Ok((self.psi)(self.alpha))
+        }
+    }
+
+    /// The step of length 0.1 in alpha from alpha = 0.
+    fn run(psi: fn(f64) -> f64) -> (Vec<String>, Vec<SpecialPoint>) {
+        let point = |alpha: f64| Point {
+            u: vec![0.0],
+            alpha,
+            tangent: vec![0.0, 1.0],
+            eigenvalues: Vec::new(),
+            tests: [f64::NAN, psi(alpha), f64::NAN],
+            codim2: Vec::new(),
+            h: 0.1,
+            newton_iters: 1,
+            mesh: Vec::new(),
+        };
+        let (mut w, mut sp) = (Vec::new(), Vec::new());
+        detect_step(
+            &mut Shape { alpha: 0.0, psi },
+            &[0.0, 0.0],
+            &[0.0, 1.0],
+            0.1,
+            &[point(0.0), point(0.1)],
+            &Options::default(),
+            &AtomicBool::new(false),
+            &mut w,
+            &mut sp,
+        )
+        .unwrap();
+        (w, sp)
+    }
+
+    /// A zero where the other factors of the determinant change by many powers of ten: the
+    /// values beside it stay far above an end value, and fall as the search closes in.
+    #[test]
+    fn a_zero_beside_values_far_above_an_end_is_kept() {
+        let shapes: [fn(f64) -> f64; 6] = [
+            |a| (a - 0.05) * (1000.0 * a).exp(),
+            |a| (a - 0.05) * (-1000.0 * a).exp(),
+            |a| (a - 0.03) * (1000.0 * a).exp(),
+            |a| (a - 0.03) * (-1000.0 * a).exp(),
+            |a| (a - 0.07) * (1000.0 * a).exp(),
+            |a| (a - 0.07) * (-1000.0 * a).exp(),
+        ];
+        for (i, psi) in shapes.into_iter().enumerate() {
+            let (w, sp) = run(psi);
+            assert_eq!(sp.len(), 1, "shape {i}: {w:?}");
+            assert_eq!(sp[0].label, "BP", "shape {i}");
+        }
+    }
+
+    /// A jump between two finite values, which rise a little towards it, keeps its point.
+    #[test]
+    fn a_jump_between_finite_values_is_kept() {
+        let (w, sp) = run(|a| {
+            if a < 0.05 {
+                -(1.0 + 10.0 * a)
+            } else {
+                1.0 + 10.0 * (0.1 - a)
+            }
+        });
+        assert_eq!(sp.len(), 1, "{w:?}");
+    }
+
+    #[test]
+    fn a_pole_gives_no_point() {
+        let shapes: [fn(f64) -> f64; 3] = [
+            |a| 1.0 / (a - 0.05),
+            |a| 1.0 / (0.0123 - a),
+            |a| (1.0 + 30.0 * a) / (a - 0.0871),
+        ];
+        for (i, psi) in shapes.into_iter().enumerate() {
+            let (w, sp) = run(psi);
+            assert!(sp.is_empty(), "shape {i}: {}", sp[0].point.alpha);
+            assert_eq!(
+                w,
+                ["could not locate BP between points 0 and 1"],
+                "shape {i}"
             );
         }
     }

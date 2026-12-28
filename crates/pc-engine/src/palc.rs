@@ -7,7 +7,7 @@
 
 use crate::branch::{Branch, Options, Point, SpecialPoint, StopReason};
 use crate::error::EngineError;
-use crate::locate::detect_tests;
+use crate::locate::{detect_tests, distance, on_step};
 use crate::lost::{self, Spectrum};
 use crate::problem::Problem;
 use crate::tests_fn;
@@ -30,7 +30,7 @@ pub(crate) fn classify(e: EngineError) -> StopReason {
 
 /// Inf-norm that propagates NaN: any NaN element gives NaN, so `norm_inf(v) <= tol` is
 /// false for a vector with a NaN in it.
-fn norm_inf(v: &[f64]) -> f64 {
+pub(crate) fn norm_inf(v: &[f64]) -> f64 {
     v.iter().fold(0.0, |m, x| {
         if m.is_nan() || x.is_nan() {
             f64::NAN
@@ -547,6 +547,10 @@ struct Landed {
 /// the best one is still accepted when `|g| <= opts.tol_x (1 + |bound|)` or `|g|` is at the
 /// rounding floor of the unknowns, and the caller warns. A
 /// corrector failure inside the landing returns `NewtonFailed`; it does not shrink `s`.
+///
+/// A trial that does not lie on the step to `x1` (`on_step`) is never the landed point, also
+/// where its alpha is on the bound, as a point of another part of the curve can be. It still
+/// narrows the bracket, since the search passes such a trial where the bound is at a pole.
 #[allow(clippy::too_many_arguments)]
 fn land_on_bound(
     p: &mut dyn Problem,
@@ -565,6 +569,7 @@ fn land_on_bound(
     let (mut b, mut fb) = (1.0, g(x1));
     let mut side = 0i8;
     let mut best: Option<Landed> = None;
+    let reach = distance(xk, x1.iter().copied());
     for _ in 0..opts.max_locate {
         let s = (a * fb - b * fa) / (fb - fa);
         let start: Vec<f64> = xk.iter().zip(v).map(|(x, t)| x + s * h * t).collect();
@@ -579,8 +584,9 @@ fn land_on_bound(
             Corrected::Stop(r) => return Err(r),
         };
         let fs = g(&x);
-        let hit = fs.abs() <= opts.tol_refine;
-        let better = best.as_ref().is_none_or(|l| fs.abs() < g(&l.x).abs());
+        let on = on_step(&x, xk, v, reach, opts.tol_x);
+        let hit = on && fs.abs() <= opts.tol_refine;
+        let better = on && best.as_ref().is_none_or(|l| fs.abs() < g(&l.x).abs());
         if better {
             best = Some(Landed { x, s, iters });
         }
@@ -618,15 +624,19 @@ fn land_on_bound(
             iters: opts.max_locate,
             residual: g(&l.x).abs(),
         })),
-        None => Err(StopReason::Error(EngineError::BadProblem(
+        None if opts.max_locate == 0 => Err(StopReason::Error(EngineError::BadProblem(
             "max_locate is zero".into(),
         ))),
+        None => Err(StopReason::Error(EngineError::NewtonFailed {
+            iters: opts.max_locate,
+            residual: f64::NAN,
+        })),
     }
 }
 
 /// How far the corrected point `x1` is from the predictor `x + h v`. It is orthogonal to
 /// the unit tangent `v`, since the corrector keeps `vᵀ(x1 - x) = h`.
-fn off_predictor(x: &[f64], v: &[f64], h: f64, x1: &[f64]) -> f64 {
+pub(crate) fn off_predictor(x: &[f64], v: &[f64], h: f64, x1: &[f64]) -> f64 {
     x1.iter()
         .zip(x.iter().zip(v))
         .map(|(x1, (x, v))| {
@@ -1198,7 +1208,12 @@ pub(crate) fn run_branch_with(
                     only,
                 );
                 if guarded && found.is_ok() && !(start_is_special && points.len() == 2) {
-                    match broken_step(p, &points, &specials[kept.1..], h, opts, cancel) {
+                    // A sign change of psi_BP through a pole is no sign of another branch.
+                    let broken = match found {
+                        Ok(true) => Ok(false),
+                        _ => broken_step(p, &points, &specials[kept.1..], h, opts, cancel),
+                    };
+                    match broken {
                         Ok(false) => {}
                         Ok(true) if !last_try => {
                             points.pop();
@@ -1215,8 +1230,7 @@ pub(crate) fn run_branch_with(
                 if let Some(kind) = spectrum
                     && found.is_ok()
                     && !(start_is_special && points.len() == 2)
-                {
-                    found = lost::search_again(
+                    && let Err(r) = lost::search_again(
                         kind,
                         p,
                         (&x, &v, l.s * h),
@@ -1226,7 +1240,9 @@ pub(crate) fn run_branch_with(
                         &mut warnings,
                         &mut specials,
                         kept,
-                    );
+                    )
+                {
+                    found = Err(r);
                 }
                 if doubt {
                     warn_doubt(&mut warnings, &mut doubted, points.len() - 1, opts);
@@ -1281,9 +1297,11 @@ pub(crate) fn run_branch_with(
             );
             if guarded && found.is_ok() && !(start_is_special && points.len() == 2) {
                 let jump = !take_jumps && !last_try && jumped(p, &points, opts);
-                let broken = match jump {
-                    true => Ok(true),
-                    false => broken_step(p, &points, &specials[kept.1..], h, opts, cancel),
+                // A sign change of psi_BP through a pole is no sign of another branch.
+                let broken = match (jump, &found) {
+                    (true, _) => Ok(true),
+                    (false, Ok(true)) => Ok(false),
+                    (false, _) => broken_step(p, &points, &specials[kept.1..], h, opts, cancel),
                 };
                 match broken {
                     Ok(false) => {}
@@ -1313,8 +1331,7 @@ pub(crate) fn run_branch_with(
             if let Some(kind) = spectrum
                 && found.is_ok()
                 && !(start_is_special && points.len() == 2)
-            {
-                found = lost::search_again(
+                && let Err(r) = lost::search_again(
                     kind,
                     p,
                     (&x, &v, h),
@@ -1324,7 +1341,9 @@ pub(crate) fn run_branch_with(
                     &mut warnings,
                     &mut specials,
                     kept,
-                );
+                )
+            {
+                found = Err(r);
             }
             if doubt {
                 warn_doubt(&mut warnings, &mut doubted, points.len() - 1, opts);
@@ -1451,5 +1470,52 @@ mod other_branch_tests {
         let p = &mut SingularBack;
         let broken = broken_step(p, &points, &[], 0.1, &Options::default(), &cancel);
         assert!(matches!(broken, Ok(false)), "{:?}", broken.err());
+    }
+}
+
+#[cfg(test)]
+mod far_landing_tests {
+    use super::*;
+
+    /// The curve `alpha = x0`, `x1 = 0`, except near `x0 = 0.05`, where the corrector reaches
+    /// `x1 = 100`: another part of the curve on the same hyperplanes, on the bound 0.05 there.
+    struct Sheets;
+    impl Problem for Sheets {
+        fn dim(&self) -> usize {
+            3
+        }
+        fn residual(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            let far = (x[0] - 0.05).abs() < 0.01;
+            out[0] = x[1] - if far { 100.0 } else { 0.0 };
+            out[1] = x[2] - x[0];
+            Ok(())
+        }
+        fn jacobian(&mut self, _x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            // Column-major: d/dx0, d/dx1, d/dalpha.
+            out.copy_from_slice(&[0.0, -1.0, 1.0, 0.0, 0.0, 1.0]);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_far_point_on_the_bound_is_not_landed_on() {
+        let landed = land_on_bound(
+            &mut Sheets,
+            &[0.0, 0.0, 0.0],
+            &[1.0, 0.0, 0.0],
+            0.1,
+            &[0.1, 0.0, 0.1],
+            0.05,
+            1.0,
+            &Options::default(),
+            &AtomicBool::new(false),
+        );
+        match landed {
+            Ok(l) => panic!("landed on {:?}", l.x),
+            Err(e) => assert!(
+                matches!(e, StopReason::Error(EngineError::NewtonFailed { .. })),
+                "{e:?}"
+            ),
+        }
     }
 }

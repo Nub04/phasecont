@@ -11,7 +11,7 @@
 
 use crate::branch::{Options, Point, SpecialPoint, StopReason};
 use crate::error::EngineError;
-use crate::locate::detect_tests;
+use crate::locate::{detect_tests, distance, jumps_off, on_step};
 use crate::palc::{Corrected, correct, make_point, num, tangent_or_kernel};
 use crate::problem::Problem;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -210,7 +210,8 @@ impl Search<'_> {
         along / self.h
     }
 
-    /// The point of the curve at `s`, with its tests; `None` when it cannot be computed.
+    /// The point of the curve at `s`, with its tests; `None` when it cannot be computed or
+    /// does not lie on the step (`on_step`).
     fn midpoint(&self, p: &mut dyn Problem, s: f64) -> Result<Option<Point>, StopReason> {
         let hh = s * self.h;
         let start = self
@@ -225,11 +226,19 @@ impl Search<'_> {
             Corrected::Stop(r @ StopReason::Error(EngineError::CallLimit(_))) => return Err(r),
             Corrected::Failed | Corrected::Stop(_) => return Ok(None),
         };
+        let end = self.points.last().map(unknowns).unwrap_or_default();
+        let reach = distance(self.xk, end);
+        if !on_step(&x, self.xk, self.v, reach, self.opts.tol_x) {
+            return Ok(None);
+        }
         let mut unused = Vec::new();
         let built = tangent_or_kernel(p, &x, self.v)
             .and_then(|(t, d)| make_point(p, &x, t, d, hh, iters, self.opts, &mut unused));
         match built {
-            Ok(pt) => Ok(Some(pt)),
+            Ok(pt) => {
+                let from = &self.points[self.points.len() - 2];
+                Ok((!jumps_off(p, from, &pt, self.opts.tol_x)).then_some(pt))
+            }
             Err(EngineError::Cancelled) => Err(StopReason::Cancelled),
             Err(e) if e.is_call_limit() => Err(StopReason::Error(e)),
             Err(_) => Ok(None),
@@ -273,7 +282,7 @@ impl Search<'_> {
         );
         // A part whose tests fail has no points: the step then keeps what it had.
         match searched {
-            Ok(()) => {}
+            Ok(_) => {}
             Err(r @ (StopReason::Cancelled | StopReason::Error(EngineError::CallLimit(_)))) => {
                 return Err(r);
             }
