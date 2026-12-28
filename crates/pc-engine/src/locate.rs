@@ -5,7 +5,9 @@
 //! the Illinois modification of regula falsi). The trial point at s is the corrector
 //! solution on the hyperplane `v_kᵀ(x - x_k) = s h` started from the predictor
 //! `x_k + s h v_k`, and the tangent and psi_BP at it use the border `v_k`, as at the
-//! accepted point k+1. The values at s = 0 and s = 1 are the stored test values, except
+//! accepted point k+1. A corrector can reach another part of the curve on that hyperplane, so
+//! a trial that does not lie on the step (`on_step`) is a failed trial.
+//! The values at s = 0 and s = 1 are the stored test values, except
 //! for H, where every value is the plain product scaled by its modulus at point k
 //! (`psi_h_relative`), and for a long product over the multipliers (PD, NS and the curve tests
 //! built the same way) that underflowed to 0 or to a subnormal at an end of the step, where
@@ -19,7 +21,8 @@ use crate::cycle::times_two_500;
 use crate::error::EngineError;
 use crate::normal::zero_to_rounding;
 use crate::palc::{
-    Corrected, classify, correct, det_is_noise, tangent_or_kernel, unless_cancelled,
+    Corrected, FLOOR, classify, correct, det_is_noise, norm_inf, off_predictor, tangent_or_kernel,
+    unless_cancelled,
 };
 use crate::problem::Problem;
 use crate::tests_fn::{self, BP, H, HopfZero, LP, Pair, classify_h_zero_without, value_at};
@@ -63,6 +66,28 @@ struct Step<'a> {
     xk: &'a [f64],
     v: &'a [f64],
     h: f64,
+    /// The distance from the start of the step to its end (`distance`).
+    reach: f64,
+}
+
+/// The distance from `xk` to the point `end`.
+pub(crate) fn distance(xk: &[f64], end: impl IntoIterator<Item = f64>) -> f64 {
+    let d2: f64 = xk.iter().zip(end).map(|(a, b)| (b - a) * (b - a)).sum();
+    d2.sqrt()
+}
+
+/// Whether a point `x` that a search found lies on the step from `xk` with the tangent `v`:
+/// across `v` it is no farther from `xk` than the end of the step is from the start, `reach`
+/// (SPEC section 5). A point of another part of the curve can lie on the same hyperplane
+/// `v^T (x - xk)`, far across. The rounding of the corrector is allowed on top.
+pub(crate) fn on_step(x: &[f64], xk: &[f64], v: &[f64], reach: f64, tol_x: f64) -> bool {
+    let along: f64 = v
+        .iter()
+        .zip(x.iter().zip(xk))
+        .map(|(v, (a, b))| v * (a - b))
+        .sum();
+    let off = off_predictor(xk, v, along, x);
+    off <= reach || off <= reach + (x.len() as f64).sqrt() * tol_x.max(FLOOR * norm_inf(x))
 }
 
 enum Trial {
@@ -72,8 +97,8 @@ enum Trial {
 }
 
 /// Corrects at `s` on the step and evaluates the tests there. A cancel is a `Stop`. A
-/// failed corrector, a failed tangent or a NaN value of test `t` is `Failed`, and so is
-/// any other error: a locate failure never stops the run. A recursion cap error is a `Stop`
+/// failed corrector, a point off the step (`on_step`), a failed tangent or a NaN value of
+/// test `t` is `Failed`, and so is any other error: a locate failure never stops the run. A recursion cap error is a `Stop`
 /// too, so it is never hidden as a failed trial (SPEC 8af-5).
 fn trial(
     p: &mut dyn Problem,
@@ -100,6 +125,9 @@ fn trial(
         // because of a locate failure).
         Corrected::Stop(_) => return Trial::Failed,
     };
+    if !on_step(&x, st.xk, st.v, st.reach, opts.tol_x) {
+        return Trial::Failed;
+    }
     let built = tangent_or_kernel(p, &x, st.v).and_then(|(vn, d)| {
         unless_cancelled(cancel)?;
         tests_fn::evaluate(p, &x, &vn, d, opts, warnings).map(|r| (vn, r))
@@ -573,7 +601,10 @@ fn refine_zero(
                 .zip(xn.iter().zip(st.xk))
                 .map(|(v, (a, b))| v * (a - b))
                 .sum();
-        if along * st.h < 0.0 || along.abs() > st.h.abs() {
+        if along * st.h < 0.0
+            || along.abs() > st.h.abs()
+            || !on_step(&xn, st.xk, st.v, st.reach, opts.tol_x)
+        {
             return Ok(None);
         }
         let n = xn.len() - 1;
@@ -688,7 +719,8 @@ fn detect_inner(
         None => return Ok(()),
     };
     let (pk, pk1) = (&points[k], &points[k + 1]);
-    let st = Step { xk, v, h };
+    let reach = distance(xk, unknown(pk1));
+    let st = Step { xk, v, h, reach };
     let mut found: Vec<(f64, SpecialPoint)> = Vec::new();
     let n_tests = 3 + pk.codim2.len().min(pk1.codim2.len());
     for t in 0..n_tests {
@@ -880,7 +912,8 @@ fn detect_inner(
                 && let Some(x) = p
                     .hopf_from(&from, sitting, opts, cancel)
                     .map_err(classify)?
-                && let Some(s) = place_on(&st, &x, located.as_ref().map(|(_, pt, _)| pt))
+                && let Some(s) =
+                    place_on(&st, &x, located.as_ref().map(|(_, pt, _)| pt), opts.tol_x)
             {
                 found.push((s, special("H", k + 1, from)));
             }
@@ -960,8 +993,8 @@ fn detect_inner(
 const SAME_ZERO: f64 = 1e-6;
 
 /// Where on the step `x` lies, from 0 at its start to 1 at its end; `None` outside the step
-/// and for the point `other`.
-fn place_on(st: &Step, x: &[f64], other: Option<&Point>) -> Option<f64> {
+/// (`on_step`) and for the point `other`.
+fn place_on(st: &Step, x: &[f64], other: Option<&Point>, tol_x: f64) -> Option<f64> {
     let along: f64 = x
         .iter()
         .zip(st.xk.iter().zip(st.v))
@@ -974,7 +1007,7 @@ fn place_on(st: &Step, x: &[f64], other: Option<&Point>) -> Option<f64> {
             .zip(unknown(pt))
             .all(|(a, b)| (a - b).abs() <= near)
     });
-    (!same && (0.0..=1.0).contains(&s)).then_some(s)
+    (!same && (0.0..=1.0).contains(&s) && on_step(x, st.xk, st.v, st.reach, tol_x)).then_some(s)
 }
 
 /// Name of test slot `t` in a warning: `LP`, `BP`, `H`, or the problem's own codim-2 name.
@@ -2301,5 +2334,126 @@ mod rounding_end_tests {
                 found(&sp)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod off_step_tests {
+    use super::*;
+
+    /// Two unknowns and the equation x0 = 0, except near alpha = `window.0`, within
+    /// `window.1`, where the corrector reaches x0 = 100: another part of the curve on the
+    /// same hyperplanes. One codim-2 test "ZZ", with the value 1e-12 on the far part, which
+    /// reads as a zero.
+    struct Sheets {
+        window: (f64, f64),
+        pole: bool,
+    }
+    impl Problem for Sheets {
+        fn dim(&self) -> usize {
+            2
+        }
+        fn residual(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            let far = (x[1] - self.window.0).abs() < self.window.1;
+            out[0] = x[0] - if far { 100.0 } else { 0.0 };
+            Ok(())
+        }
+        fn jacobian(&mut self, _x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            out.copy_from_slice(&[1.0, 0.0]);
+            Ok(())
+        }
+        fn ep_tests(&self) -> bool {
+            false
+        }
+        fn codim2_labels(&self) -> &'static [&'static str] {
+            &["ZZ"]
+        }
+        fn codim2_tests(
+            &mut self,
+            x: &[f64],
+            _tangent: &[f64],
+            _eigs: &[(f64, f64)],
+        ) -> Result<Vec<f64>, EngineError> {
+            Ok(vec![if x[0] > 50.0 {
+                1e-12
+            } else if self.pole {
+                1.0 / (x[1] - 0.05)
+            } else {
+                (x[1] - 0.07).powi(3)
+            }])
+        }
+    }
+
+    /// The step of length 0.1 in alpha from alpha = 0.
+    fn run(mut p: Sheets) -> (Vec<String>, Vec<SpecialPoint>) {
+        let point = |alpha: f64, value: f64| Point {
+            u: vec![0.0],
+            alpha,
+            tangent: vec![0.0, 1.0],
+            eigenvalues: Vec::new(),
+            tests: [f64::NAN; 3],
+            codim2: vec![value],
+            h: 0.1,
+            newton_iters: 1,
+            mesh: Vec::new(),
+        };
+        let ends = if p.pole {
+            (-20.0, 20.0)
+        } else {
+            (-3.43e-4, 2.7e-5)
+        };
+        let (mut w, mut sp) = (Vec::new(), Vec::new());
+        detect_step(
+            &mut p,
+            &[0.0, 0.0],
+            &[0.0, 1.0],
+            0.1,
+            &[point(0.0, ends.0), point(0.1, ends.1)],
+            &Options::default(),
+            &AtomicBool::new(false),
+            &mut w,
+            &mut sp,
+        )
+        .unwrap();
+        (w, sp)
+    }
+
+    #[test]
+    fn a_trial_on_another_part_of_the_curve_is_no_zero() {
+        let (w, sp) = run(Sheets {
+            window: (0.05, 0.02),
+            pole: true,
+        });
+        assert!(sp.is_empty(), "{:?}", sp[0].point.u);
+        assert_eq!(w, ["could not locate ZZ between points 0 and 1"]);
+    }
+
+    #[test]
+    fn the_zero_is_still_found_after_a_trial_that_left_the_step() {
+        // The first trial, at alpha = 0.0927, reaches the far part.
+        let (w, sp) = run(Sheets {
+            window: (0.0927, 0.003),
+            pole: false,
+        });
+        assert_eq!(sp.len(), 1, "{w:?}");
+        assert_eq!(sp[0].point.u, [0.0]);
+        assert!(
+            (sp[0].point.alpha - 0.07).abs() < 1e-3,
+            "{}",
+            sp[0].point.alpha
+        );
+    }
+
+    #[test]
+    fn on_step_allows_the_reach_of_the_step_across_the_tangent() {
+        let (xk, v) = ([1.0, 2.0], [0.0, 1.0]);
+        assert!(on_step(&[1.0, 2.05], &xk, &v, 0.1, 1e-10));
+        assert!(on_step(&[1.1, 2.05], &xk, &v, 0.1, 1e-10));
+        assert!(!on_step(&[1.2, 2.05], &xk, &v, 0.1, 1e-10));
+        assert!(!on_step(&[-4.0, 2.05], &xk, &v, 0.1, 1e-10));
+        // The same in other units.
+        let big = [1e6, 2.05e6];
+        assert!(!on_step(&[1.2e6, 2.05e6], &[1e6, 2e6], &v, 1e5, 1e-10));
+        assert!(on_step(&big, &[1e6, 2e6], &v, 1e5, 1e-10));
     }
 }

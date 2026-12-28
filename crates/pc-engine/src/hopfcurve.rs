@@ -52,7 +52,7 @@ use crate::curve2::{
 };
 use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit, note_missing};
-use crate::locate::{POLE_TOL, detect_tests};
+use crate::locate::{POLE_TOL, detect_tests, distance, on_step};
 use crate::model::ModelEval;
 use crate::normal::{
     GH_NORMALIZATION, double_hopf_at, first_lyapunov_sized, note_zero_hopf, second_lyapunov_at,
@@ -378,11 +378,12 @@ fn about_gh_step(w: &str, j: usize, k: usize) -> bool {
         .is_some_and(|i| i >= j && i < k)
 }
 
-/// The point of the curve the part `s` of the step of length `h` from `from`, with its test
-/// values; `None` where the corrector or an evaluation fails.
+/// The point of the curve the part `s` of the step of length `h` from `from` to `to`, with its
+/// test values; `None` where the corrector or an evaluation fails, or the point does not lie
+/// on the step (`on_step`).
 fn point_on_step(
     p: &mut dyn Problem,
-    from: &Point,
+    (from, to): (&Point, &Point),
     (s, h): (f64, f64),
     opts: &Options,
     cancel: &AtomicBool,
@@ -396,6 +397,10 @@ fn point_on_step(
         Corrected::Stop(r @ StopReason::Error(EngineError::CallLimit(_))) => return Err(r),
         Corrected::Failed | Corrected::Stop(_) => return Ok(None),
     };
+    let reach = distance(&xk, to.u.iter().copied().chain([to.alpha]));
+    if !on_step(&x, &xk, v, reach, opts.tol_x) {
+        return Ok(None);
+    }
     let mut unused = Vec::new();
     let built = tangent_or_kernel(p, &x, v)
         .and_then(|(t, d)| tests_fn::evaluate(p, &x, &t, d, opts, &mut unused).map(|r| (t, r)));
@@ -461,7 +466,7 @@ fn gh_between(
             break;
         }
         let s = 0.5 * (a + b);
-        let Some(point) = point_on_step(p, from, (s, h), opts, cancel)? else {
+        let Some(point) = point_on_step(p, (from, &points[hi]), (s, h), opts, cancel)? else {
             break;
         };
         let l = point.codim2[gh];
@@ -545,18 +550,19 @@ pub(crate) type OnStep = Box<StepSign>;
 fn pole_shows(
     p: &mut dyn Problem,
     gh: usize,
-    (from, h): (&Point, f64),
+    (from, to): (&Point, &Point),
     zh: f64,
     r: &StepSign,
     opts: &Options,
     cancel: &AtomicBool,
 ) -> Result<bool, StopReason> {
     borders_of(p, from)?;
+    let h = to.h;
     for apart in [1e-6, 1e-5, 1e-4] {
-        let Some(a) = point_on_step(p, from, (zh - apart, h), opts, cancel)? else {
+        let Some(a) = point_on_step(p, (from, to), (zh - apart, h), opts, cancel)? else {
             break;
         };
-        let Some(b) = point_on_step(p, from, (zh + apart, h), opts, cancel)? else {
+        let Some(b) = point_on_step(p, (from, to), (zh + apart, h), opts, cancel)? else {
             break;
         };
         let (ra, rb) = (r(&a.codim2, &a.eigenvalues), r(&b.codim2, &b.eigenvalues));
@@ -615,7 +621,8 @@ pub(crate) fn gh_beside_pole(
         }
         let from = &branch.points[k];
         let h = branch.points[index].h;
-        match pole_shows(p, gh, (from, h), along(from, &zh) / h, &*r, opts, cancel) {
+        let ends_of_step = (from, &branch.points[index]);
+        match pole_shows(p, gh, ends_of_step, along(from, &zh) / h, &*r, opts, cancel) {
             Ok(true) => {}
             Ok(false) => continue,
             Err(stop) => return end_search(branch, stop),

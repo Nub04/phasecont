@@ -7,7 +7,7 @@
 
 use crate::branch::{Branch, Options, Point, SpecialPoint, StopReason};
 use crate::error::EngineError;
-use crate::locate::detect_tests;
+use crate::locate::{detect_tests, distance, on_step};
 use crate::lost::{self, Spectrum};
 use crate::problem::Problem;
 use crate::tests_fn;
@@ -30,7 +30,7 @@ pub(crate) fn classify(e: EngineError) -> StopReason {
 
 /// Inf-norm that propagates NaN: any NaN element gives NaN, so `norm_inf(v) <= tol` is
 /// false for a vector with a NaN in it.
-fn norm_inf(v: &[f64]) -> f64 {
+pub(crate) fn norm_inf(v: &[f64]) -> f64 {
     v.iter().fold(0.0, |m, x| {
         if m.is_nan() || x.is_nan() {
             f64::NAN
@@ -547,6 +547,10 @@ struct Landed {
 /// the best one is still accepted when `|g| <= opts.tol_x (1 + |bound|)` or `|g|` is at the
 /// rounding floor of the unknowns, and the caller warns. A
 /// corrector failure inside the landing returns `NewtonFailed`; it does not shrink `s`.
+///
+/// A trial that does not lie on the step to `x1` (`on_step`) is never the landed point, also
+/// where its alpha is on the bound, as a point of another part of the curve can be. It still
+/// narrows the bracket, since the search passes such a trial where the bound is at a pole.
 #[allow(clippy::too_many_arguments)]
 fn land_on_bound(
     p: &mut dyn Problem,
@@ -565,6 +569,7 @@ fn land_on_bound(
     let (mut b, mut fb) = (1.0, g(x1));
     let mut side = 0i8;
     let mut best: Option<Landed> = None;
+    let reach = distance(xk, x1.iter().copied());
     for _ in 0..opts.max_locate {
         let s = (a * fb - b * fa) / (fb - fa);
         let start: Vec<f64> = xk.iter().zip(v).map(|(x, t)| x + s * h * t).collect();
@@ -579,8 +584,9 @@ fn land_on_bound(
             Corrected::Stop(r) => return Err(r),
         };
         let fs = g(&x);
-        let hit = fs.abs() <= opts.tol_refine;
-        let better = best.as_ref().is_none_or(|l| fs.abs() < g(&l.x).abs());
+        let on = on_step(&x, xk, v, reach, opts.tol_x);
+        let hit = on && fs.abs() <= opts.tol_refine;
+        let better = on && best.as_ref().is_none_or(|l| fs.abs() < g(&l.x).abs());
         if better {
             best = Some(Landed { x, s, iters });
         }
@@ -618,15 +624,19 @@ fn land_on_bound(
             iters: opts.max_locate,
             residual: g(&l.x).abs(),
         })),
-        None => Err(StopReason::Error(EngineError::BadProblem(
+        None if opts.max_locate == 0 => Err(StopReason::Error(EngineError::BadProblem(
             "max_locate is zero".into(),
         ))),
+        None => Err(StopReason::Error(EngineError::NewtonFailed {
+            iters: opts.max_locate,
+            residual: f64::NAN,
+        })),
     }
 }
 
 /// How far the corrected point `x1` is from the predictor `x + h v`. It is orthogonal to
 /// the unit tangent `v`, since the corrector keeps `vᵀ(x1 - x) = h`.
-fn off_predictor(x: &[f64], v: &[f64], h: f64, x1: &[f64]) -> f64 {
+pub(crate) fn off_predictor(x: &[f64], v: &[f64], h: f64, x1: &[f64]) -> f64 {
     x1.iter()
         .zip(x.iter().zip(v))
         .map(|(x1, (x, v))| {
