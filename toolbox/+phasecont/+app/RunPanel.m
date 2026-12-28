@@ -2645,11 +2645,23 @@ classdef RunPanel < handle
                 du = reach.U - br.U(i, :).';
                 way = du(find(abs(du) > 1e-8 * max(1, max(abs(reach.U))), 1));
             end
+            extra = {};
+            held = obj.Pressing.Held;
+            if ~isempty(held) && n > 2 && br.Alpha(n - 2) ~= br.Alpha(n - 1)
+                % The switch ran again with a longer step, so its rows at the
+                % branch point are small beside the range. A way back from
+                % those rows can turn onto the branch it came from. It starts
+                % one row before the far end, takes the same step and runs
+                % the rows again.
+                i = n - 1;
+                way = br.Alpha(i - 1) - br.Alpha(i);
+                extra = {"Hmax", str2double(sprintf("%.2g", held.Hmax))};
+            end
             % Of two rows the second is the far end, which can lie on a bound.
             if n < 3 || isempty(way)
                 return
             end
-            call = obj.pointCall(br, obj.Pressing.Prior, i, {"Direction", sign(way)});
+            call = obj.pointCall(br, obj.Pressing.Prior, i, [{"Direction", sign(way)}, extra]);
             obj.Pressing.Back = struct("Kind", "back", "Note", obj.Pressing.Note, ...
                 "Point", [], "Call", {call}, "Reach", []);
         end

@@ -181,7 +181,7 @@ classdef StudioDiagramLeftTest < matlab.unittest.TestCase
         end
 
         function aSwitchInSmallUnitsOfTheParameterIsFollowed(testCase)
-            for unit = [1e9 1e6]
+            for unit = [1e9 1e6 1e-6]
                 st = testCase.open(sprintf("par r=%g\nx'=r*%g*x-x^3\ninit x=0.3\ndone\n", -1/unit, unit));
                 testCase.range(st, -2/unit, 1/unit);
                 testCase.press(st);
@@ -194,7 +194,7 @@ classdef StudioDiagramLeftTest < matlab.unittest.TestCase
             end
         end
 
-        function aSwitchWithSmallStatesIsDrawn(testCase)
+        function aSwitchWithSmallStatesDrawsOneSideAndWarns(testCase)
             st = testCase.open("par r=-1" + newline + "x'=r*x-x^3*1e18" + newline ...
                 + "init x=3e-10" + newline + "@ xlo=-2e-9,xhi=2e-9" + newline + "done" + newline);
             testCase.range(st, -2, 1);
@@ -204,10 +204,11 @@ classdef StudioDiagramLeftTest < matlab.unittest.TestCase
             % states, so its warning stands and the other side is not found.
             br = testCase.switched(st);
             testCase.verifyEqual(br{1}.U(end, 1), 1e-9, RelTol = 1e-6);
+            testCase.verifySubstring(st.Status, "Hmin");
             testCase.verifyTrue(all(cellfun(@(b) size(b.U, 1) > 1, st.Runner.Branches)), st.Status);
         end
 
-        function aSwitchWithLargeStatesReachesTheEndOfTheRange(testCase)
+        function aSwitchWithLargeStatesIsDrawnOnBothSides(testCase)
             st = testCase.open("par r=-1" + newline + "x'=r*x-x^3*1e-12" + newline ...
                 + "init x=3e5" + newline + "@ xlo=-2e6,xhi=2e6" + newline + "done" + newline);
             testCase.range(st, -2, 1);
@@ -216,6 +217,9 @@ classdef StudioDiagramLeftTest < matlab.unittest.TestCase
             br = testCase.switched(st);
             testCase.verifyEqual(br{1}.Alpha(end), 1, AbsTol = 1e-6);
             testCase.verifyEqual(br{1}.U(end, 1), 1e6, RelTol = 1e-6);
+            % The way back goes through the branch point to the other side.
+            low = cellfun(@(b) min(b.U(:, 1)), br);
+            testCase.verifyEqual(min(low), -1e6, RelTol = 1e-6);
         end
 
         function tallCyclesDoNotFlattenTheDiagram(testCase)
