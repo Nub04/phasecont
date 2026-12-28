@@ -556,6 +556,16 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             testCase.verifyFalse(phasecont.app.Studio.holdsTypedText([]));
         end
 
+        % ---- the XPPAUT page ----
+
+        function theXppautPageNamesThePanelsOfAWideWindow(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            page = string(fileread(fullfile(root, "docs", "xppaut.md")));
+            page = regexprep(page, "\s+", " ");
+            testCase.verifySubstring(page, "In a wide window there is no such tab: the " ...
+                + "**Diagram**, **Run** and **Ensemble** panels stand beside the plane.");
+        end
+
     end
 
     methods

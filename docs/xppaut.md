@@ -73,7 +73,9 @@ toolbar button **Open** opens a saved session or a model file.
 ## AUTO
 
 AUTO's window is the **Diagram and runs** tab. The **Diagram** panel has the
-picture; the **Run** tab under it starts a run.
+picture; the **Run** tab under it starts a run. In a wide window there is no
+such tab: the **Diagram**, **Run** and **Ensemble** panels stand beside the
+plane.
 
 | XPPAUT, AUTO | In PhaseCont |
 |---|---|
