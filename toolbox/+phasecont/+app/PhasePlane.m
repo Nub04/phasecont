@@ -438,6 +438,8 @@ classdef PhasePlane < handle
         ManifoldRuns (1,:) cell = cell(1, 0)
         % Saddles that a held slider lost, said when the knob is let go.
         LostSaddles (1,1) double = 0
+        % Of those, the ones that are still listed and are no saddle any more.
+        TurnedSaddles (1,:) string = strings(1, 0)
         % The parameter values the held curves were made with.
         HeldAt (1,1) string = ""
         % The runs drawn so far and the place of each in the color order of
@@ -7258,9 +7260,19 @@ classdef PhasePlane < handle
                 end
                 if at > 0
                     j = app.samePoint(old, at, app.AutoEquilibria);
-                    if j > 0 && now(j) == names(at) && app.noManifolds(app.AutoEquilibria(j)) == ""
-                        app.Saddles(:, k) = app.AutoEquilibria(j).U(:);
-                        keep(k) = true;
+                    if j > 0 && now(j) == names(at)
+                        q = app.AutoEquilibria(j);
+                        if app.noManifolds(q) == ""
+                            app.Saddles(:, k) = q.U(:);
+                            keep(k) = true;
+                        else
+                            % Still listed: say what it is now.
+                            c = classifyOrEmpty(q);
+                            if ~isempty(c) && (~c.Hyperbolic || c.NStable == 0 || c.NUnstable == 0)
+                                app.TurnedSaddles(end+1) = names(at) ...
+                                    + " is no longer a saddle (now: " + app.autoLabelOf(q) + ").";
+                            end
+                        end
                     end
                 end
                 lost = lost + ~keep(k);
@@ -7289,11 +7301,19 @@ classdef PhasePlane < handle
             if made > 0
                 text = " The manifolds were drawn again at the new saddle.";
             end
+            turned = app.TurnedSaddles;
+            app.TurnedSaddles = strings(1, 0);
             if lost > 0
-                text = text + " Some manifolds were removed: their saddle is not in the new list.";
+                lead = " Some manifolds were removed: ";
                 if made == 0
-                    text = " The manifolds were removed: their saddle is not in the new list.";
+                    lead = " The manifolds were removed: ";
+                    text = "";
                 end
+                why = turned;
+                if lost > numel(turned)
+                    why = ["their saddle is not in the new list.", why];
+                end
+                text = text + lead + strjoin(why, " ");
             end
             if text ~= ""
                 app.setStatus(app.Status + text);
@@ -10596,6 +10616,7 @@ classdef PhasePlane < handle
             app.ManifoldRuns = cell(1, 0);
             app.Saddles = zeros(numel(app.Model.Variables), 0);
             app.LostSaddles = 0;
+            app.TurnedSaddles = strings(1, 0);
         end
 
         function list = continuable(app)

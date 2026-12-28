@@ -89,6 +89,33 @@ classdef StudioHandLastPlaneTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        % ---- a saddle that turns into a node ----
+
+        function aSaddleThatTurnedIntoANodeIsSaid(testCase)
+            [~, p] = testCase.open(testCase.Turns);
+            testCase.pickAt(p, [0; 0]);
+            p.drawManifolds();
+            testCase.assertNotEmpty(findobj(p.Axes, "Tag", "pc-manifold"), p.Status);
+            p.editParameter("b", -0.5);
+            testCase.verifyEmpty(findobj(p.Axes, "Tag", "pc-manifold"));
+            testCase.verifySubstring(p.Status, "The manifolds were removed: P1 is no longer " ...
+                + "a saddle (now: stable node).");
+            testCase.verifyFalse(contains(p.Status, "not in the new list"), p.Status);
+            % The next change says nothing of it.
+            p.editParameter("b", -0.7);
+            testCase.verifyFalse(contains(p.Status, "saddle ("), p.Status);
+        end
+
+        function aSaddleThatTurnedWhileASliderIsHeldIsSaid(testCase)
+            [~, p] = testCase.open(testCase.Turns);
+            testCase.pickAt(p, [0; 0]);
+            p.drawManifolds();
+            p.dragParameter("b", -0.5, false);
+            p.dragParameter("b", -0.5, true);
+            testCase.verifySubstring(p.Status, "P1 is no longer a saddle (now: stable node).");
+            testCase.verifyFalse(contains(p.Status, "not in the new list"), p.Status);
+        end
+
         % ---- Start with no seed on a cobweb ----
 
         function aWindowCobwebDoesNotSayThatItHasNoList(testCase)
