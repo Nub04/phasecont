@@ -240,5 +240,13 @@ classdef StudioDiagramLeftTest < matlab.unittest.TestCase
             ax.ButtonDownFcn(ax, struct("IntersectionPoint", [0 0 0]));
             testCase.verifyGreaterThan(ax.YLim(2), 0.9 * top);
         end
+
+        function theSpecNamesTheLineStylesOfTheKey(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            lines = readlines(fullfile(root, "docs", "SPEC.md"));
+            said = lines(startsWith(lines, "- Diagram. The finished branches"));
+            testCase.assertNumElements(said, 1);
+            testCase.verifySubstring(said, "drawn with solid stable and dashed not stable runs");
+        end
     end
 end
