@@ -102,19 +102,33 @@ impl CollocationBasis {
         }
     }
 
-    /// L_j'(z) for j = 0..=m into `out`.
+    /// L_j'(z) for j = 0..=m into `out`: the sum over l != j of the product of z - s_k
+    /// over every k other than j and l, times the denominator of L_j.
     pub fn derivatives(&self, z: f64, out: &mut [f64]) {
         let m = self.m;
-        for (j, o) in out.iter_mut().enumerate().take(m + 1) {
+        // `NCOL_RANGE` ends at 7, so there are at most 8 base points.
+        let mut d = [0.0; 8];
+        for (d, &b) in d.iter_mut().zip(&self.base) {
+            *d = z - b;
+        }
+        let d = &d[..=m];
+        for (j, (o, &denom)) in out.iter_mut().zip(&self.denom).enumerate().take(m + 1) {
             let mut s = 0.0;
-            for l in (0..=m).filter(|&l| l != j) {
-                let p: f64 = (0..=m)
-                    .filter(|&k| k != j && k != l)
-                    .map(|k| z - self.base[k])
-                    .product();
+            for l in 0..=m {
+                if l == j {
+                    continue;
+                }
+                let (a, b) = if l < j { (l, j) } else { (j, l) };
+                // The factors in ascending order of k, without those at a and b.
+                let mut p = 1.0;
+                for part in [&d[..a], &d[a + 1..b], &d[b + 1..]] {
+                    for &v in part {
+                        p *= v;
+                    }
+                }
                 s += p;
             }
-            *o = s * self.denom[j];
+            *o = s * denom;
         }
     }
 
@@ -175,4 +189,58 @@ fn gauss_legendre(m: usize) -> (Vec<f64>, Vec<f64>) {
         w[m - 1 - i] = wi;
     }
     (z, w)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [`CollocationBasis::derivatives`] as it was written with iterator filters.
+    fn filtered(basis: &CollocationBasis, z: f64, out: &mut [f64]) {
+        let m = basis.m;
+        for (j, o) in out.iter_mut().enumerate().take(m + 1) {
+            let mut s = 0.0;
+            for l in (0..=m).filter(|&l| l != j) {
+                let p: f64 = (0..=m)
+                    .filter(|&k| k != j && k != l)
+                    .map(|k| z - basis.base[k])
+                    .product();
+                s += p;
+            }
+            *o = s * basis.denom[j];
+        }
+    }
+
+    #[test]
+    fn derivatives_keep_every_bit() {
+        for m in NCOL_RANGE {
+            let basis = CollocationBasis::new(m).unwrap();
+            let mut points = vec![
+                0.0,
+                -0.0,
+                1.0,
+                -1.0,
+                0.5,
+                1e-320,
+                1e300,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NAN,
+            ];
+            // The base points, where factors are zero, their neighbours and points between.
+            for &b in basis.base() {
+                points.extend([b, b.next_up(), b.next_down()]);
+            }
+            points.extend((0..2000).map(|k| f64::from(k) / 1999.0));
+            points.extend(basis.nodes());
+            let (mut a, mut b) = (vec![7.0; m + 2], vec![7.0; m + 2]);
+            for z in points {
+                basis.derivatives(z, &mut a);
+                filtered(&basis, z, &mut b);
+                for (j, (x, y)) in a.iter().zip(&b).enumerate() {
+                    assert_eq!(x.to_bits(), y.to_bits(), "m={m} z={z:e} j={j}: {x} {y}");
+                }
+            }
+        }
+    }
 }

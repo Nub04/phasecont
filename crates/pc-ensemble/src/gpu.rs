@@ -141,13 +141,70 @@ pub fn drive_from(
     cancel: &AtomicBool,
     mut launch: impl FnMut(u64, &mut Vec<u32>) -> Result<Duration, EnsembleError>,
 ) -> Result<(), EnsembleError> {
+    launches(first, ctl, members, cancel, 0, |steps, _, words| {
+        launch(steps, words)
+    })
+}
+
+/// Most launches in a row that [`drive_fixed`] leaves unread.
+pub const MAX_UNREAD: u32 = 7;
+
+/// The step attempts each member needs before any member can end `Ok` or at its step limit,
+/// or 0 when the host cannot tell. A member of RK4 or of a map takes one attempt per accepted
+/// step, and `segm` holds the steps of every segment. DP5 chooses its steps on the device.
+pub fn earliest_end(integrator: Integrator, segm: &[u64], max_steps: u32) -> u64 {
+    match integrator {
+        Integrator::Rk4 | Integrator::Iter => segm
+            .iter()
+            .fold(0u64, |sum, &m| sum.saturating_add(m))
+            .min(u64::from(max_steps)),
+        Integrator::Dp5 => 0,
+    }
+}
+
+/// [`drive`] for a run in which no member can end `Ok` or at its step limit before `end` step
+/// attempts (see [`earliest_end`]). `launch(steps, read, words)` waits for its launch either
+/// way, and overwrites `words` only when `read` is true.
+///
+/// A launch is read once the steps asked for reach `end`, and at the latest after
+/// [`MAX_UNREAD`] unread ones, so that a run whose members all diverged ends soon and a
+/// kernel that does not advance is still reported. The cancel flag is read before every
+/// launch, as in [`drive`].
+pub fn drive_fixed(
+    ctl: &mut Vec<u32>,
+    members: usize,
+    cancel: &AtomicBool,
+    end: u64,
+    launch: impl FnMut(u64, bool, &mut Vec<u32>) -> Result<Duration, EnsembleError>,
+) -> Result<(), EnsembleError> {
+    launches(FIRST_STEPS, ctl, members, cancel, end, launch)
+}
+
+fn launches(
+    first: u64,
+    ctl: &mut Vec<u32>,
+    members: usize,
+    cancel: &AtomicBool,
+    end: u64,
+    mut launch: impl FnMut(u64, bool, &mut Vec<u32>) -> Result<Duration, EnsembleError>,
+) -> Result<(), EnsembleError> {
     let mut steps = first.max(1);
+    let mut asked = 0u64;
+    let mut unread = 0;
     let mut now = vec![0u32; ctl.len()];
     loop {
         if cancel.load(Ordering::Relaxed) {
             return Err(EnsembleError::Cancelled);
         }
-        let took = launch(steps, &mut now)?;
+        asked = asked.saturating_add(steps);
+        let read = asked >= end || unread == MAX_UNREAD;
+        let took = launch(steps, read, &mut now)?;
+        steps = next_steps(steps, took);
+        if !read {
+            unread += 1;
+            continue;
+        }
+        unread = 0;
         if now.len() != ctl.len() {
             return Err(EnsembleError::GpuLaunch(format!(
                 "the kernel returned {} control words, expected {}",
@@ -155,7 +212,7 @@ pub fn drive_from(
                 ctl.len()
             )));
         }
-        // `ctl` now holds the latest words and `now` the ones before the launch.
+        // `ctl` now holds the latest words and `now` the ones read before.
         std::mem::swap(ctl, &mut now);
         if ctl_done(ctl, members) {
             return Ok(());
@@ -165,7 +222,6 @@ pub fn drive_from(
                 "no member advanced in a launch of the kernel".into(),
             ));
         }
-        steps = next_steps(steps, took);
     }
 }
 
@@ -377,6 +433,178 @@ mod tests {
             c[m * CTL + 2] = count;
         }
         c
+    }
+
+    /// A kernel with fixed steps: member `m` leaves the bounds at attempt `dies[m]` and ends
+    /// `Ok` after `total` accepted steps.
+    struct Fixed {
+        dies: Vec<u64>,
+        total: u64,
+        state: Vec<u32>,
+    }
+
+    impl Fixed {
+        fn new(dies: &[u64], total: u64) -> Self {
+            Fixed {
+                dies: dies.to_vec(),
+                total,
+                state: words(dies.len(), Status::Running, 0),
+            }
+        }
+
+        fn launch(&mut self, steps: u64) {
+            let running = u32::from(Status::Running.code());
+            for (c, &dies) in self.state.chunks_mut(CTL).zip(&self.dies) {
+                let mut budget = steps;
+                while c[0] == running && budget > 0 {
+                    budget -= 1;
+                    if u64::from(c[2]) + 1 == dies {
+                        c[0] = u32::from(Status::Bounds.code());
+                    } else {
+                        c[2] += 1;
+                        if u64::from(c[2]) == self.total {
+                            c[0] = u32::from(Status::Ok.code());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Runs `kernel` with `drive_fixed` and returns the words and which launches were read.
+    fn run_fixed(kernel: &mut Fixed, end: u64, took: Duration) -> (Vec<u32>, Vec<bool>) {
+        let members = kernel.dies.len();
+        let mut ctl = words(members, Status::Running, 0);
+        let mut reads = Vec::new();
+        drive_fixed(
+            &mut ctl,
+            members,
+            &AtomicBool::new(false),
+            end,
+            |s, read, now| {
+                reads.push(read);
+                kernel.launch(s);
+                if read {
+                    now.copy_from_slice(&kernel.state);
+                }
+                Ok(took)
+            },
+        )
+        .unwrap();
+        (ctl, reads)
+    }
+
+    #[test]
+    fn a_fixed_step_run_reads_nothing_before_its_end() {
+        // Launches of 16, 32, 64, 128, 256 and 512 attempts: the sixth is the first that
+        // reaches step 1000.
+        let (_, reads) = run_fixed(&mut Fixed::new(&[0, 0], 1000), 1000, TARGET / 2);
+        assert_eq!(reads, [false, false, false, false, false, true]);
+        // A run that one launch can finish reads that launch, also when it ends there
+        // exactly.
+        for total in [1, FIRST_STEPS - 1, FIRST_STEPS] {
+            let (_, reads) = run_fixed(&mut Fixed::new(&[0], total), total, TARGET);
+            assert_eq!(reads, [true], "{total}");
+        }
+        let (_, reads) = run_fixed(&mut Fixed::new(&[0], FIRST_STEPS + 1), 17, TARGET);
+        assert_eq!(reads, [false, true]);
+    }
+
+    #[test]
+    fn at_least_every_eighth_launch_is_read() {
+        // Launches of 16 attempts, and members that all leave the bounds in the first: the
+        // eighth launch is read and ends the run.
+        let (ctl, reads) = run_fixed(&mut Fixed::new(&[3, 1], u64::MAX), u64::MAX, TARGET);
+        assert_eq!(reads.len(), MAX_UNREAD as usize + 1);
+        assert_eq!(reads.iter().filter(|&&r| r).count(), 1);
+        assert!(ctl_done(&ctl, 2));
+        // One member goes on: every eighth launch is read until the end comes near.
+        let (_, reads) = run_fixed(&mut Fixed::new(&[3, 0], 400), 400, TARGET);
+        let at: Vec<usize> = (0..reads.len()).filter(|&i| reads[i]).collect();
+        assert_eq!(at, [7, 15, 23, 24]);
+    }
+
+    #[test]
+    fn reading_fewer_launches_gives_the_words_of_reading_each_one() {
+        for total in [1, 2, 15, 16, 17, 100, 1000, 4097] {
+            for dies in [
+                &[0u64][..],
+                &[1],
+                &[0, 1, 16, 17],
+                &[total, total + 1, 0],
+                &[5, 5, 5],
+            ] {
+                for took in [Duration::ZERO, TARGET / 2, TARGET, TARGET * 100] {
+                    let mut each = Fixed::new(dies, total);
+                    let mut ctl = words(dies.len(), Status::Running, 0);
+                    drive(&mut ctl, dies.len(), &AtomicBool::new(false), |s, now| {
+                        each.launch(s);
+                        now.copy_from_slice(&each.state);
+                        Ok(took)
+                    })
+                    .unwrap();
+                    let (fewer, _) = run_fixed(&mut Fixed::new(dies, total), total, took);
+                    assert_eq!(fewer, ctl, "total {total}, dies {dies:?}, {took:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unread_launches_keep_cancel_errors_and_the_progress_check() {
+        // Cancel is read before every launch, read or not.
+        let cancel = AtomicBool::new(false);
+        let mut ctl = words(1, Status::Running, 0);
+        let mut launches = 0;
+        let e = drive_fixed(&mut ctl, 1, &cancel, u64::MAX, |_, read, _| {
+            assert!(!read);
+            launches += 1;
+            if launches == 3 {
+                cancel.store(true, Ordering::Relaxed);
+            }
+            Ok(TARGET)
+        });
+        assert!(matches!(e, Err(EnsembleError::Cancelled)));
+        assert_eq!(launches, 3);
+        // A failed unread launch ends the run.
+        cancel.store(false, Ordering::Relaxed);
+        launches = 0;
+        let e = drive_fixed(&mut ctl, 1, &cancel, u64::MAX, |_, _, _| {
+            launches += 1;
+            if launches == 2 {
+                return Err(EnsembleError::GpuLaunch("lost".into()));
+            }
+            Ok(TARGET)
+        });
+        assert!(matches!(e, Err(EnsembleError::GpuLaunch(m)) if m == "lost"));
+        assert_eq!(launches, 2);
+        // A kernel that changes nothing is reported at the first read.
+        launches = 0;
+        let e = drive_fixed(&mut ctl, 1, &cancel, u64::MAX, |_, read, now| {
+            launches += 1;
+            if read {
+                now.copy_from_slice(&words(1, Status::Running, 0));
+            }
+            Ok(TARGET)
+        });
+        assert!(matches!(e, Err(EnsembleError::GpuLaunch(m)) if m.contains("no member advanced")));
+        assert_eq!(launches, MAX_UNREAD + 1);
+    }
+
+    #[test]
+    fn only_fixed_step_methods_have_an_earliest_end() {
+        for m in [Integrator::Rk4, Integrator::Iter] {
+            assert_eq!(earliest_end(m, &[10, 20, 5], 1000), 35);
+            assert_eq!(earliest_end(m, &[10, 20, 5], 12), 12);
+            assert_eq!(earliest_end(m, &[10], 0), 0);
+            assert_eq!(earliest_end(m, &[], 1000), 0);
+            assert_eq!(
+                earliest_end(m, &[u64::MAX, 2], u32::MAX),
+                u64::from(u32::MAX)
+            );
+        }
+        assert_eq!(earliest_end(Integrator::Dp5, &[0, 0], 1000), 0);
+        assert_eq!(earliest_end(Integrator::Dp5, &[7], 1000), 0);
     }
 
     #[test]

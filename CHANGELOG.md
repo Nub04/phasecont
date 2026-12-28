@@ -47,11 +47,15 @@
 - An unknown option of `phasecont.continuation` raises `phasecont:model:badOption` instead of MATLAB's own error, and `continuation(m, eq, "b")` says to write `Free="b"`.
 - `pc-cli`, the language server, the C interface and saved sessions report version 1.1.1.
 - Curves of folds and of Hopf points in two parameters compute 10 to 20 percent faster on two test models, with the same results bit for bit.
-- Delay cycle branches compute about 5 percent faster on two test models, with the same results bit for bit.
 - Equilibrium and fixed point branches of models with up to 64 variables compute 5 to 7 percent faster on three test models, with the same results bit for bit.
 - Models with many variables and no `abs`, `lgamma`, step or Bessel function give their first point sooner (a test model with 80 variables after 46 ms instead of 85 ms), with the same results bit for bit.
 - The fallback evaluator (`Evaluator = "fallback"`) runs more than twice as fast, with the same results bit for bit.
 - Equilibrium branches of large models with many Hopf points compute about 10 percent faster, with the same results bit for bit.
+- Branches of limit cycles, curves of their bifurcations and curves of homoclinic orbits compute 6 to 31 percent faster on eight test runs, with the same results bit for bit. Curves of fold, period-doubling and torus points of cycles also keep the solvers of their coefficients from point to point.
+- Branches of periodic orbits of delay equations compute about 5 to 10 percent faster on the test models, with the same results bit for bit.
+- Branches of delay equilibria with many states or many history points solve the roots of their points on several threads and finish about 10 percent sooner on two rings of delay equations. They use more memory (37 MB instead of 14 MB for a ring of 20 states).
+- Short GPU ensembles on CUDA with a fixed step, and of maps, copy less back from the device and finish sooner.
+- `pc-cli ensemble` compiles the model of a large run on the CPU, as the MATLAB functions do. A run of 20,000 van der Pol members takes 87 ms instead of 176 ms.
 
 Results that can differ from 1.1.0, and why the new ones are right:
 

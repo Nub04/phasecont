@@ -190,9 +190,17 @@ pub fn ensemble(file: &Path, job_path: &Path) -> ExitCode {
         max_steps: spec.head.max_steps,
         precision: spec.head.precision,
         math: spec.head.math,
-        // A one-shot run does not repay a compile; the tape gives the same bits.
         native: None,
         stack: spec.head.stack,
+    };
+    // A large CPU run repays a compile. The compiled code gives the bits of the tape, which
+    // runs the other jobs and the models that pc-jit refuses. It lives until the run returns.
+    let compiled = (device.backend == Backend::Cpu && repays_a_compile(&job))
+        .then(|| bench_native(&ir, job.precision))
+        .flatten();
+    let job = Job {
+        native: compiled.as_ref().map(|c| c.1),
+        ..job
     };
     match run_on(&device, &job, &AtomicBool::new(false)) {
         Ok(result) => out(&to_text(&result_json(&result)), 0),
@@ -202,6 +210,37 @@ pub fn ensemble(file: &Path, job_path: &Path) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// Member steps from which a CPU run compiles the right-hand side of its model. Timed on van
+/// der Pol with 14 threads: with fewer steps a compile gains nothing there. A model with many
+/// states repays it sooner, so the number is on the safe side.
+const COMPILE_FROM_STEPS: u64 = 1 << 17;
+
+/// Most DAG nodes of a model a CPU run compiles. The compile time grows faster than the model
+/// (timed on Lorenz-96: 10 ms with 400 states, 0.14 s with 2000, 3.6 s with 8000), so a larger
+/// model keeps the tape, also where a very long run would repay the compile.
+const COMPILE_NODES_MOST: usize = 1 << 13;
+
+/// True when the run is long enough and the model small enough for a compile to pay.
+fn repays_a_compile(job: &Job) -> bool {
+    job.model.dag.len() <= COMPILE_NODES_MOST && member_steps(job) >= COMPILE_FROM_STEPS
+}
+
+/// About how many steps a run takes: the members times the steps of each, taken from the span
+/// for rk4 and for a map. dp5 chooses its steps during the run and counts 100, or more when
+/// `hmax` asks for more.
+fn member_steps(job: &Job) -> u64 {
+    let span = job.t1 - job.t0;
+    let steps = match job.method {
+        Method::Rk4 { dt } => span / dt,
+        Method::Iter => span,
+        Method::Dp5 { hmax, .. } => (span / hmax).max(100.0),
+    };
+    // The cast takes a value past the range to its end and NaN to 0.
+    (steps.ceil() as u64)
+        .min(u64::from(job.max_steps))
+        .saturating_mul(job.members as u64)
 }
 
 fn result_json(r: &EnsembleResult) -> Value {
@@ -597,6 +636,7 @@ pub fn bench(sizes: &[usize], names: &[String]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pc_ensemble::StackLayout;
 
     #[test]
     fn the_size_that_does_not_fit_is_never_written_as_zero() {
@@ -609,5 +649,53 @@ mod tests {
             let why = no_room(&bench_case(name), members);
             assert!(why.contains(&format!("alone need {size};")), "{why}");
         }
+    }
+
+    #[test]
+    fn a_long_run_of_a_model_that_is_not_too_large_is_compiled() {
+        let small = lower_text("vdp.ode", VDP_MODEL);
+        let large = lower_text("l96.ode", &l96_text(2000));
+        assert!(small.dag.len() < COMPILE_NODES_MOST && large.dag.len() > COMPILE_NODES_MOST);
+        let job = |model, members, t1, method, max_steps| Job {
+            model,
+            members,
+            x0: &[],
+            params: Params::Shared(&[]),
+            t0: 0.0,
+            t1,
+            output: Output::Final,
+            method,
+            bounds: f64::INFINITY,
+            max_steps,
+            precision: Precision::Double,
+            math: Math::Exact,
+            native: None,
+            stack: StackLayout::Auto,
+        };
+        let rk4 = Method::Rk4 { dt: 0.5 };
+        let dp5 = |hmax| Method::Dp5 {
+            rtol: 1e-6,
+            atol: 1e-9,
+            hmax,
+        };
+        for (members, t1, method, max_steps, want) in [
+            (10, 100.0, rk4, u32::MAX, 2000),
+            (10, 100.25, rk4, u32::MAX, 2010),
+            (10, 100.0, rk4, 7, 70),
+            (3, 100.0, Method::Iter, u32::MAX, 300),
+            (3, 100.0, dp5(f64::INFINITY), u32::MAX, 300),
+            (3, 1000.0, dp5(0.5), u32::MAX, 6000),
+            (3, f64::NAN, rk4, u32::MAX, 0),
+            (usize::MAX, f64::INFINITY, rk4, u32::MAX, u64::MAX),
+        ] {
+            let j = job(&small, members, t1, method, max_steps);
+            assert_eq!(member_steps(&j), want, "{members} {t1} {method:?}");
+        }
+        let edge = |model, steps: u64| {
+            repays_a_compile(&job(model, 1, steps as f64, Method::Iter, u32::MAX))
+        };
+        assert!(!edge(&small, COMPILE_FROM_STEPS - 1));
+        assert!(edge(&small, COMPILE_FROM_STEPS));
+        assert!(!edge(&large, COMPILE_FROM_STEPS * 1000));
     }
 }

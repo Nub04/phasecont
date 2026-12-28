@@ -50,7 +50,7 @@ use crate::abi::ctl_done;
 use crate::abi::{Packed, integrator_of, try_pack_in};
 use crate::batch::{largest_batch, members_per_batch, run_batched};
 use crate::device::{Backend, BackendState, DeviceInfo};
-use crate::gpu::{GLOBAL_SCRATCH_FROM, drive, drive_from, guard, kernel_err};
+use crate::gpu::{GLOBAL_SCRATCH_FROM, drive_fixed, drive_from, earliest_end, guard, kernel_err};
 use crate::job::{
     EnsembleError, EnsembleResult, Job, Label, Math, Params, Precision, StackLayout, StackRan,
     validate,
@@ -1481,7 +1481,7 @@ fn session(
                 }
             },
         };
-        let shape = (layout, stack_len, job.precision);
+        let shape = (layout, stack_len, job.precision, integrator_of(job.method));
         let mut label = label.clone();
         let (packed, ran) = match job.precision {
             Precision::Single => {
@@ -1508,9 +1508,9 @@ fn session(
     }
 }
 
-/// The scratch layout, the stack reals of one member and the precision of one launch
-/// sequence.
-type Shape = (Layout, usize, Precision);
+/// The scratch layout, the stack reals of one member, the precision and the method of one
+/// launch sequence.
+type Shape = (Layout, usize, Precision, Integrator);
 
 /// The kernels of one batch.
 enum Kernels<'a> {
@@ -1548,7 +1548,7 @@ fn launch_all<T: Real + DeviceRepr + ValidAsZeroBits>(
     ctx: &Arc<CudaContext>,
     kernels: Kernels,
     mut packed: Packed<T>,
-    (layout, stack_len, precision): Shape,
+    (layout, stack_len, precision, integrator): Shape,
     cancel: &AtomicBool,
     device: &DeviceInfo,
 ) -> Result<(Packed<T>, StackRan), EnsembleError> {
@@ -1634,7 +1634,7 @@ fn launch_all<T: Real + DeviceRepr + ValidAsZeroBits>(
     let mut go = |kernel: &Kernel,
                   steps: u64,
                   dep: Option<&mut Vec<u32>>,
-                  ctl: &mut Vec<u32>|
+                  ctl: Option<&mut Vec<u32>>|
      -> Result<Duration, EnsembleError> {
         let started = Instant::now();
         #[cfg(feature = "fault-injection")]
@@ -1673,6 +1673,10 @@ fn launch_all<T: Real + DeviceRepr + ValidAsZeroBits>(
         stream.synchronize().map_err(drv("synchronize"))?;
         let took = started.elapsed();
         kernel.add(took);
+        // No words to read: the launch cannot have finished the run.
+        let Some(ctl) = ctl else {
+            return Ok(took);
+        };
         stream
             .memcpy_dtoh(&ctl_d, ctl)
             .map_err(drv("copy ctl to host"))?;
@@ -1692,8 +1696,9 @@ fn launch_all<T: Real + DeviceRepr + ValidAsZeroBits>(
     let m = members as usize;
     let ran = match kernels {
         Kernels::Fixed(function, ran) => {
-            drive(&mut packed.ctl, m, cancel, |steps, ctl| {
-                go(&function, steps, None, ctl)
+            let end = earliest_end(integrator, &packed.segm, packed.max_steps);
+            drive_fixed(&mut packed.ctl, m, cancel, end, |steps, read, ctl| {
+                go(&function, steps, None, read.then_some(ctl))
             })?;
             ran
         }
@@ -1717,7 +1722,7 @@ fn launch_all<T: Real + DeviceRepr + ValidAsZeroBits>(
             drive_from(1, &mut packed.ctl, m, cancel, |steps, ctl| {
                 if switched {
                     let f = member_fn.as_ref().expect("compiled at the switch");
-                    return go(f, steps, None, ctl);
+                    return go(f, steps, None, Some(ctl));
                 }
                 if want_time
                     && !timed
@@ -1743,18 +1748,18 @@ fn launch_all<T: Real + DeviceRepr + ValidAsZeroBits>(
                         // Member, warp, member: the mean of the two member launches meets
                         // the warp launch at the same point of a cost that drifts in time,
                         // and warp, whose loss has no bound, runs once.
-                        let m1 = go(&mf, n, None, ctl)?;
+                        let m1 = go(&mf, n, None, Some(ctl))?;
                         spent += m1;
                         if ctl_done(ctl, m) {
                             return Ok(spent);
                         }
-                        let w = (n, go(&warp, n, None, ctl)?);
+                        let w = (n, go(&warp, n, None, Some(ctl))?);
                         spent += w.1;
                         last_warp = Some(w);
                         if ctl_done(ctl, m) {
                             return Ok(spent);
                         }
-                        let m2 = go(&mf, n, None, ctl)?;
+                        let m2 = go(&mf, n, None, Some(ctl))?;
                         spent += m2;
                         let mm = (n, (m1 + m2) / 2);
                         match order::judge(w, mm) {
@@ -1769,21 +1774,21 @@ fn launch_all<T: Real + DeviceRepr + ValidAsZeroBits>(
                 }
                 let due = probe_took.is_none_or(|p| order::probe_due(since, p));
                 if !due {
-                    let t = go(&warp, steps, None, ctl)?;
+                    let t = go(&warp, steps, None, Some(ctl))?;
                     last_warp = Some((steps, t));
                     since += t;
                     return Ok(t);
                 }
                 let mut took = Duration::ZERO;
                 if steps > 1 {
-                    let t = go(&warp, steps - 1, None, ctl)?;
+                    let t = go(&warp, steps - 1, None, Some(ctl))?;
                     last_warp = Some((steps - 1, t));
                     took += t;
                     if ctl_done(ctl, m) {
                         return Ok(took);
                     }
                 }
-                let t = go(&probe, 1, Some(&mut dep), ctl)?;
+                let t = go(&probe, 1, Some(&mut dep), Some(ctl))?;
                 took += t;
                 probe_took = Some(t);
                 since = Duration::ZERO;

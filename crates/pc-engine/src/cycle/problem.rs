@@ -24,7 +24,7 @@ use super::basis::{CollocationBasis, NCOL_RANGE};
 use super::codim2::{cycle_branch_scaled, nearest_pair_is_complex, nontrivial, pair_product};
 use super::fast::Orbit;
 use super::mesh;
-use super::normal::{CycleBifurcation, GOLDEN, normal_form, weyl};
+use super::normal::{CycleBifurcation, GOLDEN, KeptCondensers, normal_form, weyl};
 use crate::branch::Options;
 use crate::ep::pd_test;
 use crate::error::EngineError;
@@ -154,6 +154,8 @@ pub struct CycleProblem<'a> {
     /// Interval condensations that `monodromy` ran.
     #[cfg(test)]
     condense_runs: usize,
+    /// The condensers of the normal form coefficients of a curve.
+    normal: KeptCondensers,
     /// Accepted points between mesh adaptations, 0 for none (`Options::mesh_adapt`).
     pub(crate) adapt_every: usize,
     /// Accepted points since the last adaptation, and whether the mesh already moved at
@@ -563,6 +565,7 @@ impl<'a> CycleProblem<'a> {
             condensed: false,
             #[cfg(test)]
             condense_runs: 0,
+            normal: KeptCondensers::default(),
             adapt_every: 0,
             since: 0,
             adapted_here: false,
@@ -639,6 +642,7 @@ impl<'a> CycleProblem<'a> {
             kappa,
             &self.mesh,
             self.basis.m(),
+            Some(&mut self.normal),
         )?;
         Ok(nf.coefficient)
     }

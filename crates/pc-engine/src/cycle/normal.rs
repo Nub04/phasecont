@@ -20,7 +20,7 @@ use crate::model::ModelEval;
 use crate::normal::{At, Cv};
 use pc_ir::EntryKind;
 use pc_linalg::{BlockSystem, CondenseShape, Condenser, eigenvalues, product_eigenvalues};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::f64::consts::{PI, SQRT_2};
 
 /// The steps of the two Weyl sequences that give the generic borders, as on an NS curve.
@@ -75,7 +75,17 @@ pub fn lc_point_normal_form(
     let mut p = params.to_vec();
     p[free] = point.alpha;
     p.push(0.0);
-    normal_form(model, kind, &p, orbit, *period, None, &point.mesh, ncol)
+    normal_form(
+        model,
+        kind,
+        &p,
+        orbit,
+        *period,
+        None,
+        &point.mesh,
+        ncol,
+        None,
+    )
 }
 
 /// The normal form coefficient at `point` of a curve of cycles in the parameters `free` =
@@ -115,7 +125,17 @@ pub fn curve_point_normal_form(
     p[free[0]] = *a1;
     p[free[1]] = point.alpha;
     p.push(0.0);
-    normal_form(model, kind, &p, orbit, *period, kappa, &point.mesh, ncol)
+    normal_form(
+        model,
+        kind,
+        &p,
+        orbit,
+        *period,
+        kappa,
+        &point.mesh,
+        ncol,
+        None,
+    )
 }
 
 /// Gives every LPC, PD and NS special point of the cycle branch `branch` its normal form
@@ -166,6 +186,7 @@ pub(crate) fn normal_form(
     kappa: Option<f64>,
     mesh: &[f64],
     ncol: usize,
+    mut kept: Option<&mut KeptCondensers>,
 ) -> Result<CycleNormalForm, EngineError> {
     let n = model.n();
     let nint = mesh.len().saturating_sub(1);
@@ -187,14 +208,20 @@ pub(crate) fn normal_form(
         basis: CollocationBasis::new(ncol)?,
         mesh: mesh.to_vec(),
         period,
-        condensers: RefCell::new(Vec::new()),
+        across: kept.is_some(),
+        condensers: RefCell::new(kept.as_deref_mut().map(std::mem::take).unwrap_or_default()),
+        solves: Cell::new(0),
     };
-    let orb = grid.orbit(model, p, orbit)?;
-    match kind {
+    let result = grid.orbit(model, p, orbit).and_then(|orb| match kind {
         CycleBifurcation::Lpc => lpc(&grid, model, p, &orb),
         CycleBifurcation::Pd => pd(&grid, model, p, &orb),
         CycleBifurcation::Ns => ns(&grid, model, p, &orb, kappa),
+    });
+    if let Some(kept) = kept {
+        *kept = grid.condensers.into_inner();
+        kept.end_call();
     }
+    result
 }
 
 /// The mesh of the cycle and its collocation basis.
@@ -203,10 +230,94 @@ struct Grid {
     basis: CollocationBasis,
     mesh: Vec<f64>,
     period: f64,
-    /// One condenser per system size (nn, k), made on first use and kept for the later
-    /// solves of the same size, so the symbolic analysis of the reduced system runs once
-    /// per size.
-    condensers: RefCell<Vec<((usize, usize), Condenser)>>,
+    condensers: RefCell<KeptCondensers>,
+    /// Whether the condensers outlive the call.
+    across: bool,
+    /// Calls of `with_condenser` so far.
+    solves: Cell<usize>,
+}
+
+/// The heap that the condensers kept by one curve may take together, by
+/// [`Condenser::heap_bytes`]. A larger mesh or system builds them again at each point.
+const KEPT_BYTES: usize = 32 << 20;
+
+/// About the heap that a new condenser of `shape` takes: the store of the interval
+/// eliminations, and indices, values and factors for each entry of the reduced system.
+/// The factors can take many times that, which [`KeptCondensers::used`] counts.
+fn condenser_bytes(shape: CondenseShape) -> usize {
+    let (n, k, nint) = (shape.n(), shape.k(), shape.nint());
+    let stride = shape
+        .block_rows()
+        .saturating_mul(shape.block_cols() + n + 1)
+        .saturating_add(k.saturating_mul(2 * n + k + 1));
+    let entries = nint
+        .saturating_mul(n)
+        .saturating_mul(2 * n + k)
+        .saturating_add(k.saturating_mul(shape.reduced_dim()));
+    nint.saturating_mul(stride)
+        .saturating_mul(8)
+        .saturating_add(entries.saturating_mul(64))
+}
+
+/// The condensers of the normal form coefficients, so that the pattern of each reduced
+/// system is built once. A curve of cycles keeps one per solve of a coefficient from point
+/// to point, where each meets nearly the same system again and mostly the same pivots.
+///
+/// An entry holds the position of its solve within a call of [`normal_form`], or `None`
+/// for one that serves every solve of its shape and is dropped when the call returns.
+#[derive(Default)]
+pub(super) struct KeptCondensers(Vec<(Option<usize>, Condenser)>);
+
+impl KeptCondensers {
+    /// The index of the condenser for solve number `solve` of a call, of shape `shape`,
+    /// made on first use. `across` asks for one that stays after the call.
+    fn find(
+        &mut self,
+        solve: usize,
+        shape: CondenseShape,
+        across: bool,
+    ) -> Result<usize, EngineError> {
+        let fits = |owner: Option<usize>, c: &Condenser| {
+            c.shape() == shape && owner.is_none_or(|s| s == solve)
+        };
+        if let Some(at) = self.0.iter().position(|(o, c)| fits(*o, c)) {
+            return Ok(at);
+        }
+        let mut owner = None;
+        if across {
+            // The mesh or the system of this solve changed.
+            self.0.retain(|(o, _)| *o != Some(solve));
+            if self.kept_bytes().saturating_add(condenser_bytes(shape)) <= KEPT_BYTES {
+                owner = Some(solve);
+            }
+        }
+        let condenser = Condenser::new(shape)?;
+        self.0.push((owner, condenser));
+        Ok(self.0.len() - 1)
+    }
+
+    /// The heap that the kept condensers hold now.
+    fn kept_bytes(&self) -> usize {
+        self.0
+            .iter()
+            .filter(|(owner, _)| owner.is_some())
+            .map(|(_, c)| c.heap_bytes())
+            .sum()
+    }
+
+    /// Called after each solve with condenser `at`. Its factorization may hold much more
+    /// than the estimate from its shape said. Past the budget it serves every solve of its
+    /// shape for the rest of the call, which then drops it.
+    fn used(&mut self, at: usize) {
+        if self.0[at].0.is_some() && self.kept_bytes() > KEPT_BYTES {
+            self.0[at].0 = None;
+        }
+    }
+
+    /// Drops what only served the call that ends here.
+    fn end_call(&mut self) {
+        self.0.retain(|(owner, _)| owner.is_some());
+    }
 }
 
 /// F and F_u of the cycle at the Gauss nodes, node q = j m + i for interval j.
@@ -415,22 +526,20 @@ impl Grid {
         })
     }
 
-    /// Runs `f` with the kept condenser for systems of this shape, making it on first use.
+    /// Runs `f` with a condenser for systems of this shape. A curve lends the one that the
+    /// same solve of its last point used, as far as [`KeptCondensers`] has room; otherwise
+    /// all solves of one shape within the call share one.
     fn with_condenser<T>(
         &self,
         shape: CondenseShape,
         f: impl FnOnce(&mut Condenser) -> Result<T, EngineError>,
     ) -> Result<T, EngineError> {
-        let key = (shape.n(), shape.k());
+        let solve = self.solves.replace(self.solves.get() + 1);
         let mut kept = self.condensers.borrow_mut();
-        let at = match kept.iter().position(|(k, _)| *k == key) {
-            Some(at) => at,
-            None => {
-                kept.push((key, Condenser::new(shape)?));
-                kept.len() - 1
-            }
-        };
-        f(&mut kept[at].1)
+        let at = kept.find(solve, shape, self.across)?;
+        let result = f(&mut kept.0[at].1);
+        kept.used(at);
+        result
     }
 
     /// Solves `lin` for the profile of nn values per base point.
@@ -967,4 +1076,146 @@ fn ns(
         coefficient2: Some(d_im),
         normalization: "periodic: int <v, v> = 1, int <v*, v> = 1, int <phi*, F> = 1 over [0, T], theta in (0, pi)",
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cycle::test_support::{model, ns_start, pd_start};
+
+    fn bits(nf: &CycleNormalForm) -> (u64, Option<u64>) {
+        (nf.coefficient.to_bits(), nf.coefficient2.map(f64::to_bits))
+    }
+
+    /// The parameters with t, orbit, period, mesh and kappa of a point near the
+    /// bifurcation of `kind`, a little further along at each `step`.
+    fn point_near(
+        kind: CycleBifurcation,
+        ntst: usize,
+        step: usize,
+    ) -> (Vec<f64>, Vec<f64>, f64, Vec<f64>, Option<f64>) {
+        let shift = 1.0 + 1e-6 * step as f64;
+        let (s, kappa) = match kind {
+            CycleBifurcation::Pd => (pd_start(0.09 * shift, 0.3, ntst, 3), None),
+            CycleBifurcation::Ns => (ns_start(0.2 * shift, -0.1, ntst, 3), Some(0.3)),
+            CycleBifurcation::Lpc => {
+                // The unit circle of cyc_lpc at its fold, where mu = -1 and T = pi.
+                let mesh: Vec<f64> = (0..=ntst).map(|j| j as f64 / ntst as f64).collect();
+                let orbit = (0..=3 * ntst)
+                    .flat_map(|k| {
+                        let a = 2.0 * PI * k as f64 / (3 * ntst) as f64;
+                        let (sin, cos) = a.sin_cos();
+                        [cos, sin]
+                    })
+                    .collect();
+                return (vec![-shift, 0.0], orbit, PI, mesh, None);
+            }
+        };
+        let mut p = s.params;
+        p.push(0.0);
+        (p, s.orbit, s.period, s.mesh, kappa)
+    }
+
+    /// Condensers that are kept from point to point give the coefficients of new ones, also
+    /// after a mesh of another size and after a point whose call fails.
+    #[test]
+    fn kept_condensers_give_the_bits_of_new_ones() {
+        for (name, kind) in [
+            ("pd_twist", CycleBifurcation::Pd),
+            ("cyc_lpc", CycleBifurcation::Lpc),
+            ("ns4", CycleBifurcation::Ns),
+        ] {
+            let mut m = model(name);
+            let mut kept = KeptCondensers::default();
+            let mut good = 0;
+            for (step, ntst) in [10, 10, 10, 12, 12, 10, 10, 10].into_iter().enumerate() {
+                let (p, mut orbit, period, mesh, kappa) = point_near(kind, ntst, step);
+                // The sixth point has no orbit to work on.
+                if step == 5 {
+                    orbit[1] = f64::NAN;
+                }
+                let mut call = |kept: Option<&mut KeptCondensers>| {
+                    normal_form(m.as_mut(), kind, &p, &orbit, period, kappa, &mesh, 3, kept)
+                };
+                match (call(Some(&mut kept)), call(None)) {
+                    (Ok(a), Ok(b)) => {
+                        assert_eq!(bits(&a), bits(&b), "{name} point {step}");
+                        good += 1;
+                    }
+                    (Err(a), Err(b)) => assert_eq!(a.to_string(), b.to_string()),
+                    (a, b) => panic!("{name} point {step}: {a:?} and {b:?}"),
+                }
+                assert!(kept.0.iter().all(|(owner, _)| owner.is_some()));
+            }
+            assert_eq!(good, 7, "{name}");
+            // The solves of the last call, each with its own condenser.
+            assert!(kept.0.len() > 1, "{name}: {}", kept.0.len());
+        }
+    }
+
+    /// The entries of L and U can be many times those of the shape: what the factorization
+    /// takes in fact counts against the budget.
+    #[test]
+    fn a_condenser_that_fills_past_the_budget_is_not_kept() {
+        // 17 MB by the shape, about 90 MB with what random values fill in.
+        let shape = CondenseShape::new(8, 7, 400, 2).unwrap();
+        assert!(condenser_bytes(shape) < KEPT_BYTES);
+        let mut x = 12345_u64;
+        let mut values = |len: usize| -> Vec<f64> {
+            (0..len)
+                .map(|_| {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    (x % 20001) as f64 / 10000.0 - 1.0
+                })
+                .collect()
+        };
+        let (n, k) = (shape.n(), shape.k());
+        let blocks = values(shape.nint() * shape.block_rows() * shape.block_cols());
+        let (bc, border) = (values(n * (2 * n + k)), values(k * shape.dim()));
+        let sys = BlockSystem {
+            blocks: &blocks,
+            bc: &bc,
+            border: &border,
+        };
+        let mut sol = vec![0.0; shape.dim()];
+        let mut kept = KeptCondensers::default();
+        for solve in 0..2 {
+            let at = kept.find(solve, shape, true).unwrap();
+            let rhs = values(shape.dim());
+            kept.0[at].1.solve(&sys, &rhs, &mut sol, false).unwrap();
+            kept.used(at);
+        }
+        kept.end_call();
+        let held: usize = kept.0.iter().map(|(_, c)| c.heap_bytes()).sum();
+        assert!(held <= KEPT_BYTES, "{held}");
+    }
+
+    #[test]
+    fn a_condenser_above_the_budget_is_not_kept() {
+        let mut kept = KeptCondensers::default();
+        let small = CondenseShape::new(2, 4, 10, 1).unwrap();
+        let large = CondenseShape::new(40, 4, 100, 1).unwrap();
+        assert!(condenser_bytes(small) < KEPT_BYTES / 100);
+        assert!(condenser_bytes(large) > KEPT_BYTES);
+        let huge = CondenseShape::new(1 << 16, 7, 1 << 16, 2).unwrap();
+        assert!(condenser_bytes(huge) > KEPT_BYTES);
+        // One per solve of a call while they are small, one for all solves of a large shape.
+        let at: Vec<usize> = [small, small, large, large]
+            .into_iter()
+            .enumerate()
+            .map(|(solve, shape)| kept.find(solve, shape, true).unwrap())
+            .collect();
+        assert_eq!(at, [0, 1, 2, 2]);
+        assert_eq!(kept.find(0, small, true).unwrap(), 0);
+        kept.end_call();
+        assert_eq!(kept.0.len(), 2);
+        // Without a curve all solves of one shape share a condenser.
+        let mut once = KeptCondensers::default();
+        assert_eq!(once.find(0, small, false).unwrap(), 0);
+        assert_eq!(once.find(1, small, false).unwrap(), 0);
+        once.end_call();
+        assert!(once.0.is_empty());
+    }
 }
