@@ -2951,6 +2951,10 @@ classdef RunPanel < handle
             end
             if ~isempty(press.Failed)
                 text = text + " A run failed, " + strjoin(press.Failed, "; ");
+                % What comes after starts a sentence of its own.
+                if ~endsWith(text, ".")
+                    text = text + ".";
+                end
             end
             if loops > 0
                 text = text + " " + counted(loops, "branch is a closed loop and is complete", ...

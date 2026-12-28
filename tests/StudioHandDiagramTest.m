@@ -148,6 +148,14 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
             testCase.verifySubstring(string(key.Text), "dashed not stable");
         end
 
+        function theSentenceAfterAFailedRunStartsAfterAFullStop(testCase)
+            st = testCase.open("par a=1, b=1" + newline + "x'=a*x-x*y" + newline ...
+                + "y'=-y+b*x*y" + newline + "init x=1,y=0.5" + newline + "done" + newline);
+            testCase.press(st);
+            testCase.assertSubstring(st.Status, "A run failed, ");
+            testCase.verifySubstring(st.Status, ". a = 0 is a line of equilibria");
+        end
+
         function onePressStartsBesideABifurcationValue(testCase)
             st = testCase.open(testCase.Pitchfork);
             % The press prints nothing about the singular matrix that it
