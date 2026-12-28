@@ -330,6 +330,18 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             testCase.verifyEqual(testCase.one(st, "pc-slider-value-1").Value, -1e-6);
         end
 
+        function diagramRunsFromAValueThatIsPastAnEndByRounding(testCase)
+            % The slider leaves its range for such a value, and Diagram
+            % still starts there.
+            [st, p] = testCase.open(testCase.OneRun);
+            p.moveTo("mu", -4.6e-15, [0; 0]);
+            testCase.assertEqual(testCase.one(st, "pc-slider-from-1").Value, 0);
+            testCase.push(st, "pc-slider-diagram-1");
+            testCase.settle(st);
+            testCase.verifyFalse(contains(st.Status, "outside the range"), st.Status);
+            testCase.verifyNotEmpty(st.Runner.Branches, st.Status);
+        end
+
         % ---- the status names a point by its name ----
 
         function theStatusNamesThePointByItsName(testCase)

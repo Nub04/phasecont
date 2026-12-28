@@ -794,6 +794,12 @@ classdef SliderStrip < handle
         function diagram(obj, k)
             code = obj.Codes(k);
             r = obj.Ranges(k, :);
+            % A value that rounding put past an end, which widens no range,
+            % is still where the diagram starts.
+            v = obj.valueOf(code);
+            if obj.pastByRounding(r, v)
+                r = [min(r(1), v), max(r(2), v)];
+            end
             obj.guard(@() obj.Plane.diagramFrom(extractAfter(code, 2), r));
         end
 
