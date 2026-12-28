@@ -977,7 +977,9 @@ impl Condenser {
     }
 
     /// Condenses every interval into its slot of the store. `rhs` needs only the
-    /// interval rows.
+    /// interval rows. The error is that of the first interval that fails, on one thread
+    /// or on several: a singular interval leads to the scaled retry and an overflow does
+    /// not.
     fn condense_all(
         &mut self,
         sys: &BlockSystem<'_>,
@@ -988,7 +990,8 @@ impl Condenser {
         let (nm, stride) = (s.block_rows(), s.stride());
         let limit = self.limit;
         if parallel {
-            self.store
+            let done = self
+                .store
                 .par_chunks_mut(stride)
                 .zip(self.perms.par_chunks_mut(nm))
                 .enumerate()
@@ -998,14 +1001,18 @@ impl Condenser {
                         let w = w.as_mut().map_err(|e| *e)?;
                         condense(&s, sys, rhs, j, slot, perm, w, limit)
                     },
-                )
-        } else {
-            let slots = self.store.chunks_mut(stride).zip(self.perms.chunks_mut(nm));
-            for (j, (slot, perm)) in slots.enumerate() {
-                condense(&s, sys, rhs, j, slot, perm, &mut self.work, limit)?;
+                );
+            if done.is_ok() {
+                return done;
             }
-            Ok(())
+            // Which failure the threads meet first depends on their timing, so the
+            // intervals are taken again in order.
         }
+        let slots = self.store.chunks_mut(stride).zip(self.perms.chunks_mut(nm));
+        for (j, (slot, perm)) in slots.enumerate() {
+            condense(&s, sys, rhs, j, slot, perm, &mut self.work, limit)?;
+        }
+        Ok(())
     }
 
     /// Assembles the reduced matrix from the condensed intervals and factors it.
@@ -2142,6 +2149,49 @@ mod tests {
             Err(LinalgError::Singular)
         );
         assert_eq!(c.monodromy(), Err(LinalgError::BadShape));
+    }
+
+    /// Fills the interior columns of interval `j` so that its elimination overflows after a
+    /// finite pivot.
+    fn overflow_interval(s: &CondenseShape, sys: &mut Sys, j: usize) {
+        let (n, nm, ni) = (s.n(), s.block_rows(), s.ni());
+        let blk = &mut sys.blocks[j * nm * s.block_cols()..];
+        for c in 0..ni {
+            for r in 0..nm {
+                blk[r + nm * (n + c)] = match (c, r) {
+                    (0, 0) => 1e308,
+                    (0, _) => -9e307,
+                    _ => 1.7e308,
+                };
+            }
+        }
+    }
+
+    #[test]
+    fn several_threads_report_the_error_of_the_first_interval() {
+        let s = CondenseShape::new(2, 3, 64, 2).unwrap();
+        let (n, nm) = (s.n(), s.block_rows());
+        for (singular, first) in [
+            (0, LinalgError::Singular),
+            (63, LinalgError::NotFinite),
+            (31, LinalgError::NotFinite),
+        ] {
+            let mut sys = Sys::random(&s, &mut Rng(4));
+            for j in 0..64 {
+                overflow_interval(&s, &mut sys, j);
+            }
+            let at = singular * nm * s.block_cols();
+            sys.blocks[at + nm * n..at + nm * (n + 1)].fill(0.0);
+            let mut c = Condenser::new(s).unwrap();
+            assert_eq!(c.condense_all(&sys.view(), &sys.rhs, false), Err(first));
+            for run in 0..300 {
+                assert_eq!(
+                    c.condense_all(&sys.view(), &sys.rhs, true),
+                    Err(first),
+                    "singular interval {singular}, run {run}"
+                );
+            }
+        }
     }
 
     /// The timings behind the parallel threshold of the cycle problem. Run with
