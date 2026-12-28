@@ -89,22 +89,87 @@ pub(crate) fn leave_out(eigs: &[(f64, f64)], sitting: &[Pair]) -> Vec<(usize, us
 
 /// `psi_H` of a list of eigenvalues given as (re, im). With fewer than two eigenvalues
 /// there are no pairs and the result is 1. NaN in the input gives NaN.
+///
+/// One pass over the pairs takes the sign as [`product_sign_log`] does, without the
+/// logarithms, and the smallest factor; the modulus of each eigenvalue is computed once.
 pub(crate) fn psi_h(eigs: &[(f64, f64)]) -> f64 {
     if eigs.iter().any(|&(r, i)| r.is_nan() || i.is_nan()) {
         return f64::NAN;
     }
-    let (sign, _) = product_sign_log(eigs, &[]);
-    if sign == 0.0 {
-        return 0.0;
+    // A small model needs no allocation for its moduli.
+    let mut few = [0.0; 16];
+    let mut many = Vec::new();
+    let mag: &mut [f64] = match few.get_mut(..eigs.len()) {
+        Some(m) => m,
+        None => {
+            many.resize(eigs.len(), 0.0);
+            &mut many
+        }
+    };
+    for (m, &(r, i)) in mag.iter_mut().zip(eigs) {
+        *m = r.hypot(i);
     }
-    let mut smin = f64::INFINITY;
-    for (i, &(ar, ai)) in eigs.iter().enumerate() {
-        for &(br, bi) in &eigs[i + 1..] {
-            let d = 1.0_f64.max(ar.hypot(ai) + br.hypot(bi));
-            smin = smin.min((ar + br).hypot(ai + bi) / d);
+    let (mut ur, mut ui, mut smin) = (1.0_f64, 0.0_f64, f64::INFINITY);
+    for (i, (&(ar, ai), &ma)) in eigs.iter().zip(mag.iter()).enumerate() {
+        for (&(br, bi), &mb) in eigs[i + 1..].iter().zip(&mag[i + 1..]) {
+            let (sr, si) = (ar + br, ai + bi);
+            let m = sr.hypot(si);
+            if m == 0.0 {
+                return 0.0;
+            }
+            let (pr, pi) = (sr / m, si / m);
+            (ur, ui) = (ur * pr - ui * pi, ur * pi + ui * pr);
+            smin = smin.min(m / 1.0_f64.max(ma + mb));
         }
     }
+    let sign = if ur < 0.0 { -1.0 } else { 1.0 };
     if smin.is_infinite() { 1.0 } else { sign * smin }
+}
+
+/// The largest state matrix that an [`EigenMemo`] keeps. A larger one would add to the
+/// memory that a run needs at its peak.
+const MAX_MEMO_STATES: usize = 512;
+
+/// The last state matrix of a run whose eigenvalues were computed, and those eigenvalues.
+/// The search for a special point often ends on a trial that repeats the matrix of the one
+/// before, bit for bit, and the eigenvalues of a matrix are a function of its bits.
+#[derive(Default)]
+pub struct EigenMemo {
+    /// Empty while nothing is kept.
+    matrix: Vec<f64>,
+    values: Vec<(f64, f64)>,
+}
+
+impl EigenMemo {
+    /// [`eigenvalues`] of the n by n matrix `a`, taken from the last call when the matrix is
+    /// the same. A failed computation is not kept.
+    pub(crate) fn eigenvalues(
+        &mut self,
+        a: &[f64],
+        n: usize,
+    ) -> Result<Vec<(f64, f64)>, LinalgError> {
+        if !self.matrix.is_empty()
+            && self.matrix.len() == a.len()
+            && self
+                .matrix
+                .iter()
+                .zip(a)
+                .all(|(x, y)| x.to_bits() == y.to_bits())
+        {
+            return Ok(self.values.clone());
+        }
+        let found = eigenvalues(a, n)?;
+        self.matrix.clear();
+        self.values.clear();
+        if n <= MAX_MEMO_STATES
+            && self.values.try_reserve_exact(found.len()).is_ok()
+            && self.matrix.try_reserve_exact(a.len()).is_ok()
+        {
+            self.values.extend_from_slice(&found);
+            self.matrix.extend_from_slice(a);
+        }
+        Ok(found)
+    }
 }
 
 /// Sign and natural logarithm of the modulus of the plain product
@@ -351,7 +416,11 @@ pub(crate) fn evaluate(
     let eigs = match p.state_jacobian(x)? {
         Some(a) => {
             let n_state = side(a.len());
-            let mut computed = settle_eigenvalues(eigenvalues(&a, n_state), warnings)?;
+            let found = match p.eigen_memo() {
+                Some(memo) => memo.eigenvalues(&a, n_state),
+                None => eigenvalues(&a, n_state),
+            };
+            let mut computed = settle_eigenvalues(found, warnings)?;
             if let Some(eigs) = computed.as_mut() {
                 p.refine_eigenvalues(x, eigs)?;
             }
@@ -681,5 +750,204 @@ mod tests {
         // The smallest scaled pair decides, not a larger one.
         let e = [(0.0, 5.0), (0.0, -5.0), (2.0, 0.0), (-2.1, 0.0)];
         assert_eq!(classify_h_zero(&e), HopfZero::Hopf);
+    }
+
+    /// `psi_h` as two loops over the pairs, the sign with the logarithms and then the
+    /// smallest factor.
+    fn psi_h_two_passes(eigs: &[(f64, f64)]) -> f64 {
+        if eigs.iter().any(|&(r, i)| r.is_nan() || i.is_nan()) {
+            return f64::NAN;
+        }
+        let (sign, _) = product_sign_log(eigs, &[]);
+        if sign == 0.0 {
+            return 0.0;
+        }
+        let mut smin = f64::INFINITY;
+        for (i, &(ar, ai)) in eigs.iter().enumerate() {
+            for &(br, bi) in &eigs[i + 1..] {
+                let d = 1.0_f64.max(ar.hypot(ai) + br.hypot(bi));
+                smin = smin.min((ar + br).hypot(ai + bi) / d);
+            }
+        }
+        if smin.is_infinite() { 1.0 } else { sign * smin }
+    }
+
+    #[test]
+    fn psi_h_has_the_bits_of_two_passes() {
+        let inf = f64::INFINITY;
+        let mut lists: Vec<Vec<(f64, f64)>> = vec![
+            vec![],
+            vec![(2.0, 0.0)],
+            vec![(1.0, 0.0), (-1.0, 0.0)],
+            vec![(0.0, 2.0), (0.0, -2.0), (-3.0, 0.0)],
+            vec![(0.0, 0.0), (0.0, 0.0)],
+            vec![(0.0, 0.0), (-0.0, -0.0), (1.0, 0.0)],
+            vec![(1.0, 0.0), (1.0, 0.0), (1.0, 0.0)],
+            vec![(3.0, 0.0), (-3.0, 0.0), (inf, 0.0)],
+            vec![(inf, 0.0), (-inf, 0.0)],
+            vec![(inf, 0.0), (-inf, 0.0), (-1.0, 0.0)],
+            vec![(inf, 0.0), (inf, 0.0)],
+            vec![(0.0, inf), (0.0, -inf), (-1.0, 0.0)],
+            vec![(f64::MAX, 0.0), (f64::MAX, 0.0), (-1.0, 0.0)],
+            vec![(f64::MIN_POSITIVE, 0.0), (-f64::MIN_POSITIVE, 5e-324)],
+            vec![(f64::NAN, 0.0), (1.0, 0.0)],
+            vec![(1.0, 0.0), (0.0, f64::NAN)],
+        ];
+        // Real and paired eigenvalues around the sizes at which the moduli move to the heap.
+        let mut seed = 1_u64;
+        let mut next = move || {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 11) as f64 / (1_u64 << 52) as f64 - 1.0
+        };
+        for n in [2, 3, 5, 15, 16, 17, 18, 40, 41] {
+            let mut e: Vec<(f64, f64)> = Vec::new();
+            while e.len() + 2 <= n {
+                let (r, i) = (10.0 * next(), 3.0 * next());
+                if next() < 0.0 {
+                    e.extend([(r, i), (r, -i)]);
+                } else {
+                    e.extend([(r, 0.0), (i, 0.0)]);
+                }
+            }
+            e.resize(n, (next(), 0.0));
+            lists.push(e);
+        }
+        for e in &lists {
+            assert_eq!(psi_h(e).to_bits(), psi_h_two_passes(e).to_bits(), "{e:?}");
+        }
+    }
+
+    fn bits(e: &[(f64, f64)]) -> Vec<(u64, u64)> {
+        e.iter().map(|&(r, i)| (r.to_bits(), i.to_bits())).collect()
+    }
+
+    #[test]
+    fn a_memo_gives_the_bits_of_eigenvalues() {
+        let mut memo = EigenMemo::default();
+        let matrices: [(&[f64], usize); 7] = [
+            (&[-2.0], 1),
+            (&[0.0], 1),
+            (&[-0.0], 1),
+            (&[1.0, 2.0, -3.0, 0.5], 2),
+            (&[1.0, 2.0, -3.0, 0.5 + f64::EPSILON], 2),
+            (&[2.0, 0.0, 0.0, 2.0], 2),
+            (&[1.0, -4.0, 1.0, 1.0], 2),
+        ];
+        for (a, n) in matrices.into_iter().chain(matrices) {
+            let want = bits(&eigenvalues(a, n).unwrap());
+            // The second call takes the kept values.
+            for _ in 0..2 {
+                assert_eq!(bits(&memo.eigenvalues(a, n).unwrap()), want, "{a:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_memo_computes_again_when_a_bit_changes() {
+        let mut memo = EigenMemo::default();
+        let a = [1.0, 0.0, 0.0, 2.0];
+        memo.eigenvalues(&a, 2).unwrap();
+        // Values that no computation gives show which call takes the kept ones.
+        memo.values = vec![(7.0, 7.0); 2];
+        assert_eq!(memo.eigenvalues(&a, 2).unwrap(), [(7.0, 7.0); 2]);
+        for other in [
+            [1.0, -0.0, 0.0, 2.0],
+            [1.0, 0.0, 0.0, 2.0 + f64::EPSILON * 2.0],
+        ] {
+            memo.matrix = a.to_vec();
+            memo.values = vec![(7.0, 7.0); 2];
+            let got = memo.eigenvalues(&other, 2).unwrap();
+            assert_eq!(bits(&got), bits(&eigenvalues(&other, 2).unwrap()));
+        }
+        memo.matrix = vec![2.0];
+        memo.values = vec![(7.0, 7.0)];
+        assert_eq!(memo.eigenvalues(&a, 2).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_memo_keeps_no_failed_computation() {
+        let mut memo = EigenMemo::default();
+        let bad = [f64::NAN, 0.0, 0.0, 1.0];
+        let good = [-1.0, 0.0, 0.0, -2.0];
+        for _ in 0..2 {
+            assert_eq!(memo.eigenvalues(&bad, 2), eigenvalues(&bad, 2));
+        }
+        let want = bits(&eigenvalues(&good, 2).unwrap());
+        assert_eq!(bits(&memo.eigenvalues(&good, 2).unwrap()), want);
+        assert!(memo.eigenvalues(&bad, 2).is_err());
+        assert!(memo.eigenvalues(&[1.0; 3], 2).is_err());
+        assert_eq!(bits(&memo.eigenvalues(&good, 2).unwrap()), want);
+        assert_eq!(memo.eigenvalues(&[], 0).unwrap(), []);
+        assert_eq!(memo.eigenvalues(&[], 0).unwrap(), []);
+    }
+
+    #[test]
+    fn a_memo_keeps_no_large_matrix() {
+        for (n, kept) in [(MAX_MEMO_STATES, true), (MAX_MEMO_STATES + 1, false)] {
+            let mut a = vec![0.0; n * n];
+            for i in 0..n {
+                a[i + n * i] = -1.0 - i as f64;
+            }
+            let mut memo = EigenMemo::default();
+            memo.eigenvalues(&[1.0], 1).unwrap();
+            let got = memo.eigenvalues(&a, n).unwrap();
+            assert_eq!(bits(&got), bits(&eigenvalues(&a, n).unwrap()));
+            assert_eq!(memo.matrix.len(), if kept { n * n } else { 0 });
+            assert_eq!(bits(&memo.eigenvalues(&a, n).unwrap()), bits(&got));
+        }
+    }
+
+    /// A [`Stub`] with a memo, whose refinement changes the eigenvalues that it is given.
+    struct Kept(Vec<f64>, Option<EigenMemo>);
+    impl Problem for Kept {
+        fn dim(&self) -> usize {
+            3
+        }
+        fn residual(&mut self, _: &[f64], _: &mut [f64]) -> Result<(), EngineError> {
+            Ok(())
+        }
+        fn jacobian(&mut self, _: &[f64], _: &mut [f64]) -> Result<(), EngineError> {
+            Ok(())
+        }
+        fn state_jacobian(&mut self, x: &[f64]) -> Result<Option<Vec<f64>>, EngineError> {
+            let mut a = self.0.clone();
+            a[0] += x[2];
+            Ok(Some(a))
+        }
+        fn eigen_memo(&mut self) -> Option<&mut EigenMemo> {
+            self.1.as_mut()
+        }
+        fn refine_eigenvalues(
+            &mut self,
+            _: &[f64],
+            eigs: &mut [(f64, f64)],
+        ) -> Result<(), EngineError> {
+            for e in eigs {
+                e.0 += 0.25;
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_point_is_the_same_with_and_without_a_memo() {
+        let a = vec![-1.0, 3.0, -3.0, -1.0];
+        let mut with = Kept(a.clone(), Some(EigenMemo::default()));
+        let mut without = Kept(a, None);
+        let opts = Options::default();
+        let mut w = Vec::new();
+        // The second and third points repeat the matrix of the first, the last two do not.
+        for s in [0.0, 0.0, 0.0, 0.5, 0.0] {
+            let x = [0.0, 0.0, s];
+            let new = evaluate(&mut with, &x, &[0.0, 0.0, 1.0], 1.0, &opts, &mut w).unwrap();
+            let old = evaluate(&mut without, &x, &[0.0, 0.0, 1.0], 1.0, &opts, &mut w).unwrap();
+            assert_eq!(bits(&new.eigenvalues), bits(&old.eigenvalues), "{s}");
+            assert_eq!(
+                new.tests.map(f64::to_bits),
+                old.tests.map(f64::to_bits),
+                "{s}"
+            );
+        }
+        assert!(w.is_empty());
     }
 }

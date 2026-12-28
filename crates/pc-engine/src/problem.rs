@@ -2,6 +2,7 @@
 
 use crate::branch::{Options, Point};
 use crate::error::EngineError;
+use crate::tests_fn::EigenMemo;
 use pc_linalg::Lu;
 use std::sync::atomic::AtomicBool;
 
@@ -51,6 +52,13 @@ pub trait Problem {
     /// default is `None`: no matrix, no eigenvalues, no Hopf test.
     fn state_jacobian(&mut self, _x: &[f64]) -> Result<Option<Vec<f64>>, EngineError> {
         Ok(None)
+    }
+
+    /// Where the eigenvalues of the last state matrix of a run are kept, for a problem that
+    /// is asked for the same one again. The default keeps none.
+    #[doc(hidden)]
+    fn eigen_memo(&mut self) -> Option<&mut EigenMemo> {
+        None
     }
 
     /// Improves the eigenvalues `eigs` of the matrix that `state_jacobian` gave at `x`,
@@ -295,17 +303,28 @@ pub trait Problem {
         rhs: &[f64],
         sol: &mut [f64],
     ) -> Result<f64, EngineError> {
-        let n = self.dim();
-        if sol.len() != n || rhs.len() != n {
-            return Err(EngineError::BadProblem(
-                "bordered_solve: wrong lengths".into(),
-            ));
-        }
-        let lu = dense_bordered_lu(n, jac, border)?;
-        sol.copy_from_slice(rhs);
-        lu.solve(sol)?;
-        Ok(lu.det())
+        dense_bordered_solve(self.dim(), jac, border, rhs, sol)
     }
+}
+
+/// The default [`Problem::bordered_solve`] of an N by N problem: a dense LU of the bordered
+/// matrix, built anew.
+pub(crate) fn dense_bordered_solve(
+    n: usize,
+    jac: &[f64],
+    border: &[f64],
+    rhs: &[f64],
+    sol: &mut [f64],
+) -> Result<f64, EngineError> {
+    if sol.len() != n || rhs.len() != n {
+        return Err(EngineError::BadProblem(
+            "bordered_solve: wrong lengths".into(),
+        ));
+    }
+    let lu = dense_bordered_lu(n, jac, border)?;
+    sol.copy_from_slice(rhs);
+    lu.solve(sol)?;
+    Ok(lu.det())
 }
 
 /// The LU factorization of the N by N matrix made of `jac` (N-1 rows, column-major) and
@@ -316,13 +335,7 @@ pub(crate) fn dense_bordered_lu(n: usize, jac: &[f64], border: &[f64]) -> Result
             "bordered_solve: wrong lengths".into(),
         ));
     }
-    Ok(Lu::from_fn(n, |i, j| {
-        if i + 1 < n {
-            jac[(n - 1) * j + i]
-        } else {
-            border[j]
-        }
-    })?)
+    Ok(Lu::from_border_row(n, jac, border)?)
 }
 
 #[cfg(test)]

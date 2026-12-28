@@ -16,9 +16,9 @@ use crate::entry::{EntryKind, Slot};
 use crate::lower::IrModel;
 use crate::machine::{EvalError, MAX_ACTIVE_CALLS, poll_calls};
 use crate::math;
-use pc_ode::{BinaryOp, Expr, Ident, Model, ModelInfo, Stmt, StmtKind, UnaryOp, Value};
+use pc_ode::{BinaryOp, Expr, Model, ModelInfo, Stmt, StmtKind, UnaryOp, Value};
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ops::{Add, Div, Mul, Neg, Sub};
 use std::sync::Arc;
 
@@ -673,33 +673,160 @@ impl<T: Nest> Nest for Dual<T> {
 
 // ---------------------------------------------------------------------------
 
-/// A user function: its formals, its body and whether it is in a recursive component.
+/// One node of a formula with its names resolved, once, when the interpreter is built. The
+/// walkers follow the same tree as the formula, one level for one level, so that the limit
+/// on nesting cuts at the same place. Children are indices into [`Interp::nodes`].
+#[derive(Clone, Copy)]
+enum Node {
+    /// A literal, `pi` or a `number` of the model: these count as constants.
+    Num(f64),
+    /// The state at this index of `x`.
+    State(u32),
+    /// The slot at this index of `p`: a parameter, `t`, or the hidden slot of a delay.
+    Param(u32),
+    /// A formal of the function whose body holds the node, by position.
+    Formal(u32),
+    /// A fixed quantity or derived parameter.
+    Named(u32),
+    /// An unknown name, an index form, or a call that cannot be made.
+    Nan,
+    Unary(UnaryOp, u32),
+    Binary(BinaryOp, u32, u32),
+    /// Condition, then, else.
+    If(u32, u32, u32),
+    /// A user function and the place in [`Interp::args`] of its first argument; there are
+    /// as many arguments as it has formals.
+    Call(u32, u32),
+    /// A table and its argument.
+    Table(u32, u32),
+    Builtin1(Builtin1, u32),
+    Builtin2(Builtin2, u32, u32),
+}
+
+/// The builtin functions of one argument. `Unknown` evaluates its argument and gives NaN.
+#[derive(Clone, Copy)]
+enum Builtin1 {
+    Sin,
+    Cos,
+    Tan,
+    Asin,
+    Acos,
+    Atan,
+    Sinh,
+    Cosh,
+    Tanh,
+    Exp,
+    Ln,
+    Log10,
+    Sqrt,
+    Abs,
+    Erf,
+    Erfc,
+    Lgamma,
+    Floor,
+    Ceil,
+    Heav,
+    Sign,
+    Unknown,
+}
+
+impl Builtin1 {
+    fn of(key: &str) -> Self {
+        match key {
+            "sin" => Self::Sin,
+            "cos" => Self::Cos,
+            "tan" => Self::Tan,
+            "asin" => Self::Asin,
+            "acos" => Self::Acos,
+            "atan" => Self::Atan,
+            "sinh" => Self::Sinh,
+            "cosh" => Self::Cosh,
+            "tanh" => Self::Tanh,
+            "exp" => Self::Exp,
+            "ln" | "log" => Self::Ln,
+            "log10" => Self::Log10,
+            "sqrt" => Self::Sqrt,
+            "abs" => Self::Abs,
+            "erf" => Self::Erf,
+            "erfc" => Self::Erfc,
+            "lgamma" => Self::Lgamma,
+            "flr" => Self::Floor,
+            "ceil" => Self::Ceil,
+            "heav" => Self::Heav,
+            "sign" => Self::Sign,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// The builtin functions of two arguments. `Unknown` evaluates both and gives NaN.
+#[derive(Clone, Copy)]
+enum Builtin2 {
+    Atan2,
+    Mod,
+    Min,
+    Max,
+    BesselJ,
+    BesselY,
+    BesselI,
+    BesselIs,
+    Unknown,
+}
+
+impl Builtin2 {
+    fn of(key: &str) -> Self {
+        match key {
+            "atan2" => Self::Atan2,
+            "mod" => Self::Mod,
+            "min" => Self::Min,
+            "max" => Self::Max,
+            "besselj" => Self::BesselJ,
+            "bessely" => Self::BesselY,
+            "besseli" => Self::BesselI,
+            "besselis" => Self::BesselIs,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// A user function: its number of formals, its body and whether it is in a recursive
+/// component.
 struct FuncDef {
     name: String,
-    params: Vec<String>,
-    body: Expr,
+    arity: usize,
+    body: u32,
     recursive: bool,
 }
 
-/// Owns everything the walker reads, copied from the parsed model or moved out of it
-/// ([`Interp::from_tree`]), so it outlives that model. Evaluation takes `&self`, so one
-/// interpreter can serve several evaluators at once through an `Arc` ([`Fallback::shared`]).
+/// What the calls of a formula can reach, while the interpreter is built.
+struct Callees {
+    funcs: HashMap<String, u32>,
+    named: HashMap<String, u32>,
+    tables: HashMap<String, u32>,
+}
+
+/// Owns everything the walker reads, built from the formulas of the parsed model, so it
+/// outlives that model. Evaluation takes `&self`, so one interpreter can serve several
+/// evaluators at once through an `Arc` ([`Fallback::shared`]).
 pub struct Interp {
     n: usize,
     n_p: usize,
     states: HashMap<String, usize>,
     params: HashMap<String, usize>,
     numbers: HashMap<String, f64>,
-    /// Derived parameters and fixed quantities.
-    named: HashMap<String, Expr>,
-    funcs: HashMap<String, FuncDef>,
+    /// Every node of every formula.
+    nodes: Vec<Node>,
+    /// The argument nodes of the calls of user functions, one call after another.
+    args: Vec<u32>,
+    /// The formulas of the derived parameters and fixed quantities.
+    named: Vec<u32>,
+    funcs: Vec<FuncDef>,
     /// True when some function is recursive: then every evaluation runs on the heap
     /// machine ([`Machine`]), so a deep recursion never touches the native stack.
     has_recursive: bool,
-    table_ids: HashMap<String, usize>,
     tables: Vec<Vec<f64>>,
-    f: Vec<Expr>,
-    aux: Vec<Expr>,
+    f: Vec<u32>,
+    aux: Vec<u32>,
     /// Parameter index of the hidden slot of each delayed state and delay time. Empty
     /// unless the model was lowered with `lower_dde`.
     delay_slots: HashMap<SlotKey, usize>,
@@ -750,8 +877,8 @@ fn flatten_owned(stmts: Vec<Stmt>, out: &mut Vec<StmtKind>) {
 }
 
 /// The formula of an ODE, map, derived, fixed, aux or function statement: moved out of an
-/// owned statement, copied from a borrowed one. `None` for any other statement.
-fn formula(kind: Cow<'_, StmtKind>) -> Option<Expr> {
+/// owned statement, borrowed from a borrowed one. `None` for any other statement.
+fn formula(kind: Cow<'_, StmtKind>) -> Option<Cow<'_, Expr>> {
     match kind {
         Cow::Borrowed(
             StmtKind::Ode { rhs, .. }
@@ -760,7 +887,7 @@ fn formula(kind: Cow<'_, StmtKind>) -> Option<Expr> {
             | StmtKind::Fixed { rhs, .. }
             | StmtKind::Aux { rhs, .. }
             | StmtKind::Function { rhs, .. },
-        ) => Some((**rhs).clone()),
+        ) => Some(Cow::Borrowed(&**rhs)),
         Cow::Owned(
             StmtKind::Ode { rhs, .. }
             | StmtKind::Map { rhs, .. }
@@ -768,7 +895,7 @@ fn formula(kind: Cow<'_, StmtKind>) -> Option<Expr> {
             | StmtKind::Fixed { rhs, .. }
             | StmtKind::Aux { rhs, .. }
             | StmtKind::Function { rhs, .. },
-        ) => Some(*rhs),
+        ) => Some(Cow::Owned(*rhs)),
         _ => None,
     }
 }
@@ -784,16 +911,15 @@ impl Interp {
     /// `model` and `info` are `Loaded::expanded` and `Loaded::info`; `ir` is the lowering
     /// of the same model. The tables come from `ir.dag.tables` (they were baked from the
     /// parameter defaults and initial values at lowering), and `ir` also fixes `n` and
-    /// `n_p`. The interpreter copies the formulas it walks; [`Interp::from_tree`] moves
-    /// them out of a tree the caller no longer needs.
+    /// `n_p`. The interpreter keeps nothing of the tree.
     pub fn new(model: &Model, info: &ModelInfo, ir: &IrModel) -> Self {
         let mut stmts = Vec::new();
         flatten(&model.statements, &mut stmts);
         Self::build(stmts.into_iter().map(|s| Cow::Borrowed(&s.kind)), info, ir)
     }
 
-    /// [`Interp::new`] for an owned tree: the formulas move into the interpreter instead
-    /// of being copied, and the rest of the tree is dropped here.
+    /// [`Interp::new`] for an owned tree: each formula is dropped as soon as the
+    /// interpreter has built its own nodes of it, and the rest of the tree with it.
     pub fn from_tree(model: Model, info: &ModelInfo, ir: &IrModel) -> Self {
         let mut stmts = Vec::new();
         flatten_owned(model.statements, &mut stmts);
@@ -811,10 +937,11 @@ impl Interp {
             states: HashMap::new(),
             params: HashMap::new(),
             numbers: HashMap::new(),
-            named: HashMap::new(),
-            funcs: HashMap::new(),
+            nodes: Vec::new(),
+            args: Vec::new(),
+            named: Vec::new(),
+            funcs: Vec::new(),
             has_recursive: !info.recursive.is_empty(),
-            table_ids: HashMap::new(),
             tables: ir.dag.tables.clone(),
             f: Vec::new(),
             aux: Vec::new(),
@@ -825,14 +952,25 @@ impl Interp {
                 .map(|(j, d)| (d.key(), ir.n_user_params + j))
                 .collect(),
         };
-        let mut n_tables = 0;
+        // Every name is read before any formula is resolved, since a formula may name what
+        // a later statement declares, and a later definition of a name wins.
+        let mut f = Vec::new();
+        let mut aux = Vec::new();
+        let mut named: Vec<Cow<'a, Expr>> = Vec::new();
+        let mut funcs: Vec<(String, Vec<String>, bool, Cow<'a, Expr>)> = Vec::new();
+        let mut callees = Callees {
+            funcs: HashMap::new(),
+            named: HashMap::new(),
+            tables: HashMap::new(),
+        };
+        let mut n_tables = 0u32;
         for kind in stmts {
             match &*kind {
                 StmtKind::Ode { name, .. } | StmtKind::Map { name, .. } => {
                     let key = name.key().to_string();
                     if let Some(rhs) = formula(kind) {
-                        it.states.insert(key, it.f.len());
-                        it.f.push(rhs);
+                        it.states.insert(key, f.len());
+                        f.push(rhs);
                     }
                 }
                 StmtKind::Par { entries } => {
@@ -849,33 +987,197 @@ impl Interp {
                 StmtKind::Derived { name, .. } | StmtKind::Fixed { name, .. } => {
                     let key = name.key().to_string();
                     if let Some(rhs) = formula(kind) {
-                        it.named.insert(key, rhs);
+                        let next = named.len() as u32;
+                        let id = *callees.named.entry(key).or_insert(next);
+                        match named.get_mut(id as usize) {
+                            Some(old) => *old = rhs,
+                            None => named.push(rhs),
+                        }
                     }
                 }
-                StmtKind::Aux { .. } => it.aux.extend(formula(kind)),
+                StmtKind::Aux { .. } => aux.extend(formula(kind)),
                 StmtKind::Function { name, params, .. } => {
                     let key = name.key().to_string();
                     let name_text = name.text.to_string();
                     let params = params.iter().map(|p| p.key().to_string()).collect();
                     let recursive = info.recursive.contains(&key);
                     if let Some(body) = formula(kind) {
-                        let def = FuncDef {
-                            name: name_text,
-                            params,
-                            body,
-                            recursive,
-                        };
-                        it.funcs.insert(key, def);
+                        let def = (name_text, params, recursive, body);
+                        let next = funcs.len() as u32;
+                        let id = *callees.funcs.entry(key).or_insert(next);
+                        match funcs.get_mut(id as usize) {
+                            Some(old) => *old = def,
+                            None => funcs.push(def),
+                        }
                     }
                 }
                 StmtKind::Table { name, .. } => {
-                    it.table_ids.insert(name.key().to_string(), n_tables);
+                    callees.tables.insert(name.key().to_string(), n_tables);
                     n_tables += 1;
                 }
                 _ => {}
             }
         }
+        // The calls read the arity of a function before its body is resolved.
+        it.funcs = funcs
+            .iter()
+            .map(|(name, params, recursive, _)| FuncDef {
+                name: name.clone(),
+                arity: params.len(),
+                body: 0,
+                recursive: *recursive,
+            })
+            .collect();
+        it.f = f
+            .into_iter()
+            .map(|e| it.resolve(&e, &[], &callees))
+            .collect();
+        it.aux = aux
+            .into_iter()
+            .map(|e| it.resolve(&e, &[], &callees))
+            .collect();
+        it.named = named
+            .into_iter()
+            .map(|e| it.resolve(&e, &[], &callees))
+            .collect();
+        for (id, (_, params, _, body)) in funcs.into_iter().enumerate() {
+            let body = it.resolve(&body, &params, &callees);
+            if let Some(def) = it.funcs.get_mut(id) {
+                def.body = body;
+            }
+        }
+        it.nodes.shrink_to_fit();
+        it.args.shrink_to_fit();
         it
+    }
+
+    /// Adds the nodes of `root` and returns the index of its own. `formals` are those of
+    /// the function whose body `root` is, empty elsewhere. It walks on a list of its own,
+    /// so the depth of a formula costs no stack.
+    fn resolve(&mut self, root: &Expr, formals: &[String], callees: &Callees) -> u32 {
+        /// A place for a node that the walk fills later.
+        fn place<'e>(nodes: &mut Vec<Node>, work: &mut Vec<(&'e Expr, u32)>, e: &'e Expr) -> u32 {
+            let at = nodes.len() as u32;
+            nodes.push(Node::Nan);
+            work.push((e, at));
+            at
+        }
+        let mut work = Vec::new();
+        let top = place(&mut self.nodes, &mut work, root);
+        while let Some((e, at)) = work.pop() {
+            let nodes = &mut self.nodes;
+            let node = match e {
+                Expr::Num { value, .. } => Node::Num(*value),
+                Expr::Name(id) => self.named_place(id.key(), formals, callees),
+                Expr::Index(_) | Expr::Error { .. } => Node::Nan,
+                Expr::Unary { op, operand, .. } => {
+                    Node::Unary(*op, place(nodes, &mut work, operand))
+                }
+                Expr::Binary { op, lhs, rhs, .. } => {
+                    let l = place(nodes, &mut work, lhs);
+                    Node::Binary(*op, l, place(nodes, &mut work, rhs))
+                }
+                Expr::If {
+                    cond, then, else_, ..
+                } => {
+                    let c = place(nodes, &mut work, cond);
+                    let t = place(nodes, &mut work, then);
+                    Node::If(c, t, place(nodes, &mut work, else_))
+                }
+                Expr::Call { name, args, .. } => {
+                    let key = name.key();
+                    if let Some(&id) = callees.funcs.get(key) {
+                        let arity = self.funcs.get(id as usize).map(|d| d.arity);
+                        if arity != Some(args.len()) {
+                            Node::Nan
+                        } else {
+                            let first = self.args.len() as u32;
+                            for a in args {
+                                let a = place(nodes, &mut work, a);
+                                self.args.push(a);
+                            }
+                            Node::Call(id, first)
+                        }
+                    } else if let Some(&id) = callees.tables.get(key) {
+                        match &args[..] {
+                            [a] => Node::Table(id, place(nodes, &mut work, a)),
+                            _ => Node::Nan,
+                        }
+                    } else if key == "delay" {
+                        self.delay_place(args, formals)
+                    } else {
+                        match &args[..] {
+                            [a] => Node::Builtin1(Builtin1::of(key), place(nodes, &mut work, a)),
+                            [a, b] => {
+                                let x = place(nodes, &mut work, a);
+                                Node::Builtin2(Builtin2::of(key), x, place(nodes, &mut work, b))
+                            }
+                            _ => Node::Nan,
+                        }
+                    }
+                }
+            };
+            if let Some(slot) = self.nodes.get_mut(at as usize) {
+                *slot = node;
+            }
+        }
+        top
+    }
+
+    /// What a name in a formula with the formals `formals` reads.
+    fn named_place(&self, key: &str, formals: &[String], callees: &Callees) -> Node {
+        // The same order as `lower`: a declared formal wins, even one named `argK`.
+        if let Some(pos) = formals.iter().position(|p| p == key) {
+            return Node::Formal(pos as u32);
+        }
+        if let Some(k) = key.strip_prefix("arg")
+            && let Ok(k @ 1..=9) = k.parse::<usize>()
+            && k <= formals.len()
+        {
+            return Node::Formal(k as u32 - 1);
+        }
+        if key == "t" {
+            return Node::Param(self.n_p as u32);
+        }
+        if key == "pi" {
+            return Node::Num(std::f64::consts::PI);
+        }
+        if let Some(&i) = self.states.get(key) {
+            return Node::State(i as u32);
+        }
+        if let Some(&j) = self.params.get(key) {
+            return Node::Param(j as u32);
+        }
+        if let Some(&v) = self.numbers.get(key) {
+            return Node::Num(v);
+        }
+        match callees.named.get(key) {
+            Some(&id) => Node::Named(id),
+            None => Node::Nan,
+        }
+    }
+
+    /// A `delay` call is a read of its hidden parameter slot, by the rule `lower_dde` uses.
+    fn delay_place(&self, args: &[Expr], formals: &[String]) -> Node {
+        let slot = delays::classify(args, formals, self)
+            .ok()
+            .and_then(|(state, time)| self.delay_slots.get(&DelaySlot { state, time }.key()));
+        match slot {
+            Some(&j) => Node::Param(j as u32),
+            None => Node::Nan,
+        }
+    }
+
+    /// The node at `i`. A child index is always one that [`Interp::resolve`] made.
+    fn node(&self, i: u32) -> Node {
+        self.nodes.get(i as usize).copied().unwrap_or(Node::Nan)
+    }
+
+    /// The argument nodes of a call of `def` whose first is at `first`.
+    fn call_args(&self, first: u32, def: &FuncDef) -> &[u32] {
+        self.args
+            .get(first as usize..first as usize + def.arity)
+            .unwrap_or(&[])
     }
 
     pub fn n(&self) -> usize {
@@ -941,21 +1243,21 @@ impl Interp {
             p,
             frames: Vec::new(),
             spine: Vec::new(),
-            cache: HashMap::new(),
-            visiting: HashSet::new(),
+            cache: Vec::new(),
+            visiting: Vec::new(),
             depth: 0,
             max_depth: depth_limit::<S>(),
             failed: false,
         };
         for (i, o) in out_f.iter_mut().enumerate() {
             *o = match self.f.get(i) {
-                Some(e) => cx.ev(e).0,
+                Some(&e) => cx.ev(e).0,
                 None => nan,
             };
         }
         for (i, o) in out_aux.iter_mut().enumerate() {
             *o = match self.aux.get(i) {
-                Some(e) => cx.ev(e).0,
+                Some(&e) => cx.ev(e).0,
                 None => nan,
             };
         }
@@ -972,24 +1274,56 @@ impl Interp {
 /// subtrees, and its `^` rule looks at the folded exponent, so the walker tracks the same.
 type V<S> = (S, bool);
 
-struct Frame<'a, S> {
-    params: &'a [String],
-    args: Vec<V<S>>,
-}
-
 struct Ctx<'a, S: Scalar> {
     it: &'a Interp,
     x: &'a [S],
     p: &'a [S],
-    frames: Vec<Frame<'a, S>>,
+    /// The arguments of the calls that are open, the innermost last.
+    frames: Vec<Vec<V<S>>>,
     /// The operators and right operands of the chains being walked.
-    spine: Vec<(BinaryOp, &'a Expr)>,
-    /// Fixed and derived quantities, evaluated once per call in the global scope.
-    cache: HashMap<&'a str, V<S>>,
-    visiting: HashSet<&'a str>,
+    spine: Vec<(BinaryOp, u32)>,
+    /// Fixed and derived quantities, evaluated once per call in the global scope. Empty
+    /// until the first of them is read, as `visiting`, one bit for each.
+    cache: Vec<Option<V<S>>>,
+    visiting: Vec<u64>,
     depth: usize,
     max_depth: usize,
     failed: bool,
+}
+
+/// The cached value of the fixed quantity `id`, or whether its formula is being walked: the
+/// first time `Ok(None)`, and `Err` when it reads itself.
+fn open_named<V: Copy>(
+    cache: &mut Vec<Option<V>>,
+    visiting: &mut Vec<u64>,
+    count: usize,
+    id: usize,
+) -> Result<Option<V>, ()> {
+    if cache.is_empty() {
+        cache.resize(count, None);
+        visiting.resize(count.div_ceil(64), 0);
+    }
+    if let Some(v) = cache.get(id).copied().flatten() {
+        return Ok(Some(v));
+    }
+    let bit = 1u64 << (id % 64);
+    match visiting.get_mut(id / 64) {
+        Some(w) if *w & bit == 0 => {
+            *w |= bit;
+            Ok(None)
+        }
+        _ => Err(()),
+    }
+}
+
+/// Keeps the value of the fixed quantity `id`, whose formula is done.
+fn close_named<V>(cache: &mut [Option<V>], visiting: &mut [u64], id: usize, v: V) {
+    if let Some(w) = visiting.get_mut(id / 64) {
+        *w &= !(1u64 << (id % 64));
+    }
+    if let Some(c) = cache.get_mut(id) {
+        *c = Some(v);
+    }
 }
 
 fn b2f(b: bool) -> f64 {
@@ -1005,7 +1339,7 @@ impl<'a, S: Scalar> Ctx<'a, S> {
         (S::nan(), true)
     }
 
-    fn ev(&mut self, e: &'a Expr) -> V<S> {
+    fn ev(&mut self, e: u32) -> V<S> {
         if self.depth >= self.max_depth {
             self.failed = true;
             return Self::nan();
@@ -1016,19 +1350,26 @@ impl<'a, S: Scalar> Ctx<'a, S> {
         r
     }
 
-    fn ev_inner(&mut self, e: &'a Expr) -> V<S> {
-        match e {
-            Expr::Num { value, .. } => (S::from_f64(*value), true),
-            Expr::Name(id) => self.name(id),
-            Expr::Index(_) | Expr::Error { .. } => Self::nan(),
-            Expr::Unary { op, operand, .. } => self.unary(*op, operand),
-            Expr::Binary { op, lhs, rhs, .. } => match **lhs {
-                Expr::Binary { .. } => self.chain(e),
-                _ => self.binary(*op, lhs, rhs),
+    fn ev_inner(&mut self, e: u32) -> V<S> {
+        let it = self.it;
+        match it.node(e) {
+            Node::Num(value) => (S::from_f64(value), true),
+            Node::State(i) => (self.x.get(i as usize).copied().unwrap_or(S::nan()), false),
+            Node::Param(j) => (self.p.get(j as usize).copied().unwrap_or(S::nan()), false),
+            Node::Formal(k) => self
+                .frames
+                .last()
+                .and_then(|args| args.get(k as usize))
+                .copied()
+                .unwrap_or_else(Self::nan),
+            Node::Named(id) => self.named(id),
+            Node::Nan => Self::nan(),
+            Node::Unary(op, operand) => self.unary(op, operand),
+            Node::Binary(op, lhs, rhs) => match it.node(lhs) {
+                Node::Binary(..) => self.chain(e),
+                _ => self.binary(op, lhs, rhs),
             },
-            Expr::If {
-                cond, then, else_, ..
-            } => {
+            Node::If(cond, then, else_) => {
                 let (c, cc) = self.ev(cond);
                 let (v, vc) = if c.value() != 0.0 {
                     self.ev(then)
@@ -1037,12 +1378,32 @@ impl<'a, S: Scalar> Ctx<'a, S> {
                 };
                 (v, cc && vc)
             }
-            Expr::Call { name, args, .. } => self.call(name, args),
+            Node::Call(func, first) => self.call(func, first),
+            Node::Table(id, a) => {
+                let (x, c) = self.ev(a);
+                let data = it.tables.get(id as usize).map(Vec::as_slice);
+                (x.table(data.unwrap_or(&[])), c)
+            }
+            Node::Builtin1(f, a) => {
+                let (x, c) = self.ev(a);
+                match call1(f, x) {
+                    Some(r) => (r, c),
+                    None => Self::nan(),
+                }
+            }
+            Node::Builtin2(f, a, b) => {
+                let (x, ca) = self.ev(a);
+                let (y, cb) = self.ev(b);
+                match call2(f, x, y) {
+                    Some(r) => (r, ca && cb),
+                    None => Self::nan(),
+                }
+            }
         }
     }
 
     #[inline(never)]
-    fn unary(&mut self, op: UnaryOp, operand: &'a Expr) -> V<S> {
+    fn unary(&mut self, op: UnaryOp, operand: u32) -> V<S> {
         let (a, c) = self.ev(operand);
         match op {
             UnaryOp::Neg => (-a, c),
@@ -1051,7 +1412,7 @@ impl<'a, S: Scalar> Ctx<'a, S> {
     }
 
     #[inline(never)]
-    fn binary(&mut self, op: BinaryOp, l: &'a Expr, r: &'a Expr) -> V<S> {
+    fn binary(&mut self, op: BinaryOp, l: u32, r: u32) -> V<S> {
         let (a, ca) = self.ev(l);
         let (b, cb) = self.ev(r);
         (binary_value(op, a, b, cb), ca && cb)
@@ -1060,11 +1421,12 @@ impl<'a, S: Scalar> Ctx<'a, S> {
     /// A left chain such as `a+b-c`, in a loop, so that its length costs no depth. The
     /// operands are evaluated from the left, in the order of the recursion.
     #[inline(never)]
-    fn chain(&mut self, e: &'a Expr) -> V<S> {
+    fn chain(&mut self, e: u32) -> V<S> {
+        let it = self.it;
         let base = self.spine.len();
         let mut left = e;
-        while let Expr::Binary { op, lhs, rhs, .. } = left {
-            self.spine.push((*op, &**rhs));
+        while let Node::Binary(op, lhs, rhs) = it.node(left) {
+            self.spine.push((op, rhs));
             left = lhs;
         }
         let (mut a, mut ca) = self.ev(left);
@@ -1078,119 +1440,45 @@ impl<'a, S: Scalar> Ctx<'a, S> {
         (a, ca)
     }
 
-    #[inline(never)]
-    fn name(&mut self, id: &'a Ident) -> V<S> {
-        let key = id.key();
-        let it = self.it;
-        if let Some(fr) = self.frames.last() {
-            // The same order as `lower`: a declared formal wins, even one named `argK`.
-            if let Some(pos) = fr.params.iter().position(|p| p == key) {
-                return fr.args.get(pos).copied().unwrap_or_else(Self::nan);
-            }
-            if let Some(k) = key.strip_prefix("arg")
-                && let Ok(k @ 1..=9) = k.parse::<usize>()
-                && let Some(&v) = fr.args.get(k - 1)
-            {
-                return v;
-            }
-        }
-        if key == "t" {
-            return (self.p.get(it.n_p).copied().unwrap_or(S::nan()), false);
-        }
-        if key == "pi" {
-            return (S::from_f64(std::f64::consts::PI), true);
-        }
-        if let Some(&i) = it.states.get(key) {
-            return (self.x.get(i).copied().unwrap_or(S::nan()), false);
-        }
-        if let Some(&j) = it.params.get(key) {
-            return (self.p.get(j).copied().unwrap_or(S::nan()), false);
-        }
-        if let Some(&v) = it.numbers.get(key) {
-            return (S::from_f64(v), true);
-        }
-        if let Some((k, rhs)) = it.named.get_key_value(key) {
-            return self.named(k.as_str(), rhs);
-        }
-        Self::nan()
-    }
-
     /// A fixed quantity or derived parameter, evaluated in the global scope.
-    fn named(&mut self, key: &'a str, rhs: &'a Expr) -> V<S> {
-        if let Some(&v) = self.cache.get(key) {
-            return v;
+    #[inline(never)]
+    fn named(&mut self, id: u32) -> V<S> {
+        let it = self.it;
+        let id = id as usize;
+        match open_named(&mut self.cache, &mut self.visiting, it.named.len(), id) {
+            Ok(Some(v)) => return v,
+            Ok(None) => {}
+            Err(()) => return Self::nan(),
         }
-        if !self.visiting.insert(key) {
+        let Some(&rhs) = it.named.get(id) else {
             return Self::nan();
-        }
+        };
         let saved = std::mem::take(&mut self.frames);
         let v = self.ev(rhs);
         self.frames = saved;
-        self.visiting.remove(key);
-        self.cache.insert(key, v);
+        close_named(&mut self.cache, &mut self.visiting, id, v);
         v
     }
 
-    /// A `delay` call is a read of its hidden parameter slot, by the rule `lower_dde` uses.
-    fn delay(&mut self, args: &'a [Expr]) -> V<S> {
-        let it = self.it;
-        let formals = self.frames.last().map_or(&[][..], |f| f.params);
-        let idx = delays::classify(args, formals, it)
-            .ok()
-            .and_then(|(state, time)| it.delay_slots.get(&DelaySlot { state, time }.key()));
-        match idx {
-            Some(&j) => (self.p.get(j).copied().unwrap_or(S::nan()), false),
-            None => Self::nan(),
-        }
-    }
-
     #[inline(never)]
-    fn call(&mut self, name: &'a Ident, args: &'a [Expr]) -> V<S> {
-        let key = name.key();
+    fn call(&mut self, func: u32, first: u32) -> V<S> {
         let it = self.it;
-        if let Some(FuncDef { params, body, .. }) = it.funcs.get(key) {
-            if params.len() != args.len() {
-                return Self::nan();
-            }
-            let vals: Vec<V<S>> = args.iter().map(|a| self.ev(a)).collect();
-            if self.frames.len() >= self.max_depth {
-                self.failed = true;
-                return Self::nan();
-            }
-            self.frames.push(Frame { params, args: vals });
-            let v = self.ev(body);
-            self.frames.pop();
-            return v;
+        let Some(def) = it.funcs.get(func as usize) else {
+            return Self::nan();
+        };
+        let vals: Vec<V<S>> = it
+            .call_args(first, def)
+            .iter()
+            .map(|&a| self.ev(a))
+            .collect();
+        if self.frames.len() >= self.max_depth {
+            self.failed = true;
+            return Self::nan();
         }
-        if let Some(&id) = it.table_ids.get(key) {
-            let [a] = args else {
-                return Self::nan();
-            };
-            let (x, c) = self.ev(a);
-            let data = it.tables.get(id).map(Vec::as_slice).unwrap_or(&[]);
-            return (x.table(data), c);
-        }
-        if key == "delay" {
-            return self.delay(args);
-        }
-        match args {
-            [a] => {
-                let (x, c) = self.ev(a);
-                match call1(key, x) {
-                    Some(r) => (r, c),
-                    None => Self::nan(),
-                }
-            }
-            [a, b] => {
-                let (x, ca) = self.ev(a);
-                let (y, cb) = self.ev(b);
-                match call2(key, x, y) {
-                    Some(r) => (r, ca && cb),
-                    None => Self::nan(),
-                }
-            }
-            _ => Self::nan(),
-        }
+        self.frames.push(vals);
+        let v = self.ev(def.body);
+        self.frames.pop();
+        v
     }
 }
 
@@ -1199,24 +1487,24 @@ impl<'a, S: Scalar> Ctx<'a, S> {
 /// A pending step of the heap machine. Each one runs on the values that the steps pushed
 /// after it left on the value stack.
 #[derive(Clone, Copy)]
-enum Task<'a> {
-    /// Push the value of an expression.
-    Eval(&'a Expr),
+enum Task {
+    /// Push the value of a node.
+    Eval(u32),
     Unary(UnaryOp),
     Binary(BinaryOp),
     /// The condition is on top: evaluate one arm, then join.
-    Pick(&'a Expr, &'a Expr),
+    Pick(u32, u32),
     /// The arm is on top; the flag is the constness of the condition.
     Join(bool),
-    /// The arguments are the top `params.len()` values: open a frame over them.
-    Enter(&'a FuncDef),
+    /// The arguments are the top values, as many as the formals: open a frame over them.
+    Enter(u32),
     /// The body is on top: close the frame and drop its arguments.
     Leave,
-    Table(usize),
-    Builtin1(&'a str),
-    Builtin2(&'a str),
+    Table(u32),
+    Builtin1(Builtin1),
+    Builtin2(Builtin2),
     /// A fixed quantity or derived parameter is on top: close its scope and cache it.
-    Named(&'a str),
+    Named(u32),
 }
 
 /// A frame of a user function over the value stack, or (with `def` empty) the global
@@ -1261,11 +1549,11 @@ struct Machine<'a, S: Scalar> {
     it: &'a Interp,
     x: &'a [S],
     p: &'a [S],
-    tasks: Vec<Task<'a>>,
+    tasks: Vec<Task>,
     vals: Vec<V<S>>,
     frames: Vec<MFrame<'a>>,
-    cache: HashMap<&'a str, V<S>>,
-    visiting: HashSet<&'a str>,
+    cache: Vec<Option<V<S>>>,
+    visiting: Vec<u64>,
     /// Frames of recursive functions open now.
     active: usize,
     cap: usize,
@@ -1282,8 +1570,8 @@ impl<'a, S: Scalar> Machine<'a, S> {
             tasks: Vec::new(),
             vals: Vec::new(),
             frames: Vec::new(),
-            cache: HashMap::new(),
-            visiting: HashSet::new(),
+            cache: Vec::new(),
+            visiting: Vec::new(),
             active: 0,
             cap,
             polled: 0,
@@ -1294,21 +1582,21 @@ impl<'a, S: Scalar> Machine<'a, S> {
         let it = self.it;
         for (i, o) in out_f.iter_mut().enumerate() {
             *o = match it.f.get(i) {
-                Some(e) => self.value(e)?,
+                Some(&e) => self.value(e)?,
                 None => S::nan(),
             };
         }
         for (i, o) in out_aux.iter_mut().enumerate() {
             *o = match it.aux.get(i) {
-                Some(e) => self.value(e)?,
+                Some(&e) => self.value(e)?,
                 None => S::nan(),
             };
         }
         Ok(())
     }
 
-    /// The value of one top-level expression.
-    fn value(&mut self, e: &'a Expr) -> Result<S, EvalError> {
+    /// The value of one top-level formula.
+    fn value(&mut self, e: u32) -> Result<S, EvalError> {
         push(&mut self.tasks, Task::Eval(e))?;
         while let Some(t) = self.tasks.pop() {
             self.step(t)?;
@@ -1326,7 +1614,7 @@ impl<'a, S: Scalar> Machine<'a, S> {
         push(&mut self.vals, v)
     }
 
-    fn task(&mut self, t: Task<'a>) -> Result<(), EvalError> {
+    fn task(&mut self, t: Task) -> Result<(), EvalError> {
         push(&mut self.tasks, t)
     }
 
@@ -1334,7 +1622,7 @@ impl<'a, S: Scalar> Machine<'a, S> {
         self.put((S::nan(), true))
     }
 
-    fn step(&mut self, t: Task<'a>) -> Result<(), EvalError> {
+    fn step(&mut self, t: Task) -> Result<(), EvalError> {
         match t {
             Task::Eval(e) => self.eval(e),
             Task::Unary(op) => {
@@ -1358,7 +1646,10 @@ impl<'a, S: Scalar> Machine<'a, S> {
                 let (v, vc) = self.pop();
                 self.put((v, cc && vc))
             }
-            Task::Enter(def) => {
+            Task::Enter(func) => {
+                let Some(def) = self.it.funcs.get(func as usize) else {
+                    return self.nan();
+                };
                 if def.recursive {
                     if self.active >= self.cap {
                         return Err(EvalError::Depth {
@@ -1369,7 +1660,7 @@ impl<'a, S: Scalar> Machine<'a, S> {
                     self.active += 1;
                     poll_calls(&mut self.polled, &def.name)?;
                 }
-                let base = self.vals.len().saturating_sub(def.params.len());
+                let base = self.vals.len().saturating_sub(def.arity);
                 if def.recursive {
                     // The DAG reads a formal of a recursive body as the leaf `Arg(k)`,
                     // which is never a constant, so `x^e` there is `pow` even when the
@@ -1386,7 +1677,7 @@ impl<'a, S: Scalar> Machine<'a, S> {
                     },
                 )?;
                 self.task(Task::Leave)?;
-                self.task(Task::Eval(&def.body))
+                self.task(Task::Eval(def.body))
             }
             Task::Leave => {
                 let mut v = self.pop();
@@ -1403,161 +1694,115 @@ impl<'a, S: Scalar> Machine<'a, S> {
             }
             Task::Table(id) => {
                 let (x, c) = self.pop();
-                let data = self.it.tables.get(id).map(Vec::as_slice).unwrap_or(&[]);
-                self.put((x.table(data), c))
+                let data = self.it.tables.get(id as usize).map(Vec::as_slice);
+                self.put((x.table(data.unwrap_or(&[])), c))
             }
-            Task::Builtin1(key) => {
+            Task::Builtin1(f) => {
                 let (x, c) = self.pop();
-                match call1(key, x) {
+                match call1(f, x) {
                     Some(r) => self.put((r, c)),
                     None => self.nan(),
                 }
             }
-            Task::Builtin2(key) => {
+            Task::Builtin2(f) => {
                 let (y, cb) = self.pop();
                 let (x, ca) = self.pop();
-                match call2(key, x, y) {
+                match call2(f, x, y) {
                     Some(r) => self.put((r, ca && cb)),
                     None => self.nan(),
                 }
             }
-            Task::Named(key) => {
+            Task::Named(id) => {
                 let v = self.pop();
                 self.frames.pop();
-                self.visiting.remove(key);
-                self.cache.insert(key, v);
+                close_named(&mut self.cache, &mut self.visiting, id as usize, v);
                 self.put(v)
             }
         }
     }
 
-    fn eval(&mut self, e: &'a Expr) -> Result<(), EvalError> {
-        match e {
-            Expr::Num { value, .. } => self.put((S::from_f64(*value), true)),
-            Expr::Name(id) => self.name(id),
-            Expr::Index(_) | Expr::Error { .. } => self.nan(),
-            Expr::Unary { op, operand, .. } => {
-                self.task(Task::Unary(*op))?;
+    fn eval(&mut self, e: u32) -> Result<(), EvalError> {
+        let it = self.it;
+        match it.node(e) {
+            Node::Num(value) => self.put((S::from_f64(value), true)),
+            Node::State(i) => {
+                let x = self.x.get(i as usize).copied().unwrap_or(S::nan());
+                self.put((x, false))
+            }
+            Node::Param(j) => {
+                let p = self.p.get(j as usize).copied().unwrap_or(S::nan());
+                self.put((p, false))
+            }
+            Node::Formal(k) => {
+                let v = self
+                    .frames
+                    .last()
+                    .and_then(|fr| self.vals.get(fr.base + k as usize))
+                    .copied()
+                    .unwrap_or((S::nan(), true));
+                self.put(v)
+            }
+            Node::Named(id) => self.named(id),
+            Node::Nan => self.nan(),
+            Node::Unary(op, operand) => {
+                self.task(Task::Unary(op))?;
                 self.task(Task::Eval(operand))
             }
-            Expr::Binary { op, lhs, rhs, .. } => {
-                self.task(Task::Binary(*op))?;
+            Node::Binary(op, lhs, rhs) => {
+                self.task(Task::Binary(op))?;
                 self.task(Task::Eval(rhs))?;
                 self.task(Task::Eval(lhs))
             }
-            Expr::If {
-                cond, then, else_, ..
-            } => {
+            Node::If(cond, then, else_) => {
                 self.task(Task::Pick(then, else_))?;
                 self.task(Task::Eval(cond))
             }
-            Expr::Call { name, args, .. } => self.call(name, args),
-        }
-    }
-
-    /// The formals of the innermost frame and their values, if it is a function frame.
-    fn frame_args(&self) -> Option<(&'a [String], &[V<S>])> {
-        let fr = self.frames.last()?;
-        let def = fr.def?;
-        Some((&def.params, self.vals.get(fr.base..).unwrap_or(&[])))
-    }
-
-    fn name(&mut self, id: &'a Ident) -> Result<(), EvalError> {
-        let key = id.key();
-        let it = self.it;
-        if let Some((params, args)) = self.frame_args() {
-            // The same order as `Ctx::name`.
-            if let Some(pos) = params.iter().position(|p| p == key) {
-                let v = args.get(pos).copied().unwrap_or((S::nan(), true));
-                return self.put(v);
+            Node::Call(func, first) => {
+                let Some(def) = it.funcs.get(func as usize) else {
+                    return self.nan();
+                };
+                self.task(Task::Enter(func))?;
+                for &a in it.call_args(first, def).iter().rev() {
+                    self.task(Task::Eval(a))?;
+                }
+                Ok(())
             }
-            if let Some(k) = key.strip_prefix("arg")
-                && let Ok(k @ 1..=9) = k.parse::<usize>()
-                && k <= params.len()
-                && let Some(&v) = args.get(k - 1)
-            {
-                return self.put(v);
-            }
-        }
-        if key == "t" {
-            return self.put((self.p.get(it.n_p).copied().unwrap_or(S::nan()), false));
-        }
-        if key == "pi" {
-            return self.put((S::from_f64(std::f64::consts::PI), true));
-        }
-        if let Some(&i) = it.states.get(key) {
-            return self.put((self.x.get(i).copied().unwrap_or(S::nan()), false));
-        }
-        if let Some(&j) = it.params.get(key) {
-            return self.put((self.p.get(j).copied().unwrap_or(S::nan()), false));
-        }
-        if let Some(&v) = it.numbers.get(key) {
-            return self.put((S::from_f64(v), true));
-        }
-        if let Some((k, rhs)) = it.named.get_key_value(key) {
-            let k = k.as_str();
-            if let Some(&v) = self.cache.get(k) {
-                return self.put(v);
-            }
-            if !self.visiting.insert(k) {
-                return self.nan();
-            }
-            // A scope frame with no formals: the quantity sees only global names.
-            let base = self.vals.len();
-            push(&mut self.frames, MFrame { def: None, base })?;
-            self.task(Task::Named(k))?;
-            return self.task(Task::Eval(rhs));
-        }
-        self.nan()
-    }
-
-    fn delay(&mut self, args: &'a [Expr]) -> Result<(), EvalError> {
-        let it = self.it;
-        let formals = self.frame_args().map_or(&[][..], |(f, _)| f);
-        let idx = delays::classify(args, formals, it)
-            .ok()
-            .and_then(|(state, time)| it.delay_slots.get(&DelaySlot { state, time }.key()));
-        match idx {
-            Some(&j) => self.put((self.p.get(j).copied().unwrap_or(S::nan()), false)),
-            None => self.nan(),
-        }
-    }
-
-    fn call(&mut self, name: &'a Ident, args: &'a [Expr]) -> Result<(), EvalError> {
-        let key = name.key();
-        let it = self.it;
-        if let Some(def) = it.funcs.get(key) {
-            if def.params.len() != args.len() {
-                return self.nan();
-            }
-            self.task(Task::Enter(def))?;
-            for a in args.iter().rev() {
-                self.task(Task::Eval(a))?;
-            }
-            return Ok(());
-        }
-        if let Some(&id) = it.table_ids.get(key) {
-            let [a] = args else {
-                return self.nan();
-            };
-            self.task(Task::Table(id))?;
-            return self.task(Task::Eval(a));
-        }
-        if key == "delay" {
-            return self.delay(args);
-        }
-        match args {
-            [a] => {
-                self.task(Task::Builtin1(key))?;
+            Node::Table(id, a) => {
+                self.task(Task::Table(id))?;
                 self.task(Task::Eval(a))
             }
-            [a, b] => {
-                self.task(Task::Builtin2(key))?;
+            Node::Builtin1(f, a) => {
+                self.task(Task::Builtin1(f))?;
+                self.task(Task::Eval(a))
+            }
+            Node::Builtin2(f, a, b) => {
+                self.task(Task::Builtin2(f))?;
                 self.task(Task::Eval(b))?;
                 self.task(Task::Eval(a))
             }
-            _ => self.nan(),
         }
+    }
+
+    fn named(&mut self, id: u32) -> Result<(), EvalError> {
+        let it = self.it;
+        match open_named(
+            &mut self.cache,
+            &mut self.visiting,
+            it.named.len(),
+            id as usize,
+        ) {
+            Ok(Some(v)) => return self.put(v),
+            Ok(None) => {}
+            Err(()) => return self.nan(),
+        }
+        let Some(&rhs) = it.named.get(id as usize) else {
+            return self.nan();
+        };
+        // A scope frame with no formals: the quantity sees only global names.
+        let base = self.vals.len();
+        push(&mut self.frames, MFrame { def: None, base })?;
+        self.task(Task::Named(id))?;
+        self.task(Task::Eval(rhs))
     }
 }
 
@@ -1584,44 +1829,44 @@ fn binary_value<S: Scalar>(op: BinaryOp, a: S, b: S, cb: bool) -> S {
     }
 }
 
-fn call1<S: Scalar>(key: &str, x: S) -> Option<S> {
-    Some(match key {
-        "sin" => x.sin(),
-        "cos" => x.cos(),
-        "tan" => x.tan(),
-        "asin" => x.asin(),
-        "acos" => x.acos(),
-        "atan" => x.atan(),
-        "sinh" => x.sinh(),
-        "cosh" => x.cosh(),
-        "tanh" => x.tanh(),
-        "exp" => x.exp(),
-        "ln" | "log" => x.ln(),
-        "log10" => x.log10(),
-        "sqrt" => x.sqrt(),
-        "abs" => x.abs(),
-        "erf" => x.erf(),
-        "erfc" => x.erfc(),
-        "lgamma" => x.lgamma(),
-        "flr" => x.floor(),
-        "ceil" => x.ceil(),
-        "heav" => x.heav(),
-        "sign" => x.sign(),
-        _ => return None,
+fn call1<S: Scalar>(f: Builtin1, x: S) -> Option<S> {
+    Some(match f {
+        Builtin1::Sin => x.sin(),
+        Builtin1::Cos => x.cos(),
+        Builtin1::Tan => x.tan(),
+        Builtin1::Asin => x.asin(),
+        Builtin1::Acos => x.acos(),
+        Builtin1::Atan => x.atan(),
+        Builtin1::Sinh => x.sinh(),
+        Builtin1::Cosh => x.cosh(),
+        Builtin1::Tanh => x.tanh(),
+        Builtin1::Exp => x.exp(),
+        Builtin1::Ln => x.ln(),
+        Builtin1::Log10 => x.log10(),
+        Builtin1::Sqrt => x.sqrt(),
+        Builtin1::Abs => x.abs(),
+        Builtin1::Erf => x.erf(),
+        Builtin1::Erfc => x.erfc(),
+        Builtin1::Lgamma => x.lgamma(),
+        Builtin1::Floor => x.floor(),
+        Builtin1::Ceil => x.ceil(),
+        Builtin1::Heav => x.heav(),
+        Builtin1::Sign => x.sign(),
+        Builtin1::Unknown => return None,
     })
 }
 
-fn call2<S: Scalar>(key: &str, x: S, y: S) -> Option<S> {
-    Some(match key {
-        "atan2" => x.atan2(y),
-        "mod" => x.modulo(y),
-        "min" => x.min(y),
-        "max" => x.max(y),
-        "besselj" => x.besselj(y),
-        "bessely" => x.bessely(y),
-        "besseli" => x.besseli(y),
-        "besselis" => x.besselis(y),
-        _ => return None,
+fn call2<S: Scalar>(f: Builtin2, x: S, y: S) -> Option<S> {
+    Some(match f {
+        Builtin2::Atan2 => x.atan2(y),
+        Builtin2::Mod => x.modulo(y),
+        Builtin2::Min => x.min(y),
+        Builtin2::Max => x.max(y),
+        Builtin2::BesselJ => x.besselj(y),
+        Builtin2::BesselY => x.bessely(y),
+        Builtin2::BesselI => x.besseli(y),
+        Builtin2::BesselIs => x.besselis(y),
+        Builtin2::Unknown => return None,
     })
 }
 
@@ -1866,3 +2111,80 @@ fn copy_out(out: &mut [f64], src: &[f64]) {
 #[cfg(test)]
 #[path = "interp_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod place_tests {
+    use super::*;
+    use crate::eval::eval_entry;
+    use crate::lower::lower;
+    use pc_ode::{Loaded, MapLoader, SourceMap, load};
+
+    fn loaded(src: &str) -> Loaded {
+        let mut map = SourceMap::new();
+        let top = map.add("t.ode", src);
+        load(top, &mut map, &mut MapLoader::new())
+    }
+
+    fn bits(v: &[f64]) -> Vec<u64> {
+        v.iter().map(|a| a.to_bits()).collect()
+    }
+
+    /// Every way a name can be read gives the bits of the lowered model: formals that hide a
+    /// state, a parameter, `t` and `pi`, `argK`, numbers, fixed quantities that read each
+    /// other and are read twice, tables, chains, and recursive calls on the heap machine.
+    #[test]
+    fn resolved_names_read_what_the_lowered_model_reads() {
+        // One node for each node of a formula, so a large model stays small.
+        assert!(std::mem::size_of::<Node>() <= 16);
+        let common = "par a=1.5, b=-0.75, q=3\nnumber w=0.3\n\
+             table tb % 5 0 4 t*t+a\n\
+             !d=a*b+pi\nk=d*x+t\nm=k-d+k\n";
+        let plain = "f(x,a,t,pi)=x*a-t+pi+arg2\ng(y)=f(y,y+1,b,w)*arg1+m\n\
+             x'=g(y)+tb(x+2)-w+a-b+y*x/m+x^2+x^q+if(x>y)then(k)else(-m)+max(x,y)^3\n\
+             y'=f(x,y,w,a)+besselj(2,x)+atan2(x,y)+mod(x,b)+sin(flr(y))+heav(x)*sign(y)+t\n\
+             aux e=m+d+k\n";
+        let recursive = "r(n,s)=if(n<=0)then(s+m)else(r(n-1,s*a+arg1))\n\
+             x'=r(3,y)+r(0,x)+tb(x)+k\ny'=r(q,m)^2-x\naux e=r(2,d)\n";
+        for body in [plain, recursive] {
+            let l = loaded(&format!("{common}{body}done\n"));
+            let mut ir = lower(&l.expanded, &l.info).unwrap_or_else(|e| panic!("{e:?}"));
+            let it = Interp::new(&l.expanded, &l.info, &ir);
+            let (f, aux) = (
+                ir.entry(&EntryKind::F).unwrap(),
+                ir.entry(&EntryKind::Aux).unwrap(),
+            );
+            for x in [[0.7, -0.2], [-1.25, 2.5], [-0.0, 0.0], [3.0, f64::NAN]] {
+                let p = [1.5, -0.75, 3.0, 0.25];
+                let (mut got_f, mut got_aux) = ([0.0; 2], [0.0; 1]);
+                it.eval(&x, &p, &mut got_f, &mut got_aux);
+                let (mut want_f, mut want_aux) = ([0.0; 2], [0.0; 1]);
+                eval_entry(&ir.dag, &f, &x, &p, &[], &mut want_f);
+                eval_entry(&ir.dag, &aux, &x, &p, &[], &mut want_aux);
+                assert_eq!(bits(&got_f), bits(&want_f), "{body}{x:?}");
+                assert_eq!(bits(&got_aux), bits(&want_aux), "{body}{x:?}");
+            }
+        }
+    }
+
+    /// Calls and names that no checked model has give NaN, on both walkers, and do not
+    /// stop the other formulas. The formulas come from a tree with errors, the sizes from a
+    /// good model of the same shape.
+    #[test]
+    fn what_cannot_be_read_is_nan() {
+        let good = loaded("par a=1\nx'=a\ny'=a\nz'=a\nu'=a\nv'=a\ndone\n");
+        let ir = lower(&good.expanded, &good.info).unwrap();
+        for recursive in ["", "r(n)=if(n<=0)then(0)else(r(n-1))\n"] {
+            let zero = if recursive.is_empty() { "0" } else { "r(2)" };
+            let l = loaded(&format!(
+                "par a=1\n{recursive}f(s)=s\ng=g+1\n\
+                 x'=nothing+{zero}\ny'=f(a,a)\nz'=unknown(a)+unknown(a,a)\nu'=g\nv'=a+{zero}\n\
+                 done\n"
+            ));
+            let it = Interp::new(&l.expanded, &l.info, &ir);
+            let mut out = [0.0; 5];
+            it.eval(&[1.0; 5], &[2.0, 0.0], &mut out, &mut []);
+            assert!(out[..4].iter().all(|v| v.is_nan()), "{out:?}");
+            assert_eq!(out[4], 2.0);
+        }
+    }
+}

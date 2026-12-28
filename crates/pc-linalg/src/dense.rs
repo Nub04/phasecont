@@ -8,7 +8,7 @@ use faer::linalg::lu::partial_pivoting::solve::{
 };
 use faer::mat::MatMut;
 use faer::perm::PermRef;
-use faer::{Conj, Mat, get_global_parallelism};
+use faer::{Conj, Mat, Par, get_global_parallelism};
 
 use crate::scale::{MARGIN, column_exponent, row_exponent, times_pow2};
 
@@ -171,13 +171,7 @@ impl Factors {
             ))),
             Default::default(),
         );
-        let mut umin = f64::INFINITY;
-        let mut umax = 0.0_f64;
-        for i in 0..n {
-            let d = m[(i, i)];
-            umin = umin.min(d.abs());
-            umax = umax.max(d.abs());
-        }
+        let (umin, umax) = pivot_range(&m, n);
         Factors {
             lu: m,
             perm_fwd,
@@ -245,6 +239,58 @@ impl Lu {
         }
     }
 
+    /// Factors the n-by-n matrix made of `rows` (its first n - 1 rows, column-major) and
+    /// `last` (its last row), the bordered matrix of a continuation. It is [`Lu::from_fn`]
+    /// on that matrix, with the same values in the same places and the same results, but it
+    /// copies each column at once instead of asking for one entry at a time. `BadShape` when
+    /// n is 0 or a length does not fit.
+    pub fn from_border_row(n: usize, rows: &[f64], last: &[f64]) -> Result<Lu, LinalgError> {
+        if n == 0 || last.len() != n || (n - 1).checked_mul(n) != Some(rows.len()) {
+            return Err(LinalgError::BadShape);
+        }
+        room(n, n)?;
+        let mut m = Mat::<f64>::with_capacity(n, n);
+        // The stride is the row capacity.
+        assert!(m.col_stride() >= n as isize);
+        // Both stay valid and unchanged until `m` is moved or reallocated, which happens
+        // only after the last write.
+        let stride = m.col_stride();
+        let base = m.as_ptr_mut();
+        let mut finite = true;
+        // SAFETY: `base` points to the storage of `m`, `stride` rows (at least n, asserted)
+        // by at least n columns (`with_capacity` reserves the columns asked for).
+        // - Each write is at `base + j * stride + i` with j < n (`last` has n entries) and
+        //   i < n, so it is inside that storage.
+        // - `col` has n - 1 doubles (`rows` has (n - 1) * n, checked above) and does not
+        //   overlap the storage, which was allocated here; a slice pointer is aligned.
+        // - `set_dims(n, n)` needs n rows and n columns within the capacity and every entry
+        //   initialized: for every j < n the loop writes the entries 0 to n - 2 (the copy)
+        //   and n - 1 of column j, and nothing between the loop and the call can leave it.
+        unsafe {
+            for (j, &end) in last.iter().enumerate() {
+                let col = &rows[(n - 1) * j..(n - 1) * (j + 1)];
+                let to = base.offset(j as isize * stride);
+                std::ptr::copy_nonoverlapping(col.as_ptr(), to, n - 1);
+                to.add(n - 1).write(end);
+                finite &= col.iter().fold(end.is_finite(), |a, v| a & v.is_finite());
+            }
+            m.set_dims(n, n);
+        }
+        if !finite {
+            return Err(LinalgError::NotFinite);
+        }
+        match Lu::factor(m, n) {
+            Err(LinalgError::Singular) => Lu::scaled(n, |i, j| {
+                if i + 1 < n {
+                    rows[(n - 1) * j + i]
+                } else {
+                    last[j]
+                }
+            }),
+            r => r,
+        }
+    }
+
     fn empty() -> Lu {
         Lu {
             n: 0,
@@ -259,7 +305,7 @@ impl Lu {
 
     fn factor(m: Mat<f64>, n: usize) -> Result<Lu, LinalgError> {
         let f = Factors::of(m, n);
-        if f.umin == 0.0 || f.umin <= (n as f64) * f64::EPSILON * f.umax {
+        if fails_pivot_test(f.umin, f.umax, n) {
             return Err(LinalgError::Singular);
         }
         Lu::finish(f, n, None)
@@ -334,17 +380,7 @@ impl Lu {
         if (0..n).any(|i| !m[(i, i)].is_finite()) {
             return Err(LinalgError::NotFinite);
         }
-        // Product of the pivots as mantissa * 2^exp, so that no partial product
-        // overflows or underflows. Scaling by a power of two is exact, so the result has
-        // the same bits as a plain running product whenever that product stays normal.
-        let mut mant = 1.0;
-        let mut exp = 0i64;
-        for i in 0..n {
-            let (mm, e) = frexp(m[(i, i)]);
-            let (mm, e2) = frexp(mant * mm);
-            mant = mm;
-            exp += i64::from(e) + i64::from(e2);
-        }
+        let (mant, mut exp) = pivot_product(&m, n);
         if let Some(s) = &scale {
             exp += s
                 .row
@@ -358,20 +394,7 @@ impl Lu {
             });
         }
         let mut det = ldexp_saturating(mant, exp);
-        // Sign of the row permutation: (-1)^(n - number of cycles).
-        let mut seen = vec![false; n];
-        let mut cycles = 0usize;
-        for start in 0..n {
-            if !seen[start] {
-                cycles += 1;
-                let mut j = start;
-                while !seen[j] {
-                    seen[j] = true;
-                    j = perm_fwd[j];
-                }
-            }
-        }
-        if (n - cycles) % 2 == 1 {
+        if odd_permutation(&perm_fwd, &mut vec![0u64; n.div_ceil(64)]) {
             det = -det;
         }
         Ok(Lu {
@@ -471,6 +494,168 @@ impl Lu {
         } else {
             Err(LinalgError::BadShape)
         }
+    }
+}
+
+/// The smallest and the largest modulus of the pivots of packed LU factors.
+fn pivot_range(lu: &Mat<f64>, n: usize) -> (f64, f64) {
+    let mut umin = f64::INFINITY;
+    let mut umax = 0.0_f64;
+    for i in 0..n {
+        let d = lu[(i, i)];
+        umin = umin.min(d.abs());
+        umax = umax.max(d.abs());
+    }
+    (umin, umax)
+}
+
+/// Whether the plain factorization counts as that of a singular matrix.
+fn fails_pivot_test(umin: f64, umax: f64, n: usize) -> bool {
+    umin == 0.0 || umin <= (n as f64) * f64::EPSILON * umax
+}
+
+/// Product of the pivots as mantissa * 2^exp, so that no partial product overflows or
+/// underflows. Scaling by a power of two is exact, so the result has the same bits as a
+/// plain running product whenever that product stays normal.
+fn pivot_product(lu: &Mat<f64>, n: usize) -> (f64, i64) {
+    let mut mant = 1.0;
+    let mut exp = 0i64;
+    for i in 0..n {
+        let (mm, e) = frexp(lu[(i, i)]);
+        let (mm, e2) = frexp(mant * mm);
+        mant = mm;
+        exp += i64::from(e) + i64::from(e2);
+    }
+    (mant, exp)
+}
+
+/// Whether the row permutation has the sign -1: (-1)^(n - number of cycles). `seen` is one
+/// bit for each row, all clear.
+fn odd_permutation(perm: &[usize], seen: &mut [u64]) -> bool {
+    let n = perm.len();
+    let mut cycles = 0usize;
+    for start in 0..n {
+        if seen[start / 64] >> (start % 64) & 1 == 0 {
+            cycles += 1;
+            let mut j = start;
+            while seen[j / 64] >> (j % 64) & 1 == 0 {
+                seen[j / 64] |= 1 << (j % 64);
+                j = perm[j];
+            }
+        }
+    }
+    (n - cycles) % 2 == 1
+}
+
+/// The largest matrix that a [`LuWork`] holds. A kept matrix of a large model would raise
+/// the memory that a run needs at its peak and could end a run that fits without it.
+pub const MAX_WORK: usize = 64;
+
+/// The storage of one factorization and solve, kept for the next matrix of the same size. A
+/// branch of a small model solves one bordered system after another, and
+/// [`Lu::from_border_row`] takes six allocations for each.
+pub struct LuWork {
+    /// Read once, so that the workspace of the solve fits every later call.
+    par: Par,
+    lu: Mat<f64>,
+    perm_fwd: Vec<usize>,
+    perm_bwd: Vec<usize>,
+    factor: MemBuffer,
+    solve: MemBuffer,
+}
+
+impl LuWork {
+    /// The storage for `n` by `n` matrices, or `None` when n is 0 or above [`MAX_WORK`], or
+    /// when an allocation is refused. The caller then factors with [`Lu`].
+    pub fn new(n: usize) -> Option<LuWork> {
+        if n == 0 || n > MAX_WORK {
+            return None;
+        }
+        let par = get_global_parallelism();
+        let mut lu = Mat::<f64>::new();
+        lu.try_reserve(n, n).ok()?;
+        // Within the reserved capacity, so this only writes the entries.
+        lu.resize_with(n, n, |_, _| 0.0);
+        let index = || {
+            let mut v = Vec::new();
+            v.try_reserve_exact(n).ok()?;
+            v.resize(n, 0usize);
+            Some(v)
+        };
+        Some(LuWork {
+            par,
+            lu,
+            perm_fwd: index()?,
+            perm_bwd: index()?,
+            factor: MemBuffer::try_new(lu_in_place_scratch::<usize, f64>(
+                n,
+                n,
+                par,
+                Default::default(),
+            ))
+            .ok()?,
+            solve: MemBuffer::try_new(solve_in_place_scratch::<usize, f64>(n, 1, par)).ok()?,
+        })
+    }
+
+    /// Solves A sol = rhs for the matrix of `rows` and `last` as in [`Lu::from_border_row`]
+    /// and returns det A: the bits of that factorization and of [`Lu::solve`].
+    ///
+    /// `None`, with `sol` untouched, for a wrong length, a value that is not finite or a
+    /// matrix that the plain factorization does not take. The caller then goes through
+    /// [`Lu::from_border_row`], which names the error or takes the scaled retry. Every call
+    /// writes all that it reads, so nothing is left of an earlier one.
+    pub fn solve_border_row(
+        &mut self,
+        rows: &[f64],
+        last: &[f64],
+        rhs: &[f64],
+        sol: &mut [f64],
+    ) -> Option<f64> {
+        let n = self.lu.nrows();
+        let m = n - 1;
+        if rows.len() != m * n || last.len() != n || rhs.len() != n || sol.len() != n {
+            return None;
+        }
+        let mut finite = true;
+        for (j, &end) in last.iter().enumerate() {
+            let col = &rows[m * j..m * (j + 1)];
+            let to = self.lu.col_as_slice_mut(j);
+            to[..m].copy_from_slice(col);
+            to[m] = end;
+            finite &= col.iter().fold(end.is_finite(), |a, v| a & v.is_finite());
+        }
+        if !finite {
+            return None;
+        }
+        let (_, perm) = lu_in_place(
+            self.lu.as_mut(),
+            &mut self.perm_fwd,
+            &mut self.perm_bwd,
+            self.par,
+            MemStack::new(&mut self.factor),
+            Default::default(),
+        );
+        let (umin, umax) = pivot_range(&self.lu, n);
+        if fails_pivot_test(umin, umax, n) || (0..n).any(|i| !self.lu[(i, i)].is_finite()) {
+            return None;
+        }
+        let (mant, exp) = pivot_product(&self.lu, n);
+        let mut det = ldexp_saturating(mant, exp);
+        if odd_permutation(perm.arrays().0, &mut [0u64; MAX_WORK.div_ceil(64)]) {
+            det = -det;
+        }
+        sol.copy_from_slice(rhs);
+        solve_in_place_with_conj(
+            self.lu.as_ref(),
+            self.lu.as_ref(),
+            perm,
+            Conj::No,
+            MatMut::from_column_major_slice_mut(sol, n, 1),
+            self.par,
+            MemStack::new(&mut self.solve),
+        );
+        Some(det)
     }
 }
 
@@ -679,5 +864,236 @@ mod tests {
         let lu = Lu::new(&[1.0, 0.0, 0.0, 1.0], 2).unwrap();
         assert_eq!(lu.solve(&mut [1.0; 3]), Err(LinalgError::BadShape));
         assert_eq!(lu.solve_transpose(&mut [1.0]), Err(LinalgError::BadShape));
+    }
+}
+
+#[cfg(test)]
+mod border_row_tests {
+    use super::testutil::Rng;
+    use super::*;
+
+    /// Everything a factorization holds or returns, as bits.
+    #[derive(Debug, PartialEq)]
+    struct Seen {
+        lu: Vec<u64>,
+        perm: Vec<usize>,
+        det: u64,
+        min_pivot: u64,
+        solved: Vec<u64>,
+        solved_transpose: Vec<u64>,
+        scaled: bool,
+        stride: isize,
+    }
+
+    fn seen(r: Result<Lu, LinalgError>) -> Result<Seen, LinalgError> {
+        r.map(|f| {
+            let n = f.n;
+            let rhs: Vec<f64> = (0..n).map(|i| 1.0 - 0.3 * i as f64).collect();
+            let mut x = rhs.clone();
+            f.solve(&mut x).unwrap();
+            let mut y = rhs;
+            f.solve_transpose(&mut y).unwrap();
+            let bits = |v: &[f64]| v.iter().map(|a| a.to_bits()).collect();
+            Seen {
+                lu: (0..n * n).map(|k| f.lu[(k % n, k / n)].to_bits()).collect(),
+                perm: f.perm_fwd.to_vec(),
+                det: f.det.to_bits(),
+                min_pivot: f.min_pivot.to_bits(),
+                solved: bits(&x),
+                solved_transpose: bits(&y),
+                scaled: f.scale.is_some(),
+                stride: f.lu.col_stride(),
+            }
+        })
+    }
+
+    /// Both constructors on the matrix of `rows` and `last`.
+    fn same(rows: &[f64], last: &[f64]) -> Result<Seen, LinalgError> {
+        let n = last.len();
+        let old = seen(Lu::from_fn(n, |i, j| {
+            if i + 1 < n {
+                rows[(n - 1) * j + i]
+            } else {
+                last[j]
+            }
+        }));
+        let new = seen(Lu::from_border_row(n, rows, last));
+        assert_eq!(new, old, "n = {n}, rows {rows:?}, last {last:?}");
+        new
+    }
+
+    #[test]
+    fn a_border_row_matrix_factors_as_from_fn_does() {
+        let mut rng = Rng(7);
+        for n in (1..=9).chain([16, 17, 64, 129, 200]) {
+            let rows: Vec<f64> = (0..(n - 1) * n).map(|_| rng.unit()).collect();
+            let last: Vec<f64> = (0..n).map(|_| rng.unit()).collect();
+            let good = same(&rows, &last).expect("a random matrix is regular");
+            assert!(!good.scaled);
+            // Not finite in the copied rows and in the last row, at the first and last place.
+            for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+                for at in [0, n - 1] {
+                    let mut l = last.clone();
+                    l[at] = bad;
+                    assert_eq!(same(&rows, &l), Err(LinalgError::NotFinite));
+                }
+                if n > 1 {
+                    for at in [0, rows.len() - 1] {
+                        let mut r = rows.clone();
+                        r[at] = bad;
+                        assert_eq!(same(&r, &last), Err(LinalgError::NotFinite));
+                    }
+                }
+            }
+            // A call after a failed one.
+            assert_eq!(same(&rows, &last), Ok(good));
+        }
+    }
+
+    #[test]
+    fn a_border_row_matrix_keeps_ties_zeros_and_singular_cases() {
+        // Equal pivot candidates, both zeros, size 1.
+        assert!(same(&[1.0, -1.0], &[1.0, 1.0]).is_ok());
+        assert!(same(&[0.0, -0.0, -0.0, 1.0, 1.0, 0.0], &[1.0, 1.0, -0.0]).is_ok());
+        assert!(same(&[], &[-3.0]).is_ok());
+        assert_eq!(same(&[], &[-0.0]), Err(LinalgError::Singular));
+        // Two equal rows, and a zero matrix.
+        assert_eq!(same(&[1.0, 2.0], &[1.0, 2.0]), Err(LinalgError::Singular));
+        assert_eq!(same(&[0.0; 6], &[0.0; 3]), Err(LinalgError::Singular));
+    }
+
+    #[test]
+    fn a_border_row_matrix_takes_the_scaled_retry() {
+        // diag(1, 1e20, 1): the plain pivot test calls it singular, the scaled one does not.
+        let s = same(&[1.0, 0.0, 0.0, 1e20, 0.0, 0.0], &[0.0, 0.0, 1.0]).expect("scaled");
+        assert!(s.scaled);
+    }
+
+    #[test]
+    fn a_border_row_matrix_of_a_wrong_shape_is_an_error() {
+        for (n, rows, last) in [
+            (0usize, 0usize, 0usize),
+            (2, 1, 2),
+            (2, 3, 2),
+            (2, 2, 1),
+            (2, 2, 3),
+            (usize::MAX, 0, 0),
+        ] {
+            let r = Lu::from_border_row(n, &vec![0.0; rows], &vec![0.0; last]);
+            assert_eq!(r.err(), Some(LinalgError::BadShape), "{n} {rows} {last}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod work_tests {
+    use super::testutil::Rng;
+    use super::*;
+
+    /// One solve in the kept storage beside [`Lu::from_border_row`]. Where the plain
+    /// factorization takes the matrix the bits are the same; else the storage refuses and
+    /// leaves `sol` as it was. Returns whether it took the matrix.
+    fn compare(work: &mut LuWork, rows: &[f64], last: &[f64], rhs: &[f64]) -> bool {
+        let n = last.len();
+        let bits = |v: &[f64]| v.iter().map(|a| a.to_bits()).collect::<Vec<u64>>();
+        let mut sol = vec![-0.625; n];
+        let got = work.solve_border_row(rows, last, rhs, &mut sol);
+        match Lu::from_border_row(n, rows, last) {
+            Ok(lu) if lu.scale.is_none() => {
+                let mut want = rhs.to_vec();
+                lu.solve(&mut want).unwrap();
+                let det = got.expect("the plain factorization takes this matrix");
+                assert_eq!(det.to_bits(), lu.det().to_bits(), "n = {n}");
+                assert_eq!(bits(&sol), bits(&want), "n = {n}");
+                true
+            }
+            _ => {
+                assert_eq!(got, None, "n = {n}");
+                assert_eq!(bits(&sol), bits(&vec![-0.625; n]));
+                false
+            }
+        }
+    }
+
+    #[test]
+    fn the_kept_storage_solves_to_the_same_bits() {
+        let mut rng = Rng(11);
+        for n in [1, 2, 3, 4, 9, 10, 17, 63, MAX_WORK] {
+            let mut work = LuWork::new(n).expect("a small workspace");
+            let m = n - 1;
+            for round in 0..4 {
+                let rows: Vec<f64> = (0..m * n).map(|_| rng.unit()).collect();
+                let last: Vec<f64> = (0..n).map(|_| rng.unit()).collect();
+                let mut rhs: Vec<f64> = (0..n).map(|_| rng.unit()).collect();
+                if round == 1 {
+                    // A right-hand side that is not finite, and both zeros, pass as in `solve`.
+                    rhs[0] = f64::NAN;
+                    rhs[m] = f64::INFINITY;
+                } else if round == 2 {
+                    rhs.iter_mut().for_each(|v| *v = -0.0);
+                }
+                assert!(compare(&mut work, &rows, &last, &rhs));
+                // A refused matrix in between: not finite, then singular.
+                let mut bad = last.clone();
+                bad[m] = f64::NAN;
+                assert!(!compare(&mut work, &rows, &bad, &rhs));
+                assert!(compare(&mut work, &rows, &last, &rhs));
+                assert!(!compare(&mut work, &rows, &vec![0.0; n], &rhs));
+                if n > 1 {
+                    let mut twice = rows.clone();
+                    for j in 0..n {
+                        twice[m * j] = last[j];
+                    }
+                    assert!(!compare(&mut work, &twice, &last, &rhs));
+                }
+                assert!(compare(&mut work, &rows, &last, &rhs));
+            }
+        }
+    }
+
+    #[test]
+    fn the_kept_storage_refuses_what_needs_the_scaled_retry_or_overflows() {
+        let mut work = LuWork::new(3).unwrap();
+        // diag(1, 1e20, 1), which only the scaled retry takes.
+        assert!(!compare(
+            &mut work,
+            &[1.0, 0.0, 0.0, 1e20, 0.0, 0.0],
+            &[0.0, 0.0, 1.0],
+            &[1.0, 2.0, 3.0],
+        ));
+        // Ties among the pivot candidates and a negative zero.
+        assert!(compare(
+            &mut work,
+            &[0.0, 1.0, 1.0, 0.0, -0.0, -0.0],
+            &[1.0, 1.0, 1.0],
+            &[-0.0, 1.0, 2.0],
+        ));
+        // Elimination that overflows.
+        let big = f64::MAX;
+        let mut work = LuWork::new(2).unwrap();
+        compare(&mut work, &[big, big], &[-big, big], &[1.0, 1.0]);
+    }
+
+    #[test]
+    fn the_kept_storage_has_a_limit_and_checks_lengths() {
+        assert!(LuWork::new(0).is_none());
+        assert!(LuWork::new(MAX_WORK + 1).is_none());
+        assert!(LuWork::new(usize::MAX).is_none());
+        let mut work = LuWork::new(2).unwrap();
+        let mut sol = [5.0, 5.0];
+        for (rows, last, rhs) in [(1, 2, 2), (2, 1, 2), (2, 2, 3)] {
+            let r = work.solve_border_row(
+                &vec![1.0; rows],
+                &vec![1.0; last],
+                &vec![1.0; rhs],
+                &mut sol,
+            );
+            assert_eq!(r, None);
+        }
+        assert_eq!(
+            work.solve_border_row(&[1.0, 0.0], &[0.0, 1.0], &[1.0, 1.0], &mut sol[..1]),
+            None
+        );
+        assert_eq!(sol, [5.0, 5.0]);
     }
 }

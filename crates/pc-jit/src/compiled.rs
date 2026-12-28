@@ -168,8 +168,9 @@ pub struct CompiledModel {
     /// Aux, JacU and JacP, by [`plain_slot`]. A model evaluates these in its inner loops, so
     /// they are found by index.
     plain: [Option<Hit>; 4],
-    /// The same for each directional kind.
-    dirs: HashMap<EntryKind, Hit>,
+    /// The same for each directional kind, in the order of their first use. A model asks for a
+    /// few of them, so a search by equality costs less than hashing the slots of a kind.
+    dirs: Vec<(EntryKind, Hit)>,
     /// The column-set entries of `JacP` by the requested columns. `None` marks a set whose code
     /// calls recursive functions, which reads the whole entry as before.
     jac_p_cols: Vec<(Vec<usize>, Option<Hit>)>,
@@ -221,7 +222,7 @@ impl CompiledModel {
             sets: Vec::new(),
             cache: None,
             plain: [None; 4],
-            dirs: HashMap::new(),
+            dirs: Vec::new(),
             jac_p_cols: Vec::new(),
             walked: HashMap::new(),
             _local: PhantomData,
@@ -268,7 +269,11 @@ impl CompiledModel {
         let slot = plain_slot(kind);
         let cached = match slot {
             Some(i) => self.plain[i],
-            None => self.dirs.get(kind).copied(),
+            None => self
+                .dirs
+                .iter()
+                .find(|(k, _)| k == kind)
+                .map(|&(_, hit)| hit),
         };
         if cached.is_some() || (!self.walked.is_empty() && self.walked.contains_key(kind)) {
             return Ok(cached);
@@ -296,7 +301,7 @@ impl CompiledModel {
         match slot {
             Some(i) => self.plain[i] = Some(hit),
             None => {
-                self.dirs.insert(kind.clone(), hit);
+                self.dirs.push((kind.clone(), hit));
             }
         }
         Ok(Some(hit))

@@ -55,6 +55,14 @@ pub(crate) struct Model2<'a> {
     free: [usize; 2],
     /// Parameter values with t = 0 appended; the entries at `free` follow x.
     p: Vec<f64>,
+    /// The packed directions of the last directional entry. Every call rewrites it in full,
+    /// so that nothing is left of an earlier one; it is kept to save its allocation.
+    v: Vec<f64>,
+    /// The kinds of [`Model2::a_z_q`], [`Model2::b`] and [`Model2::c`], built once: a kind
+    /// holds its slots in a vector.
+    azq_kind: EntryKind,
+    b_kind: EntryKind,
+    c_kind: EntryKind,
 }
 
 impl<'a> Model2<'a> {
@@ -91,6 +99,10 @@ impl<'a> Model2<'a> {
             n_p,
             free: setup.free,
             p,
+            v: Vec::new(),
+            azq_kind: EntryKind::Dir(vec![Slot::U, Slot::Full]),
+            b_kind: EntryKind::Dir(vec![Slot::U; 2]),
+            c_kind: EntryKind::Dir(vec![Slot::U; 3]),
         })
     }
 
@@ -132,44 +144,37 @@ impl<'a> Model2<'a> {
         Ok(out)
     }
 
-    /// Unit vector of coordinate `k` of x inside the `Full` slot (u, then all parameters).
-    fn unit_full(&self, k: usize) -> Vec<f64> {
-        let mut e = vec![0.0; self.n + self.n_p];
-        e[if k < self.n {
-            k
-        } else {
-            self.n + self.free[k - self.n]
-        }] = 1.0;
-        e
-    }
-
-    /// `A_z q` for z = coordinate `k` of x.
+    /// `A_z q` for z = coordinate `k` of x: the entry `Dir([U, Full])` with the directions q
+    /// and the unit vector of that coordinate inside the `Full` slot (u, then all parameters).
     pub(crate) fn a_z_q(
         &mut self,
         u: &[f64],
         q: &[f64],
         k: usize,
     ) -> Result<Vec<f64>, EngineError> {
-        let mut v = q.to_vec();
-        v.extend(self.unit_full(k));
+        let unit = if k < self.n {
+            k
+        } else {
+            self.n + self.free[k - self.n]
+        };
+        self.v.clear();
+        self.v.extend_from_slice(q);
+        self.v.resize(q.len() + self.n + self.n_p, 0.0);
+        self.v[q.len() + unit] = 1.0;
         let mut out = vec![0.0; self.n];
-        self.model.eval(
-            &EntryKind::Dir(vec![Slot::U, Slot::Full]),
-            u,
-            &self.p,
-            &v,
-            &mut out,
-        )?;
+        self.model
+            .eval(&self.azq_kind, u, &self.p, &self.v, &mut out)?;
         Ok(out)
     }
 
     /// Multilinear form `F_uu[a, b]` in the state directions.
     pub(crate) fn b(&mut self, u: &[f64], a: &[f64], b: &[f64]) -> Result<Vec<f64>, EngineError> {
-        let mut v = a.to_vec();
-        v.extend_from_slice(b);
+        self.v.clear();
+        self.v.extend_from_slice(a);
+        self.v.extend_from_slice(b);
         let mut out = vec![0.0; self.n];
         self.model
-            .eval(&EntryKind::Dir(vec![Slot::U; 2]), u, &self.p, &v, &mut out)?;
+            .eval(&self.b_kind, u, &self.p, &self.v, &mut out)?;
         Ok(out)
     }
 
@@ -181,12 +186,13 @@ impl<'a> Model2<'a> {
         b: &[f64],
         c: &[f64],
     ) -> Result<Vec<f64>, EngineError> {
-        let mut v = a.to_vec();
-        v.extend_from_slice(b);
-        v.extend_from_slice(c);
+        self.v.clear();
+        self.v.extend_from_slice(a);
+        self.v.extend_from_slice(b);
+        self.v.extend_from_slice(c);
         let mut out = vec![0.0; self.n];
         self.model
-            .eval(&EntryKind::Dir(vec![Slot::U; 3]), u, &self.p, &v, &mut out)?;
+            .eval(&self.c_kind, u, &self.p, &self.v, &mut out)?;
         Ok(out)
     }
 }
@@ -857,5 +863,106 @@ mod tests {
             let e = start_tangent_in_any_units(&mut p, &x, 2, 1.0, &size).unwrap_err();
             assert_eq!(e, start_tangent(&mut p, &x).unwrap_err());
         }
+    }
+}
+
+#[cfg(test)]
+mod direction_tests {
+    use super::*;
+    use crate::model::{Evaluator, build};
+    use pc_ode::{MapLoader, SourceMap, load};
+
+    const MODEL: &str = "par a=0.7, b=-1.3, c=2.5\n\
+                         x'=a*x*x*y+exp(z)*b-sin(x*c)\n\
+                         y'=x*y*z*c+a/(1+y*y)\n\
+                         z'=sqrt(1+z*z)*b+x*a\n\
+                         done\n";
+
+    fn model() -> Box<dyn ModelEval> {
+        let mut map = SourceMap::new();
+        let top = map.add("t.ode", MODEL);
+        let l = load(top, &mut map, &mut MapLoader::new());
+        build(&l.expanded, &l.info, Evaluator::Jit).expect("model builds")
+    }
+
+    /// The bits of a result, or the text of its error.
+    fn bits(r: Result<Vec<f64>, EngineError>) -> Result<Vec<u64>, String> {
+        match r {
+            Ok(v) => Ok(v.iter().map(|a| a.to_bits()).collect()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    /// The entry of `slots` with freshly built directions, as `Model2` asked for it before
+    /// it kept the vector and the kinds.
+    fn fresh(
+        m: &mut dyn ModelEval,
+        slots: Vec<Slot>,
+        u: &[f64],
+        p: &[f64],
+        parts: &[&[f64]],
+    ) -> Result<Vec<f64>, EngineError> {
+        let v: Vec<f64> = parts.concat();
+        let mut out = vec![0.0; m.n()];
+        m.eval(&EntryKind::Dir(slots), u, p, &v, &mut out)?;
+        Ok(out)
+    }
+
+    #[test]
+    fn the_kept_directions_give_the_bits_of_fresh_ones() {
+        let (n, n_p) = (3, 3);
+        let params = [0.7, -1.3, 2.5];
+        let free = [2, 0];
+        let u = [0.3, -0.0, 1.7];
+        let qs: [&[f64]; 8] = [
+            &[1.0, -2.0, 0.5],
+            &[-0.0, 0.0, -0.0],
+            &[f64::NAN, 1.0, 1.0],
+            &[0.25, 3.0, -7.0],
+            &[f64::INFINITY, 0.0, 1.0],
+            &[1.0, 2.0],
+            &[1.0, 2.0, 3.0, 4.0],
+            &[1e300, -1e-300, 5e-324],
+        ];
+        let mut kept_model = model();
+        let setup = CurveSetup::new(free, params.to_vec(), u.to_vec());
+        let mut m2 = Model2::new(kept_model.as_mut(), &setup).unwrap();
+        let mut reference = model();
+        let mut p = params.to_vec();
+        p.push(0.0);
+        let (mut good, mut bad) = (0, 0);
+        // Twice over, so that every call also follows a longer, a shorter and a failed one.
+        for _ in 0..2 {
+            for q in qs {
+                for k in 0..n + 2 {
+                    let mut unit = vec![0.0; n + n_p];
+                    unit[if k < n { k } else { n + free[k - n] }] = 1.0;
+                    let want = bits(fresh(
+                        reference.as_mut(),
+                        vec![Slot::U, Slot::Full],
+                        &u,
+                        &p,
+                        &[q, &unit],
+                    ));
+                    let got = bits(m2.a_z_q(&u, q, k));
+                    assert_eq!(got, want, "A_z q, q = {q:?}, k = {k}");
+                    good += usize::from(got.is_ok());
+                    bad += usize::from(got.is_err());
+                }
+                for r in qs {
+                    let want = bits(fresh(reference.as_mut(), vec![Slot::U; 2], &u, &p, &[q, r]));
+                    assert_eq!(bits(m2.b(&u, q, r)), want, "B, {q:?}, {r:?}");
+                    let want = bits(fresh(
+                        reference.as_mut(),
+                        vec![Slot::U; 3],
+                        &u,
+                        &p,
+                        &[q, r, qs[0]],
+                    ));
+                    assert_eq!(bits(m2.c(&u, q, r, qs[0])), want, "C, {q:?}, {r:?}");
+                }
+            }
+        }
+        assert!(good > 20 && bad > 20, "{good} good and {bad} failed calls");
     }
 }
