@@ -276,7 +276,8 @@ classdef RunPanel < handle
         % Bits StaleBit (a step of a slider drag moved the parameters and
         % the seed waits), PickBit (a diagram click moves the plane),
         % UnsavedBit (the diagram has a branch that is in no session file),
-        % ShowAllBit and FramedBit (the view of the diagram).
+        % ShowAllBit and FramedBit (the view of the diagram), DrawBit (a
+        % draw is under way, so a step of the timer waits).
         Flags (1,1) uint8 = 0
         % What Start said it took by itself, in front of the status of its
         % run.
@@ -347,6 +348,10 @@ classdef RunPanel < handle
         % Branches that a run of a press of Diagram added are drawn, and their
         % labels have no places yet: the redraw at the end of the press does that.
         PartBit = uint8(64)
+        % The diagram is being drawn. MATLAB can run the timer inside a draw
+        % (uistack does); a step that ended a run there would draw the
+        % diagram anew under the draw that goes.
+        DrawBit = uint8(128)
         % MaxSteps of a run of the button Diagram while Steps is empty
         % (owner, 2026-12-23).
         DiagramSteps = 5000
@@ -1698,6 +1703,7 @@ classdef RunPanel < handle
                 return
             end
             ax = obj.Ui.Axes;
+            drawn = obj.holdTicks(); %#ok<NASGU>
             delete(findobj(ax, "Tag", "pc-diagram-now"));
             plane = obj.Studio.Plane;
             % While a session opens, this panel is still the one of the old
@@ -1726,9 +1732,11 @@ classdef RunPanel < handle
                 try
                     uistack(h, "bottom");
                 catch err
-                    % The timer of a run changed the axes while uistack reordered
-                    % them: the mark stays on top of the curves.
-                    if err.identifier ~= "MATLAB:hg:BadChildrenPermutation"
+                    % A callback drew the diagram while uistack reordered the
+                    % axes: the mark stays on top of the curves, or is gone
+                    % with them and the new draw has its own.
+                    if ~any(string(err.identifier) == ["MATLAB:hg:BadChildrenPermutation" ...
+                            "MATLAB:uistack:PassedInvalidHandles"])
                         rethrow(err);
                     end
                 end
@@ -1751,7 +1759,8 @@ classdef RunPanel < handle
             % arrived and, when it has stopped, keep its branch. A failure
             % ends the run and goes to the status line, since an error in a
             % timer callback would only print.
-            if obj.InTick || ~isvalid(obj) || ~obj.Busy || isempty(obj.Current)
+            if obj.InTick || ~isvalid(obj) || ~obj.Busy || isempty(obj.Current) ...
+                    || bitand(obj.Flags, obj.DrawBit) ~= 0
                 return
             end
             obj.InTick = true;
@@ -5122,6 +5131,7 @@ classdef RunPanel < handle
             % A drag of the diagram that is under way goes on from the view that
             % is drawn now, not from the one it started at.
             panned = onCleanup(@() obj.panAnew());
+            steps = obj.holdTicks(); %#ok<NASGU>
             obj.DrawnAs = [];
             obj.Flags = bitand(obj.Flags, bitcmp(obj.PartBit));
             obj.DrawnFor = [obj.View, obj.DiagramFree, obj.YAxis];
@@ -5203,6 +5213,7 @@ classdef RunPanel < handle
             end
             ax = obj.Ui.Axes;
             panned = onCleanup(@() obj.panAnew());
+            steps = obj.holdTicks(); %#ok<NASGU>
             obj.DrawnAs = [];
             obj.Flags = bitor(obj.Flags, obj.PartBit);
             delete(findobj(ax, "Tag", "pc-diagram-seed"));
@@ -6047,6 +6058,19 @@ classdef RunPanel < handle
                     tf = true;
                     return
                 end
+            end
+        end
+
+        function done = holdTicks(obj)
+            % Keep steps of the timer out until DONE is cleared.
+            was = bitand(obj.Flags, obj.DrawBit);
+            obj.Flags = bitor(obj.Flags, obj.DrawBit);
+            done = onCleanup(@() obj.letTicks(was));
+        end
+
+        function letTicks(obj, was)
+            if isvalid(obj) && was == 0
+                obj.Flags = bitand(obj.Flags, bitcmp(obj.DrawBit));
             end
         end
 

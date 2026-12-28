@@ -114,6 +114,12 @@ classdef StudioDiagramLastTest < matlab.unittest.TestCase
             testCase.applyFixture(matlab.unittest.fixtures.PathFixture(folder));
         end
 
+        function longRuns(~, r)
+            % A run that is still going when the test acts on it.
+            r.setSteps(100000);
+            r.setMore("Hmax = 1e-5, H0 = 1e-5");
+        end
+
         function slowPress(~, st)
             % Runs long enough that a press still goes when the test acts.
             st.Runner.setSteps(20000);
@@ -270,6 +276,45 @@ classdef StudioDiagramLastTest < matlab.unittest.TestCase
             end
         end
 
+        % ---- a step of the timer that lands in a draw ----
+
+        function aTimerStepDuringADrawWaitsForIt(testCase)
+            st = testCase.open(StudioDiagramLastTest.Cusp);
+            st.Plane.setWindow([-2 2 -1 1]);
+            testCase.range(st, -1, 2);
+            testCase.press(st);
+            r = st.Runner;
+            [b, k] = testCase.special(r, "LP");
+            r.pickSpecial(b, k);
+            r.setType("LP");
+            r.setFree("r");
+            r.setFree2("h");
+            r.setSteps(30);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            curve = r.views();
+            curve = curve(end);
+            r.setView("branches");
+            st.Plane.selectPoint(1);
+            r.setType("EP");
+            r.setFree("r");
+            testCase.longRuns(r);
+            r.start();
+            testCase.stopClock();
+            testCase.assertTrue(r.Busy);
+            % The cancelled run has stopped in the engine, and its last step
+            % of the timer has not come.
+            r.cancel();
+            pause(2);
+            % The step that would end the run comes while the mark of the
+            % parameter plane is put under the curves.
+            testCase.stepInUistack(r);
+            r.setView(curve);
+            testCase.verifyEqual(getappdata(0, "pcStepped"), true, "no step was made");
+            testCase.verifyTrue(r.Busy, "the run ended inside the draw");
+            testCase.assertTrue(r.waitRun(90));
+            testCase.verifyNotEmpty(findobj(st.Figure, "Tag", "pc-diagram-now"));
+        end
     end
 
     methods
@@ -285,6 +330,30 @@ classdef StudioDiagramLastTest < matlab.unittest.TestCase
                 w = v(i) + (x - a(i)) ./ (a(i+1) - a(i)) .* (v(i+1) - v(i));
                 n = n + any(abs(w - y) <= 0.2 * abs(y));
             end
+        end
+
+        function stepInUistack(testCase, r)
+            % The next call of uistack makes one step of the timer first.
+            setappdata(0, "pcStepped", false);
+            setappdata(0, "pcRunner", r);
+            setappdata(0, "pcUistack", @uistack);
+            testCase.addTeardown(@() rmappdata(0, "pcStepped"));
+            testCase.addTeardown(@() rmappdata(0, "pcRunner"));
+            testCase.addTeardown(@() rmappdata(0, "pcUistack"));
+            testCase.applyFixture(matlab.unittest.fixtures.SuppressedWarningsFixture( ...
+                "MATLAB:dispatcher:nameConflict"));
+            folder = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture).Folder;
+            file = fopen(fullfile(folder, "uistack.m"), "w");
+            fprintf(file, "function uistack(varargin)\n");
+            fprintf(file, "rmpath(fileparts(mfilename(""fullpath"")));\n");
+            fprintf(file, "setappdata(0, ""pcStepped"", true);\n");
+            fprintf(file, "r = getappdata(0, ""pcRunner"");\n");
+            fprintf(file, "r.tick();\n");
+            fprintf(file, "real = getappdata(0, ""pcUistack"");\n");
+            fprintf(file, "real(varargin{:});\n");
+            fprintf(file, "end\n");
+            fclose(file);
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(folder));
         end
 
         function [b, j] = special(testCase, r, label)
