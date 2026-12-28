@@ -414,9 +414,12 @@ classdef TimeView < handle
                     Tag = "pc-time-equilibrium-word"); %#ok<AGROW>
             end
             field = findobj(ax, "Tag", "pc-time-field");
-            if ~isempty(texts) && ~isempty(field)
+            if ~isempty(texts)
+                % Under the runs, and over the slope marks.
                 uistack(texts, "bottom");
-                uistack(field, "bottom");
+                if ~isempty(field)
+                    uistack(field, "bottom");
+                end
             end
         end
 

@@ -387,6 +387,20 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             end
         end
 
+        function theWordsAtTheLinesCoverNoRun(testCase)
+            % On a map there is no slope field under the words.
+            st = testCase.open(testCase.Logistic);
+            testCase.showTime(st);
+            ax = testCase.one(st, "pc-time-axes");
+            tags = arrayfun(@(h) string(h.Tag), ax.Children);
+            words = find(tags == "pc-time-equilibrium-word");
+            runs = find(tags == "pc-time-series");
+            testCase.assertNotEmpty(words);
+            testCase.assertNotEmpty(runs);
+            % The first child is drawn on top.
+            testCase.verifyGreaterThan(min(words), max(runs));
+        end
+
         % ---- labels of two types that would overlap ----
 
         function typeLabelsOfTwoTypesDoNotOverlap(testCase)
