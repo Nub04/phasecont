@@ -300,3 +300,25 @@ fn a_pole_does_not_hide_that_two_equal_pairs_cross_on_its_step() {
     assert!(b.warnings.contains(&w), "{:?}", b.warnings);
     assert!(says_missing(&b), "{:?}", b.warnings);
 }
+
+/// A pole of a multiplier keeps it outside the unit circle, so on a map the pole accounts for
+/// nothing: of two equal multipliers that pass -1 on that step, one PD point is reported and
+/// the step is told as missing one.
+#[test]
+fn a_pole_of_a_map_accounts_for_no_multiplier() {
+    let mut inner = model(
+        "x(t+1)=a/(x-1)+x/2\nu(t+1)=-(1+a+0.012)*u\nv(t+1)=-(1+a+0.012)*v\npar a=1\ninit x=2\n\
+         done\n",
+    );
+    let mut g = MapAsRoot::new(inner.as_mut());
+    let opts = Options {
+        h0: 0.1,
+        hmax: 0.1,
+        max_steps: 200,
+        ..Options::default()
+    };
+    let b = one_run(&mut g, vec![2.0, 0.0, 0.0], 1.0, (-0.1, 2.0), &opts, -1.0);
+    let w = "could not locate BP between points 14 and 15".to_string();
+    assert!(b.warnings.contains(&w), "{:?}", b.warnings);
+    assert!(says_missing(&b), "{:?}", b.warnings);
+}
