@@ -3193,6 +3193,9 @@ classdef PhasePlane < handle
                     rows = app.Sliders.openedRows(init(1));
                 end
                 app.Sliders.setRows(rows);
+                if ~isempty(app.SessionRows)
+                    app.Sliders.keepChoice();
+                end
             end
             app.noteLineRange();
             app.SessionRows = [];
@@ -7658,6 +7661,7 @@ classdef PhasePlane < handle
                 s.View = app.Axes.View;
             end
             s.Rows = app.Sliders.rows();
+            s.RowsByHand = app.Sliders.chosenByHand();
             s.Tab = string(app.Ui.Tabs.SelectedTab.Title);
             s.CobwebSearch = app.CobwebSearch;
             s.TimeNames = app.Times.chosen();
@@ -7797,7 +7801,14 @@ classdef PhasePlane < handle
             end
             % The list of the Time tab, filled or not, takes the choice.
             app.Times.choose(s.TimeNames);
-            app.Sliders.setRows(s.Rows);
+            % A model that had no parameter and has one now: a row that the
+            % window chose by itself shows the parameter.
+            if s.RowsByHand || ~isempty(s.Parameters) || isempty(m.Parameters)
+                app.Sliders.setRows(s.Rows);
+                if s.RowsByHand
+                    app.Sliders.keepChoice();
+                end
+            end
             % A one-variable delay model has no time plot to stay on.
             if s.Tab == "Time" && app.View ~= "delay"
                 app.Ui.Tabs.SelectedTab = app.Ui.TimeTab;

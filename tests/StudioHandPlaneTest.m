@@ -566,6 +566,30 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
                 + "**Diagram**, **Run** and **Ensemble** panels stand beside the plane.");
         end
 
+        % ---- the slider row of a model that gets a parameter ----
+
+        function theSliderRowTakesTheFirstParameter(testCase)
+            st = testCase.typed("x' = -x", "");
+            st.Editor.setInitial("x = 1");
+            testCase.assertTrue(st.Editor.check(), st.Status);
+            testCase.verifyEqual(string(testCase.one(st, "pc-slider-target-1").Value), "s:x");
+            st.Editor.setEquations("x' = -a*x");
+            st.Editor.setParameters("a = 2");
+            testCase.assertTrue(st.Editor.check(), st.Status);
+            testCase.verifyEqual(string(testCase.one(st, "pc-slider-target-1").Value), "p:a");
+            testCase.verifyTrue(logical(testCase.one(st, "pc-slider-diagram-1").Enable));
+        end
+
+        function aSliderRowThatTheUserChoseStays(testCase)
+            st = testCase.typed("x' = y" + newline + "y' = -x", "");
+            st.Editor.setInitial("x = 1" + newline + "y = 0");
+            testCase.assertTrue(st.Editor.check(), st.Status);
+            testCase.choose(st, "pc-slider-target-1", 's:y');
+            st.Editor.setEquations("x' = y" + newline + "y' = -a*x");
+            st.Editor.setParameters("a = 2");
+            testCase.assertTrue(st.Editor.check(), st.Status);
+            testCase.verifyEqual(string(testCase.one(st, "pc-slider-target-1").Value), "s:y");
+        end
     end
 
     methods

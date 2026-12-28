@@ -65,6 +65,8 @@ classdef SliderStrip < handle
     properties (Constant, Access = private)
         Moving = uint8(1)
         Release = uint8(2)
+        % The bit of State that says the user chose what the rows show.
+        Chosen = uint8(4)
         MaxRows = 3
         RowHeight = 26
         % A plot column narrower than this many pixels takes the narrow row.
@@ -231,6 +233,17 @@ classdef SliderStrip < handle
             s = struct("Codes", codes(1), "Ranges", r);
         end
 
+        function tf = chosenByHand(obj)
+            % True when the user chose what the rows show or their ranges.
+            tf = bitand(obj.State, obj.Chosen) ~= 0;
+        end
+
+        function keepChoice(obj)
+            % The rows are a choice of the user: those of a session file, or
+            % those the user chose before an edit of the model.
+            obj.State = bitor(obj.State, obj.Chosen);
+        end
+
         function reopen(obj)
             % Each row gets the range that the value of now would open with
             % (the button Reset, after the values are back).
@@ -251,6 +264,7 @@ classdef SliderStrip < handle
         function reset(obj)
             % One row, on the first target of the model of now.
             obj.Model = obj.Plane.Model;
+            obj.State = bitand(obj.State, bitcmp(obj.Chosen));
             codes = obj.targets();
             obj.Codes = strings(1, 0);
             obj.Ranges = zeros(0, 2);
@@ -580,11 +594,13 @@ classdef SliderStrip < handle
             if isempty(free)
                 free = codes;
             end
+            obj.State = bitor(obj.State, obj.Chosen);
             obj.append(free(1));
             obj.resize();
         end
 
         function removeRow(obj, k)
+            obj.State = bitor(obj.State, obj.Chosen);
             obj.Codes(k) = [];
             obj.Ranges(k, :) = [];
             obj.Last(k) = [];
@@ -606,6 +622,7 @@ classdef SliderStrip < handle
 
         function pickTarget(obj, k, code)
             obj.Grip = 0;
+            obj.State = bitor(obj.State, obj.Chosen);
             v = obj.valueOf(code);
             obj.Codes(k) = code;
             obj.Ranges(k, :) = obj.rangeFor(code, v);
@@ -632,6 +649,7 @@ classdef SliderStrip < handle
                 obj.Plane.say(text);
                 return
             end
+            obj.State = bitor(obj.State, obj.Chosen);
             obj.Ranges(k, :) = [lo hi];
             obj.showRow(k);
             obj.Plane.say(sprintf("The slider runs from %g to %g.", lo, hi));
@@ -761,7 +779,7 @@ classdef SliderStrip < handle
         function rest(obj)
             % The end of a move, however it ended.
             if isvalid(obj)
-                obj.State = uint8(0);
+                obj.State = bitand(obj.State, obj.Chosen);
                 obj.forget(numel(obj.WaitCodes));
             end
         end
