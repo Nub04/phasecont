@@ -16,6 +16,7 @@ use crate::branch::{Options, StopReason};
 use crate::ep::{EpProblem, EpSetup, rounding_warning, start_equilibrium};
 use crate::error::EngineError;
 use crate::jumps;
+use crate::locate::on_step;
 use crate::lost::{self, Spectrum};
 use crate::model::{DdeModel, ModelEval};
 use crate::palc::{Corrected, correct, keep_room, run_branch};
@@ -80,6 +81,19 @@ pub struct DdeBranch {
     pub warnings: Vec<String>,
 }
 
+/// What [`bisect_crossings`] takes for the count of a trial that found a point off the step.
+/// It differs from every count, so the upper end of the bracket moves there.
+const OFF_STEP: usize = usize::MAX;
+
+/// What [`Ctx::correct_at`] finds at one offset of a step.
+#[derive(Debug, PartialEq)]
+enum Landing {
+    On(Vec<f64>),
+    /// A solution on the hyperplane that is not a point of the step.
+    Off,
+    Failed,
+}
+
 /// One crossing: the count is `n_lo` at `lo` and `n_hi` at `hi`.
 #[derive(Clone, Debug, PartialEq)]
 struct Bracket {
@@ -98,8 +112,10 @@ struct Bisection {
     failed_at: Option<f64>,
 }
 
-/// Brackets the crossings of one step of length `d`. `trial(h)` is the count at `X(h)`, or
-/// `None` when the corrector failed there. The count is `n_lo` at 0 and `n_hi` at `d`.
+/// Brackets the crossings of one step of length `d`. `trial(h)` is the count at `X(h)`,
+/// `OFF_STEP` when the point found there is off the step, or `None` when the corrector failed.
+/// The count is `n_lo` at 0 and `n_hi` at `d`. A bracket whose upper end stays off the step
+/// holds no crossing of the step: the search ends there, as at a failed trial.
 fn bisect_crossings(
     trial: &mut dyn FnMut(f64) -> Option<usize>,
     d: f64,
@@ -131,6 +147,10 @@ fn bisect_crossings(
                     n_at_hi = c;
                 }
             }
+        }
+        if n_at_hi == OFF_STEP {
+            out.failed_at = Some(hi);
+            return out;
         }
         out.brackets.push(Bracket {
             lo,
@@ -518,7 +538,7 @@ impl Ctx<'_> {
     fn pair_of_a_group(
         &mut self,
         x: &[f64],
-        [xk, v]: [&[f64]; 2],
+        (xk, v, d): (&[f64], &[f64], f64),
         ends: [f64; 2],
         r: CharRoot,
         factor: f64,
@@ -557,7 +577,7 @@ impl Ctx<'_> {
                 // moves its count, a pair of this group that crosses nothing can lead.
                 let mut counts = [None; 2];
                 for (n_u, h) in counts.iter_mut().zip(ends) {
-                    if let Some(at) = self.correct_at(xk, v, h)? {
+                    if let Landing::On(at) = self.correct_at(xk, v, h, d)? {
                         *n_u = self.group_count(&at, group)?;
                     }
                 }
@@ -585,23 +605,28 @@ impl Ctx<'_> {
         Ok(group_roots(found)?.map(|set| count(&set)))
     }
 
-    /// `X(h)`: the solution of `G = 0` on the hyperplane `v^T (X - xk) = h`, or `None` when
-    /// the corrector does not converge there.
+    /// `X(h)`: the solution of `G = 0` on the hyperplane `v^T (X - xk) = h`. It is `Off` when
+    /// the solution found does not lie on the step, whose end is at the distance `d` from
+    /// `xk` (`locate::on_step`, SPEC section 5).
     fn correct_at(
         &mut self,
         xk: &[f64],
         v: &[f64],
         h: f64,
-    ) -> Result<Option<Vec<f64>>, EngineError> {
+        d: f64,
+    ) -> Result<Landing, EngineError> {
         let start: Vec<f64> = xk.iter().zip(v).map(|(a, t)| a + h * t).collect();
         let mut c = Collapsed { m: &mut *self.m };
         let mut problem = EpProblem::new(&mut c, self.setup)?;
         match correct(&mut problem, xk, v, h, start, self.opts, self.cancel) {
-            Corrected::Done { x, .. } => Ok(Some(x)),
-            Corrected::Failed => Ok(None),
+            Corrected::Done { x, .. } if on_step(&x, xk, v, d, self.opts.tol_x) => {
+                Ok(Landing::On(x))
+            }
+            Corrected::Done { .. } => Ok(Landing::Off),
+            Corrected::Failed => Ok(Landing::Failed),
             Corrected::Stop(StopReason::Cancelled) => Err(EngineError::Cancelled),
             Corrected::Stop(StopReason::Error(e)) => Err(e),
-            Corrected::Stop(_) => Ok(None),
+            Corrected::Stop(_) => Ok(Landing::Failed),
         }
     }
 
@@ -868,13 +893,14 @@ pub fn continue_equilibrium(
         let bis = {
             let mut trial = |h: f64| -> Option<usize> {
                 let what = format!("a bisection trial in the step from point {k}");
-                let run = ctx.correct_at(xk, &v, h).and_then(|x| match x {
-                    Some(x) => {
+                let run = ctx.correct_at(xk, &v, h, d).and_then(|x| match x {
+                    Landing::On(x) => {
                         let set = ctx.roots_at(&x, &what)?;
                         ctx.unstable_at(&x, &set)
                             .map(|(unstable, _)| Some(unstable))
                     }
-                    None => Ok(None),
+                    Landing::Off => Ok(Some(OFF_STEP)),
+                    Landing::Failed => Ok(None),
                 });
                 match run {
                     Ok(c) => c,
@@ -922,13 +948,13 @@ pub fn continue_equilibrium(
             // The roots at the end with the larger count.
             let h_end = if b.n_hi > b.n_lo { b.hi } else { b.lo };
             let x_end = if h_end <= 0.0 {
-                Some(xk.clone())
+                Landing::On(xk.clone())
             } else if h_end >= d {
-                Some(xk1.clone())
+                Landing::On(xk1.clone())
             } else {
-                ctx.correct_at(xk, &v, h_end)?
+                ctx.correct_at(xk, &v, h_end, d)?
             };
-            let Some(x_end) = x_end else {
+            let Landing::On(x_end) = x_end else {
                 warnings.push(format!(
                     "the corrector failed at the end of a bracket in the step from point {k} to \
                      point {}, so that crossing is not classified",
@@ -966,7 +992,7 @@ pub fn continue_equilibrium(
                 Some(r) if r.im.abs() > size * factor => Some(r),
                 Some(r) if r.im != 0.0 => {
                     let ends = [b.lo - near, b.hi + near];
-                    ctx.pair_of_a_group(&x_end, [xk, &v], ends, r, factor)?
+                    ctx.pair_of_a_group(&x_end, (xk, &v, d), ends, r, factor)?
                         .then_some(r)
                 }
                 _ => None,
@@ -1155,6 +1181,25 @@ mod tests {
         back[70 * n + 5] = 1e-300;
         lin.delays.push((1.0, back));
         assert_eq!(coupled_groups(&lin), [(0..71).collect::<Vec<_>>()]);
+    }
+
+    // Beyond 0.6 the corrector finds points off the step: no crossing lies between 0.6 and the
+    // end, and the one at 0.3 is bracketed all the same.
+    #[test]
+    fn a_bracket_that_ends_off_the_step_is_no_crossing() {
+        let mut trial = |h: f64| {
+            Some(if h > 0.6 {
+                OFF_STEP
+            } else {
+                usize::from(h >= 0.3)
+            })
+        };
+        let out = bisect_crossings(&mut trial, 1.0, 0, 2);
+        assert_eq!(out.brackets.len(), 1, "{out:?}");
+        assert!((out.brackets[0].lo - 0.3).abs() <= 1e-11, "{out:?}");
+        assert_eq!(out.brackets[0].n_hi, 1);
+        let failed = out.failed_at.unwrap();
+        assert!((failed - 0.6).abs() <= 1e-11, "{out:?}");
     }
 
     #[test]

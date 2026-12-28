@@ -719,6 +719,7 @@ pub fn continue_ep(
     if special {
         tangent0 = Some(special_tangent(&mut problem, &x)?);
     }
+    let mut poles = Vec::new();
     let mut branch = run_branch_with(
         &mut problem,
         &x,
@@ -728,6 +729,7 @@ pub fn continue_ep(
         lost_kind(map, opts),
         cancel,
         on_point,
+        &mut poles,
     )?;
     drop(problem);
     if branch.stop != StopReason::Cancelled {
@@ -739,7 +741,7 @@ pub fn continue_ep(
             branch.end_with_error(e);
         }
     }
-    lost_warnings(&mut branch, map, opts, setup.start_is_special);
+    lost_warnings(&mut branch, map, opts, setup.start_is_special, &poles);
     rounding_warning(&mut branch, &setup.params, &[setup.free], &[], opts);
     jumps::warn_branch(&mut branch, model.jumps(&[setup.free]), map);
     Ok(branch)
@@ -843,8 +845,16 @@ pub(crate) fn state_jump(points: &[Point], tol_x: f64) -> Option<usize> {
     })
 }
 
-/// Adds the warnings of `lost::lost_points` to an equilibrium or fixed point branch.
-fn lost_warnings(branch: &mut Branch, map: bool, opts: &Options, skip_first: bool) {
+/// Adds the warnings of `lost::lost_points` to an equilibrium or fixed point branch. Each step
+/// in `poles` passed a pole, which accounts for one eigenvalue of a flow, as a BP does. A
+/// multiplier of a map stays outside the circle there.
+fn lost_warnings(
+    branch: &mut Branch,
+    map: bool,
+    opts: &Options,
+    skip_first: bool,
+    poles: &[usize],
+) {
     if let Some(k) = state_jump(&branch.points, opts.tol_x) {
         branch.warnings.push(format!(
             "a state changed far more than the curve gives between points {k} and {}, so the \
@@ -875,7 +885,9 @@ fn lost_warnings(branch: &mut Branch, map: bool, opts: &Options, skip_first: boo
         .iter()
         .map(|p| (p.alpha, lost::count_in(kind, &p.eigenvalues, unit)))
         .collect();
+    let poles = if map { &[] } else { poles };
     let specials = branch.specials.iter().map(|s| (s.index, s.label.as_str()));
+    let specials = specials.chain(poles.iter().map(|&k| (k + 1, "BP")));
     let found = lost::lost_points(kind, &points, specials, skip_first, &[]);
     branch.warnings.extend(found);
 }

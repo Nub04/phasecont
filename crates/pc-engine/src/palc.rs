@@ -7,7 +7,7 @@
 
 use crate::branch::{Branch, Options, Point, SpecialPoint, StopReason};
 use crate::error::EngineError;
-use crate::locate::{detect_tests, distance, on_step};
+use crate::locate::{BP_POLE, OTHER_FAILURE, detect_tests, distance, on_step};
 use crate::lost::{self, Spectrum};
 use crate::problem::Problem;
 use crate::tests_fn;
@@ -937,6 +937,14 @@ fn step_options_message(opts: &Options) -> String {
     }
 }
 
+/// Whether the failed searches of a step, whose `flags` `detect_tests` returned and whose
+/// warnings are `new`, all failed at a pole and one of them says so. On such a step one
+/// eigenvalue of a flow changes sides with no special point (SPEC section 5).
+fn told_at_pole(flags: &Result<u8, StopReason>, new: &[String]) -> bool {
+    matches!(flags, Ok(f) if *f != 0 && f & OTHER_FAILURE == 0)
+        && new.iter().any(|w| w.starts_with("could not locate "))
+}
+
 /// [`run_branch_with`] for a run that does not search a step again.
 pub(crate) fn run_branch(
     p: &mut dyn Problem,
@@ -956,6 +964,7 @@ pub(crate) fn run_branch(
         None,
         cancel,
         on_point,
+        &mut Vec::new(),
     )
 }
 
@@ -964,7 +973,8 @@ pub(crate) fn run_branch(
 /// (normalized, times the sign of `opts.direction`) instead of the bordered solve; this is
 /// how a run leaves a branch point on the other branch.
 /// With `spectrum` a step whose change its special points do not explain is searched again
-/// (`lost::search_again`).
+/// (`lost::search_again`). `poles` gets the steps, k for the one from point k, on which every
+/// search that failed did so at a pole (`told_at_pole`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_branch_with(
     p: &mut dyn Problem,
@@ -975,6 +985,7 @@ pub(crate) fn run_branch_with(
     spectrum: Option<Spectrum>,
     cancel: &AtomicBool,
     on_point: &mut dyn FnMut(&Point),
+    poles: &mut Vec<usize>,
 ) -> Result<Branch, EngineError> {
     let n = p.dim();
     if n < 2 || x0.len() != n {
@@ -1067,6 +1078,7 @@ pub(crate) fn run_branch_with(
                 points.truncate(back.points);
                 specials.truncate(back.specials);
                 warnings.truncate(back.warnings);
+                poles.retain(|&k| k + 1 < back.points);
                 (doubted, x, v, h) = (back.doubted, back.x, back.v, back.h);
                 (take_jumps, landing) = (true, None);
             }
@@ -1210,7 +1222,7 @@ pub(crate) fn run_branch_with(
                 if guarded && found.is_ok() && !(start_is_special && points.len() == 2) {
                     // A sign change of psi_BP through a pole is no sign of another branch.
                     let broken = match found {
-                        Ok(true) => Ok(false),
+                        Ok(f) if f & BP_POLE != 0 => Ok(false),
                         _ => broken_step(p, &points, &specials[kept.1..], h, opts, cancel),
                     };
                     match broken {
@@ -1243,6 +1255,9 @@ pub(crate) fn run_branch_with(
                     )
                 {
                     found = Err(r);
+                }
+                if told_at_pole(&found, &warnings[kept.0..]) {
+                    poles.push(points.len() - 2);
                 }
                 if doubt {
                     warn_doubt(&mut warnings, &mut doubted, points.len() - 1, opts);
@@ -1300,7 +1315,7 @@ pub(crate) fn run_branch_with(
                 // A sign change of psi_BP through a pole is no sign of another branch.
                 let broken = match (jump, &found) {
                     (true, _) => Ok(true),
-                    (false, Ok(true)) => Ok(false),
+                    (false, Ok(f)) if f & BP_POLE != 0 => Ok(false),
                     (false, _) => broken_step(p, &points, &specials[kept.1..], h, opts, cancel),
                 };
                 match broken {
@@ -1344,6 +1359,9 @@ pub(crate) fn run_branch_with(
                 )
             {
                 found = Err(r);
+            }
+            if told_at_pole(&found, &warnings[kept.0..]) {
+                poles.push(points.len() - 2);
             }
             if doubt {
                 warn_doubt(&mut warnings, &mut doubted, points.len() - 1, opts);
