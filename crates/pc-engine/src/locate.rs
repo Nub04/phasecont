@@ -99,7 +99,7 @@ pub(crate) fn on_step(x: &[f64], xk: &[f64], v: &[f64], reach: f64, tol_x: f64) 
 
 /// Whether a state of `pt` is far from its value at `from`, the start of the step, by the rule
 /// for a jump (`state_jump`, SPEC section 5) on an equilibrium or fixed point branch. That
-/// rule holds in any units, `on_step` does not where the parameter's units are far larger
+/// rule holds in any units; `on_step` does not where the parameter's units are far larger
 /// than a state's.
 pub(crate) fn jumps_off(p: &dyn Problem, from: &Point, pt: &Point, tol_x: f64) -> bool {
     p.checks_other_branch() && crate::ep::state_jump(&[from.clone(), pt.clone()], tol_x).is_some()
