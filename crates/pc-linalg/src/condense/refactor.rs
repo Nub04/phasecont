@@ -16,7 +16,8 @@
 //! The patterns are read from faer's factorization, and each column is eliminated in the
 //! order in which its entries of U are stored. That is the order in which faer 0.24.4
 //! computed them, so the factors have the same bits as a full factorization.
-//! `tests/refactor_bits.rs` holds this for the version of faer in use.
+//! The unit test `a_reused_condenser_gives_the_bits_of_a_new_one` holds this for the version
+//! of faer in use.
 
 use faer::perm::PermRef;
 use faer::sparse::linalg::lu::simplicial::SimplicialLu;
