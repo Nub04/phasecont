@@ -254,6 +254,25 @@ classdef StudioHandLastPlaneTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, name + " stays picked.");
         end
 
+        function aFollowedPickNeverGoesToTheOtherSideOfAFold(testCase)
+            % The fold x' = r - (x - 3r)^2 in a window that leaves out one
+            % side of it at r = 2.2: no other point says where that side is.
+            [st, p] = testCase.open("par r=2.2" + newline + "x'=r-(x-3*r)^2" + newline ...
+                + "y'=-y" + newline + "init x=0.5, y=1" + newline + "done" + newline);
+            p.setWindow([-6 8 -2 2]);
+            lower = @(r) [3*r - sqrt(r); 0];
+            testCase.pickAt(p, lower(2.2));
+            p.editParameter("r", 0.001);
+            testCase.assertNotEmpty(p.SelectedPoint, st.Status);
+            testCase.verifyEqual(p.SelectedPoint.U, lower(0.001), AbsTol = 1e-8);
+            % The upper side leaves the window: nothing stays picked.
+            p.setParameter("r", 0.8);
+            testCase.pickAt(p, [3*0.8 + sqrt(0.8); 0]);
+            p.editParameter("r", 2.2);
+            testCase.verifyEmpty(p.SelectedPoint, st.Status);
+            testCase.verifySubstring(st.Status, "is no longer picked");
+        end
+
         function aPointThatVanishesOrMergesIsStillDropped(testCase)
             % Down through the pitchfork the side points end in the middle
             % one; across the transcritical they pass each other. Neither is

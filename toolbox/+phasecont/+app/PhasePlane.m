@@ -10988,7 +10988,9 @@ classdef PhasePlane < handle
             % names NAMES, go from FROM to now in parts. Each part solves from
             % the points of the part before (Newton) and is taken when the
             % point that the solve reaches is also the one that samePoint and
-            % the names give; a part that is not taken is halved. Followed then
+            % the names give and at which det J has the sign it had (it
+            % changes along a branch only where the branch meets another one);
+            % a part that is not taken is halved. Followed then
             % says where each point went, and it keeps its name. Nothing
             % changes for a point that does not get to the end, as one that
             % merged with another on the way: after 20 refused parts, each of
@@ -11054,7 +11056,8 @@ classdef PhasePlane < handle
                     % Two points that Newton takes to one have merged:
                     % the part is not taken, so no point passes a merge.
                     if j > 0 && j == raw.Group(track(i)) && numNext(j) == num(track(i)) ...
-                            && nnz(raw.Group == j) == 1
+                            && nnz(raw.Group == j) == 1 ...
+                            && app.detSign(pts(j)) * app.detSign(cur(track(i))) > 0
                         at(i) = j;
                     end
                 end
@@ -11084,6 +11087,17 @@ classdef PhasePlane < handle
             end
             app.Followed = found;
             app.keepNames(found(:, 2), numbers(found(:, 1)));
+        end
+
+        function s = detSign(app, pt)
+            % The sign of det J at a point of the Points list (of
+            % det(J - I) on a map), 0 where an eigenvalue is 0 or unknown.
+            % Only real eigenvalues below 0 change the sign of the product.
+            ev = pt.Eigenvalues - double(app.Model.IsMap);
+            s = 0;
+            if all(isfinite(ev) & ev ~= 0)
+                s = 1 - 2 * mod(nnz(imag(ev) == 0 & real(ev) < 0), 2);
+            end
         end
 
         function keepNames(app, rows, numbers)
