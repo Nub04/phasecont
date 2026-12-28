@@ -206,6 +206,20 @@ classdef StudioHandLastPlaneTest < matlab.unittest.TestCase
             end
         end
 
+        function whetherAPickIsFollowedDoesNotDependOnTheClock(testCase)
+            % On a busy machine, or on the first change, a part can take
+            % longer than a step of a slider may.
+            [st, p] = testCase.open("par r=1" + newline + "x'=r*x-x^3" + newline + "y'=-y" ...
+                + newline + "init x=0.5, y=1" + newline + "@ xlo=-2,xhi=2,ylo=-1,yhi=1" ...
+                + newline + "done" + newline);
+            p.setWindow([-2 2 -1 1]);
+            testCase.pickAt(p, [1; 0]);
+            p.DragBudget = 0;
+            p.editParameter("r", 0.1);
+            testCase.assertNotEmpty(p.SelectedPoint, st.Status);
+            testCase.verifyEqual(p.SelectedPoint.U, [sqrt(0.1); 0], AbsTol = 1e-8);
+        end
+
         function aSaddleBesideAnotherPointKeepsItsManifoldsOnABigStep(testCase)
             % The transcritical: the saddle at x = m goes past the middle
             % between itself and the point at 0.

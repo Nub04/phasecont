@@ -10990,8 +10990,11 @@ classdef PhasePlane < handle
             % point that the solve reaches is also the one that samePoint and
             % the names give; a part that is not taken is halved. Followed then
             % says where each point went, and it keeps its name. Nothing
-            % changes for a point that does not get to the end within
-            % DragBudget seconds, as one that merged with another on the way.
+            % changes for a point that does not get to the end, as one that
+            % merged with another on the way: after 20 refused parts, each of
+            % them half the one before (2^-20 is about 1e-6, the rule for
+            % equal points), the way is given up. No clock: the same change
+            % keeps the same points on a busy machine.
             app.Followed = zeros(0, 2);
             new = app.AutoEquilibria;
             to = app.Params(:);
@@ -11025,16 +11028,16 @@ classdef PhasePlane < handle
             if isempty(want) || numel(unique(taken(taken > 0))) == numel(new)
                 return
             end
-            started = tic;
             numbers = str2double(extractAfter(names, 1));
             cur = old;
             track = want;
             num = numbers;
             done = 0;
             part = 1;
+            refused = 0;
             while done < 1
                 next = min(1, done + part);
-                if next == done || toc(started) > app.DragBudget
+                if next == done || refused > 20
                     return
                 end
                 try
@@ -11063,6 +11066,7 @@ classdef PhasePlane < handle
                     part = 2 * part;
                 else
                     part = part / 2;
+                    refused = refused + 1;
                 end
             end
             % The last part ends at the values of now: take the same points
