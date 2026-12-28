@@ -347,7 +347,7 @@ classdef StudioTest < matlab.unittest.TestCase
             h = findobj(pp.Axes, "Tag", "pc-selected-point");
             testCase.verifyNumElements(h, 1);
             testCase.verifyEqual([h.XData h.YData], pp.AutoEquilibria(3).U(:).');
-            testCase.verifyTrue(contains(pp.Status, "Point 3"));
+            testCase.verifyTrue(contains(pp.Status, "Point P2"));
             % The ring follows the theme: it is redrawn and stays selected.
             st.setTheme("dark");
             testCase.verifyEqual(pp.SelectedIndex, 3);
