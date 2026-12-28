@@ -19,8 +19,10 @@ use crate::jumps;
 use crate::lost::{self, Spectrum};
 use crate::model::{DdeModel, ModelEval};
 use crate::palc::{Corrected, correct, keep_room, run_branch};
+use crate::panic::{is_worker, keep_last_panic, mark_worker, take_last_panic};
 use pc_ir::DelayTime;
 use std::ops::Range;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -304,12 +306,49 @@ fn side_by_side(lin: &LinearDde, n: usize) -> usize {
     threads
 }
 
+/// The helper threads of [`on_threads`] that run in the process now. Runs that go on side by
+/// side share the helpers that one run alone would start.
+static HELPERS: AtomicUsize = AtomicUsize::new(0);
+
+/// A part of a count of running helper threads, given back when dropped.
+struct Reserved<'a> {
+    running: &'a AtomicUsize,
+    count: usize,
+}
+
+impl<'a> Reserved<'a> {
+    /// Up to `want` helpers, as far as `running` stays within `most`.
+    fn new(running: &'a AtomicUsize, want: usize, most: usize) -> Self {
+        let mut now = running.load(Ordering::Relaxed);
+        loop {
+            let count = want.min(most.saturating_sub(now));
+            match running.compare_exchange_weak(
+                now,
+                now + count,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Reserved { running, count },
+                Err(seen) => now = seen,
+            }
+        }
+    }
+}
+
+impl Drop for Reserved<'_> {
+    fn drop(&mut self) {
+        self.running.fetch_sub(self.count, Ordering::Relaxed);
+    }
+}
+
 /// `f` of each of `items`, in their order, on up to `threads` threads with the caller as one
-/// of them. `None` for an item that `cancel` kept from being taken. A panic on a thread
-/// reaches the caller with its message.
+/// of them, and no more helper threads than `threads - 1` in `running`. `None` for an item
+/// that `cancel` kept from being taken. A panic on a thread reaches the caller with its
+/// message, and on an engine worker with its place too.
 fn on_threads<T: Sync, R: Send + Sync>(
     items: &[T],
     threads: usize,
+    running: &AtomicUsize,
     cancel: &AtomicBool,
     f: impl Fn(&T) -> R + Sync,
 ) -> Vec<Option<R>> {
@@ -325,15 +364,33 @@ fn on_threads<T: Sync, R: Send + Sync>(
             let _ = slot.set(f(item));
         }
     };
+    let reserved = Reserved::new(
+        running,
+        threads.min(items.len()).saturating_sub(1),
+        threads.saturating_sub(1),
+    );
+    let worker = is_worker();
+    // A helper records a panic as its caller does and hands the record back.
+    let help = || {
+        if worker {
+            mark_worker();
+        }
+        catch_unwind(AssertUnwindSafe(work)).map_err(|panic| (panic, take_last_panic()))
+    };
     std::thread::scope(|scope| {
         // Where a thread cannot be started, the others and the caller do its share.
-        let helpers: Vec<_> = (1..threads.min(items.len()))
-            .map_while(|_| std::thread::Builder::new().spawn_scoped(scope, work).ok())
+        let helpers: Vec<_> = (0..reserved.count)
+            .map_while(|_| std::thread::Builder::new().spawn_scoped(scope, help).ok())
             .collect();
         work();
         for helper in helpers {
-            if let Err(panic) = helper.join() {
-                std::panic::resume_unwind(panic);
+            match helper.join() {
+                Ok(Ok(())) => {}
+                Ok(Err((panic, record))) => {
+                    keep_last_panic(record);
+                    resume_unwind(panic);
+                }
+                Err(panic) => resume_unwind(panic),
             }
         }
     });
@@ -375,7 +432,7 @@ fn in_windows<C, L: Sync, S: Send + Sync>(
         }
         let mut ahead = match threads {
             0 | 1 => Vec::new(),
-            _ => on_threads(&lins, threads, cancel, &solve),
+            _ => on_threads(&lins, threads, &HELPERS, cancel, &solve),
         }
         .into_iter();
         for (i, lin) in (start..).zip(&lins) {
@@ -1219,7 +1276,9 @@ mod tests {
         assert!(serial[4].is_err() && serial.iter().filter(|r| r.is_ok()).count() == 8);
         assert!(serial.iter().flatten().all(|s| !s.roots.is_empty()));
         for threads in [1, 2, 4, 9, 40] {
-            let side = on_threads(&lins, threads, &cancel, |l| characteristic_roots(l, &o));
+            let side = on_threads(&lins, threads, &AtomicUsize::new(0), &cancel, |l| {
+                characteristic_roots(l, &o)
+            });
             assert_eq!(side.len(), lins.len());
             for (i, (a, b)) in side.iter().zip(&serial).enumerate() {
                 match (a.as_ref().expect("solved"), b) {
@@ -1230,9 +1289,18 @@ mod tests {
             }
         }
         cancel.store(true, Ordering::Relaxed);
-        let side = on_threads(&lins, 4, &cancel, |l| characteristic_roots(l, &o));
+        let side = on_threads(&lins, 4, &AtomicUsize::new(0), &cancel, |l| {
+            characteristic_roots(l, &o)
+        });
         assert!(side.iter().all(Option::is_none));
-        assert!(on_threads(&[] as &[LinearDde], 4, &cancel, |_| ()).is_empty());
+        let none = on_threads(
+            &[] as &[LinearDde],
+            4,
+            &AtomicUsize::new(0),
+            &cancel,
+            |_| (),
+        );
+        assert!(none.is_empty());
     }
 
     #[test]
@@ -1242,19 +1310,57 @@ mod tests {
         let caller = std::thread::current().id();
         // Only a helper thread panics, and the caller waits until one has taken an item.
         let taken = AtomicBool::new(false);
-        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            on_threads(&items, 4, &cancel, |_| {
-                if std::thread::current().id() != caller {
-                    taken.store(true, Ordering::Release);
-                    panic!("a helper failed");
-                }
-                while !taken.load(Ordering::Acquire) {
-                    std::thread::yield_now();
-                }
-            })
-        }));
-        let message = caught.expect_err("the panic of the helper");
+        let running = AtomicUsize::new(0);
+        crate::panic::install_hook();
+        let (message, record) = crate::panic::recording(|| {
+            let caught = catch_unwind(AssertUnwindSafe(|| {
+                on_threads(&items, 4, &running, &cancel, |_| {
+                    if std::thread::current().id() != caller {
+                        taken.store(true, Ordering::Release);
+                        panic!("a helper failed");
+                    }
+                    while !taken.load(Ordering::Acquire) {
+                        std::thread::yield_now();
+                    }
+                })
+            }));
+            (
+                caught.expect_err("the panic of the helper"),
+                take_last_panic(),
+            )
+        });
         assert_eq!(message.downcast_ref::<&str>(), Some(&"a helper failed"));
+        // On an engine worker the place of the panic comes with it.
+        let (text, place) = record.expect("the record of the helper");
+        assert_eq!(text, "a helper failed");
+        assert!(place.contains("branch.rs"), "{place}");
+        assert_eq!(running.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn runs_side_by_side_share_the_helper_threads() {
+        let cancel = AtomicBool::new(false);
+        let items: Vec<usize> = (0..64).collect();
+        let caller = std::thread::current().id();
+        // Three of the three helpers of a run with four threads are taken elsewhere: the
+        // caller does all of it.
+        let running = AtomicUsize::new(3);
+        let ran = on_threads(&items, 4, &running, &cancel, |_| {
+            std::thread::current().id()
+        });
+        assert!(ran.iter().all(|id| *id == Some(caller)));
+        assert_eq!(running.load(Ordering::Relaxed), 3);
+        // What is free is taken and given back.
+        for (busy, want, most, count) in [(0, 3, 3, 3), (1, 3, 3, 2), (5, 3, 3, 0), (0, 0, 7, 0)] {
+            let running = AtomicUsize::new(busy);
+            let reserved = Reserved::new(&running, want, most);
+            assert_eq!(
+                (reserved.count, running.load(Ordering::Relaxed)),
+                (count, busy + count)
+            );
+            drop(reserved);
+            assert_eq!(running.load(Ordering::Relaxed), busy);
+        }
     }
 
     #[test]

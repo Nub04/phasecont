@@ -72,9 +72,13 @@ pub(crate) fn mark_worker() {
 }
 
 /// Whether the calling thread is marked as an engine worker.
-#[cfg(test)]
 pub(crate) fn is_worker() -> bool {
     IS_WORKER.try_with(Cell::get).unwrap_or(false)
+}
+
+/// Makes `panic`, taken on a helper thread, the recorded panic of the calling thread.
+pub(crate) fn keep_last_panic(panic: Option<(String, String)>) {
+    let _ = LAST.try_with(|c| *c.borrow_mut() = panic);
 }
 
 /// Restores the saved mark and recorded panic on drop.
