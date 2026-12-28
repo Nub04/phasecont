@@ -622,6 +622,26 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Editor.Status, "bad.xml could not be read: ");
         end
 
+        % ---- the bars of the LaTeX tab ----
+
+        function theLatexTabKeepsItsButtonsInANarrowWindow(testCase)
+            st = testCase.open(testCase.OneRun);
+            st.show("LaTeX");
+            wide = max(1400, st.Figure.Position(3));
+            for theme = ["dark" "light"]
+                st.setTheme(theme);
+                for size_ = [540 700; 700 800; 1100 700; wide 850; 540 700].'
+                    st.Figure.Position(3:4) = size_.';
+                    st.applyLayout();
+                    drawnow;
+                    % A hidden window lays the tab out a moment later.
+                    pause(0.5);
+                    drawnow;
+                    testCase.checkLatexBars(st, sprintf("%s %d x %d", theme, size_));
+                end
+            end
+        end
+
     end
 
     methods
@@ -736,5 +756,60 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             end
         end
 
+        function checkLatexBars(testCase, st, where)
+            fig = st.Figure.Position(3:4);
+            h = [findall(st.Panels.LaTeX, "Type", "uibutton"); ...
+                findall(st.Panels.LaTeX, "Type", "uidropdown"); ...
+                findall(st.Panels.LaTeX, "Type", "uieditfield")];
+            testCase.assertNumElements(h, 16);
+            boxes = zeros(numel(h), 4);
+            for k = 1:numel(h)
+                p = getpixelposition(h(k), true);
+                boxes(k, :) = p;
+                name = where + ": " + class(h(k));
+                if isa(h(k), "matlab.ui.control.Button")
+                    name = where + ": " + h(k).Text;
+                    % Room for the words of the button.
+                    testCase.verifyGreaterThanOrEqual(p(3), 6 * strlength(string(h(k).Text)), name);
+                end
+                testCase.verifyGreaterThan(p(3), 40, name);
+                testCase.verifyGreaterThan(p(4), 18, name);
+                testCase.verifyGreaterThanOrEqual(p(1:2), [1 1], name);
+                testCase.verifyLessThanOrEqual(p(1) + p(3) - 1, fig(1), name);
+                testCase.verifyLessThanOrEqual(p(2) + p(4) - 1, fig(2), name);
+                % No grid around it cuts it off.
+                grid = h(k).Parent;
+                while isa(grid, "matlab.ui.container.GridLayout")
+                    g = getpixelposition(grid, true);
+                    testCase.verifyGreaterThanOrEqual(p(1:2), g(1:2) - 1, name);
+                    testCase.verifyLessThanOrEqual(p(1:2) + p(3:4), g(1:2) + g(3:4) + 1, name);
+                    grid = grid.Parent;
+                end
+            end
+            for i = 1:numel(h)
+                for j = i+1:numel(h)
+                    a = boxes(i, :);
+                    b = boxes(j, :);
+                    testCase.verifyFalse(a(1) + 1 < b(1) + b(3) && b(1) + 1 < a(1) + a(3) ...
+                        && a(2) + 1 < b(2) + b(4) && b(2) + 1 < a(2) + a(4), ...
+                        where + ": two controls overlap");
+                end
+            end
+            src = findall(st.Panels.LaTeX, "Type", "uitextarea", "Editable", "on");
+            testCase.assertNumElements(src, 1);
+            p = getpixelposition(src, true);
+            testCase.verifyGreaterThan(p(4), 100, where + ": the text has no room");
+            % The two boxes beside the text stay readable.
+            side = findall(st.Panels.LaTeX, "Type", "uitextarea", "Editable", "off");
+            beside = 0;
+            for k = 1:numel(side)
+                if isa(side(k).Parent.Parent, "matlab.ui.container.GridLayout")
+                    q = getpixelposition(side(k), true);
+                    testCase.verifyGreaterThan(q(4), 40, where + ": a box beside the text is gone");
+                    beside = beside + 1;
+                end
+            end
+            testCase.verifyEqual(beside, 2, where);
+        end
     end
 end

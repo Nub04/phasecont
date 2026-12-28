@@ -654,6 +654,9 @@ classdef Studio < handle
             app.fitToolbar(w);
             live = ~isempty(app.Plane) && isvalid(app.Plane);
             open = live && app.SettingsOpen;
+            if ~isempty(app.Latex) && isvalid(app.Latex)
+                app.Latex.fitBars(pos(3), pos(4));
+            end
             % A narrow window folds the columns beside the plane into tabs,
             % first the one on its right, then the one on its left.
             fold = uint8(0);

@@ -506,6 +506,47 @@ classdef LatexStudio < handle
     end
 
     methods (Hidden)
+        function fitBars(app, w, h)
+            % fitBars(app, W, H) lays out the two bars for a window of W by H
+            % pixels. A bar that does not fit in one row takes two, and in a
+            % window that is not tall the list of errors gives up the height
+            % they take, so the boxes beside the text stay in sight.
+            if ~isfield(app.Ui, "Root") || ~isvalid(app.Ui.Root)
+                return
+            end
+            % The width each bar needs for one row, with a list that can
+            % still be read.
+            narrow = w < [980 790];
+            height = [32 28];
+            for k = 1:2
+                g = app.Ui.Bars(k);
+                second = app.Ui.Second(k);
+                if narrow(k)
+                    g.ColumnWidth = {"1x"};
+                    g.RowHeight = {height(k), height(k)};
+                    place(second, 2, 1);
+                    height(k) = 2 * height(k) + g.RowSpacing;
+                else
+                    wide = [460 510];
+                    place(second, 1, 2);
+                    g.RowHeight = {"1x"};
+                    g.ColumnWidth = {"1x", wide(k)};
+                end
+            end
+            % Below the first bar the buttons of the second one share the
+            % width, since their fixed widths need more than 540 pixels.
+            if narrow(2)
+                app.Ui.Second(2).ColumnWidth = {"14x", "13x", "10x", "11x"};
+            else
+                app.Ui.Second(2).ColumnWidth = {140, 130, 100, 110};
+            end
+            list = 170;
+            if h < 850
+                list = 170 - sum(height - [32 28]);
+            end
+            app.Ui.Root.RowHeight = {height(1), height(2), "1x", list, 36, 18};
+        end
+
         function d = digitsValue(app)
             % The Digits field as a number. An empty field gives NaN, which
             % the render call turns into phasecont:latex:missingDigits.
@@ -949,47 +990,61 @@ classdef LatexStudio < handle
             root.RowSpacing = 6;
             ui = struct();
 
-            bar = uigridlayout(root, [1 12]);
-            bar.Padding = [0 0 0 0];
-            bar.ColumnWidth = {56, 56, 56, 46, 48, "1x", 64, 100, 92, 72, 80, 76};
+            % Each bar is two groups that stand side by side, or one above
+            % the other in a narrow window (fitBars).
+            bar = uigridlayout(root, [1 2], Padding = [0 0 0 0]);
             bar.Layout.Row = 1;
-            uibutton(bar, Text = "New", ...
+            files = uigridlayout(bar, [1 7], Padding = [0 0 0 0], RowHeight = {"1x"});
+            files.ColumnWidth = {56, 56, 56, 46, 48, "1x", 64};
+            place(files, 1, 1);
+            uibutton(files, Text = "New", ...
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.newAsked()));
-            uibutton(bar, Text = "Open", Tag = "pc-latex-open", ButtonPushedFcn = @(~, ~) app.onOpen());
-            uibutton(bar, Text = "Save", Tag = "pc-latex-save", ButtonPushedFcn = @(~, ~) app.onSave());
-            uilabel(bar, Text = "Digits", HorizontalAlignment = "right");
-            ui.Digits = uieditfield(bar, "text", Value = '');
-            ui.Branch = uidropdown(bar, Items = {'(no Branch in the workspace)'}, ...
+            uibutton(files, Text = "Open", Tag = "pc-latex-open", ButtonPushedFcn = @(~, ~) app.onOpen());
+            uibutton(files, Text = "Save", Tag = "pc-latex-save", ButtonPushedFcn = @(~, ~) app.onSave());
+            uilabel(files, Text = "Digits", HorizontalAlignment = "right");
+            ui.Digits = uieditfield(files, "text", Value = '');
+            ui.Branch = uidropdown(files, Items = {'(no Branch in the workspace)'}, ...
                 ItemsData = {''});
-            uibutton(bar, Text = "Refresh", ...
+            uibutton(files, Text = "Refresh", ...
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.refreshBranches()));
-            uibutton(bar, Text = "Insert figure", ...
+            make = uigridlayout(bar, [1 5], Padding = [0 0 0 0], RowHeight = {"1x"});
+            make.ColumnWidth = {100, 92, 72, 80, 76};
+            place(make, 1, 2);
+            uibutton(make, Text = "Insert figure", ...
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.onInsert("figure")));
-            uibutton(bar, Text = "Insert table", ...
+            uibutton(make, Text = "Insert table", ...
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.onInsert("table")));
-            ui.Compile = uibutton(bar, Text = "Compile", ...
+            ui.Compile = uibutton(make, Text = "Compile", ...
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.compile()));
-            uibutton(bar, Text = "Open PDF", ...
+            uibutton(make, Text = "Open PDF", ...
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.openPdf()));
-            uibutton(bar, Text = "Save PDF", Tooltip = "Keep a copy of the compiled PDF", ...
+            uibutton(make, Text = "Save PDF", Tooltip = "Keep a copy of the compiled PDF", ...
                 ButtonPushedFcn = @(~, ~) app.onSavePdf());
 
             % The branches of the diagram in the Run panel of the window.
-            bar2 = uigridlayout(root, [1 6]);
-            bar2.Padding = [0 0 0 0];
-            bar2.ColumnWidth = {70, "1x", 140, 130, 100, 110};
+            bar2 = uigridlayout(root, [1 2], Padding = [0 0 0 0]);
             bar2.Layout.Row = 2;
-            uilabel(bar2, Text = "Diagram", HorizontalAlignment = "right");
-            ui.Diagram = uidropdown(bar2, Items = {'(no branch in the diagram)'}, ...
+            pick = uigridlayout(bar2, [1 2], Padding = [0 0 0 0], RowHeight = {"1x"});
+            pick.ColumnWidth = {70, "1x"};
+            place(pick, 1, 1);
+            uilabel(pick, Text = "Diagram", HorizontalAlignment = "right");
+            ui.Diagram = uidropdown(pick, Items = {'(no branch in the diagram)'}, ...
                 ItemsData = {0}, Tag = "pc-latex-diagram");
-            uibutton(bar2, Text = "Insert diagram figure", ...
+            ins = uigridlayout(bar2, [1 4], Padding = [0 0 0 0], RowHeight = {"1x"});
+            ins.ColumnWidth = {140, 130, 100, 110};
+            place(ins, 1, 2);
+            uibutton(ins, Text = "Insert diagram figure", ...
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.onInsertDiagram("figure")));
-            uibutton(bar2, Text = "Insert diagram table", ...
+            uibutton(ins, Text = "Insert diagram table", ...
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.onInsertDiagram("table")));
-            uibutton(bar2, Text = "Insert model", ...
+            uibutton(ins, Text = "Insert model", ...
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.onInsertModelButton()));
-            uibutton(bar2, Text = "Refresh diagram", ...
+            uibutton(ins, Text = "Refresh diagram", ...
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.refreshDiagram()));
+            ui.Root = root;
+            ui.Bars = [bar, bar2];
+            % The right group of each bar, which goes below the left one.
+            ui.Second = [make, ins];
 
             body = uigridlayout(root, [1 2]);
             body.Padding = [0 0 0 0];
@@ -1026,6 +1081,7 @@ classdef LatexStudio < handle
 
             app.Ui = ui;
             app.showFile();
+            app.fitBars(app.Figure.Position(3), app.Figure.Position(4));
         end
 
         function dropStudio(app)
@@ -1140,6 +1196,11 @@ classdef LatexStudio < handle
             end
         end
     end
+end
+
+function place(c, row, column)
+c.Layout.Row = row;
+c.Layout.Column = column;
 end
 
 function text = templateText()
