@@ -177,5 +177,43 @@ classdef StudioDiagramLeftTest < matlab.unittest.TestCase
                 "bad problem: the BP is not refined; switching needs the refined point");
             testCase.verifySubstring(string(line.Tooltip), st.Status);
         end
+
+        function aSwitchInSmallUnitsOfTheParameterIsFollowed(testCase)
+            for unit = [1e9 1e6]
+                st = testCase.open(sprintf("par r=%g\nx'=r*%g*x-x^3\ninit x=0.3\ndone\n", -1/unit, unit));
+                testCase.range(st, -2/unit, 1/unit);
+                testCase.press(st);
+                testCase.verifyFalse(contains(st.Status, "could not be followed"), st.Status);
+                br = testCase.switched(st);
+                ends = cellfun(@(b) b.U(end, 1), br);
+                % The end at the bound is located to the absolute tolerance of the
+                % engine, which in units of 1e-9 is a part of the range.
+                testCase.verifyEqual(sort(ends(:)).', [-1 1], AbsTol = 1e-3);
+            end
+        end
+
+        function aSwitchWithSmallStatesIsDrawn(testCase)
+            st = testCase.open("par r=-1" + newline + "x'=r*x-x^3*1e18" + newline ...
+                + "init x=3e-10" + newline + "@ xlo=-2e-9,xhi=2e-9" + newline + "done" + newline);
+            testCase.range(st, -2, 1);
+            testCase.press(st);
+            testCase.verifyFalse(contains(st.Status, "drawn already"), st.Status);
+            % One side is drawn. The engine's smallest step is larger than these
+            % states, so its warning stands and the other side is not found.
+            br = testCase.switched(st);
+            testCase.verifyEqual(br{1}.U(end, 1), 1e-9, RelTol = 1e-6);
+            testCase.verifyTrue(all(cellfun(@(b) size(b.U, 1) > 1, st.Runner.Branches)), st.Status);
+        end
+
+        function aSwitchWithLargeStatesReachesTheEndOfTheRange(testCase)
+            st = testCase.open("par r=-1" + newline + "x'=r*x-x^3*1e-12" + newline ...
+                + "init x=3e5" + newline + "@ xlo=-2e6,xhi=2e6" + newline + "done" + newline);
+            testCase.range(st, -2, 1);
+            testCase.press(st);
+            testCase.verifyFalse(contains(st.Status, "step limit"), st.Status);
+            br = testCase.switched(st);
+            testCase.verifyEqual(br{1}.Alpha(end), 1, AbsTol = 1e-6);
+            testCase.verifyEqual(br{1}.U(end, 1), 1e6, RelTol = 1e-6);
+        end
     end
 end

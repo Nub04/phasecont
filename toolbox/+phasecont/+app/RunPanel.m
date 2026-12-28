@@ -2623,7 +2623,8 @@ classdef RunPanel < handle
             end
             n = size(br.Alpha, 1);
             drawn = true;
-            for i = max(1, round(n * [1 2] / 3))
+            % Row 1 is the branch point itself, which both branches hold.
+            for i = max(min(n, 2), round(n * [1 2] / 3))
                 drawn = drawn && obj.onDrawn(br.U(i, :).', br.Alpha(i));
             end
             if drawn
@@ -2642,7 +2643,8 @@ classdef RunPanel < handle
                 du = reach.U - br.U(i, :).';
                 way = du(find(abs(du) > 1e-8 * max(1, max(abs(reach.U))), 1));
             end
-            if i < 2 || isempty(way)
+            % Of two rows the second is the far end, which can lie on a bound.
+            if n < 3 || isempty(way)
                 return
             end
             call = obj.pointCall(br, obj.Pressing.Prior, i, {"Direction", sign(way)});
@@ -2752,6 +2754,21 @@ classdef RunPanel < handle
                         "Call", {call}, "Reach", reach);
                     return
                 end
+            end
+            % Too few rows for a start half way, as when one step covers the
+            % range of a parameter in small units: the run of the branch is
+            % repeated with a Switch, as after a click on the branch point.
+            call = obj.BranchCalls{bp.Branch};
+            if all(abs([round((from + sp.Index) / 2), round((sp.Index + to) / 2)] - sp.Index) < 2) ...
+                    && ~any(strcmpi("Switch", string(call(3:2:end))))
+                count = sum(string({br.Specials(1:bp.Special).Label}) == "BP");
+                call = [call, {"Switch", char("BP" + count)}];
+                reach = struct("Alpha", sp.P(br.FreeIndex), "U", sp.U(:));
+                obj.Pressing.Prior = call;
+                note = sprintf("the branch from the branch point at %s = %.6g", ...
+                    obj.Pressing.Free, reach.Alpha);
+                job = struct("Kind", "switch", "Note", note, "Point", [], ...
+                    "Call", {call}, "Reach", reach);
             end
         end
 
@@ -3890,6 +3907,10 @@ classdef RunPanel < handle
             end
             if kind == "switch"
                 br = obj.keepSwitched(br, state);
+                if ~isempty(obj.Pressing.Held)
+                    % The first try of this switch was counted.
+                    obj.Pressing.Count = obj.Pressing.Held.Count;
+                end
             end
             missed = "";
             reach = obj.Reach;
@@ -3919,7 +3940,7 @@ classdef RunPanel < handle
                         again = sprintf("Ran again with Hmax = %.2g, as the first try " ...
                             + "stayed near its start.", held.Hmax);
                     end
-                elseif kind == "eq" && state ~= "cancelled" && ~obj.Pressing.Stopped ...
+                elseif state ~= "cancelled" && ~obj.Pressing.Stopped ...
                         && obj.runAgain(br, call)
                     return
                 end
@@ -4248,17 +4269,30 @@ classdef RunPanel < handle
             % that run started; BR waits in Pressing.Held until it ends.
             tf = false;
             h = obj.longerStep(br, call);
-            if h == 0
+            kind = obj.Pressing.Kind;
+            % A branch from a branch point can be a line or run off, which
+            % no step ends.
+            if h == 0 || (kind ~= "eq" && obj.endless(br, call) ~= "")
                 return
             end
             names = lower(string(call(3:2:end)));
             direction = call{2 * find(names == "direction", 1) + 2};
             bounds = call{2 * find(names == "bounds", 1) + 2};
-            obj.Pressing.Held = struct("Br", br, "Call", {call}, "Hmax", h);
+            obj.Pressing.Held = struct("Br", br, "Call", {call}, "Hmax", h, ...
+                "Count", obj.Pressing.Count);
             obj.Busy = false;
             obj.Studio.setBusy(false);
             try
-                obj.startWith(direction, bounds, sprintf("Hmax = %.2g", h));
+                if kind == "eq"
+                    obj.startWith(direction, bounds, sprintf("Hmax = %.2g", h));
+                else
+                    % The call of the switch again, with the step of the
+                    % status line.
+                    longer = [call(1:2), phasecont.app.RunPanel.mergePairs(call(3:end), ...
+                        {"Hmax", str2double(sprintf("%.2g", h))})];
+                    obj.launch(struct("Kind", kind, "Note", obj.Pressing.Note, ...
+                        "Point", obj.Pressing.Point, "Call", {longer}, "Reach", obj.Pressing.Reach));
+                end
                 tf = true;
             catch
                 % It could not start: the short branch stays.
