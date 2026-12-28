@@ -295,17 +295,28 @@ pub trait Problem {
         rhs: &[f64],
         sol: &mut [f64],
     ) -> Result<f64, EngineError> {
-        let n = self.dim();
-        if sol.len() != n || rhs.len() != n {
-            return Err(EngineError::BadProblem(
-                "bordered_solve: wrong lengths".into(),
-            ));
-        }
-        let lu = dense_bordered_lu(n, jac, border)?;
-        sol.copy_from_slice(rhs);
-        lu.solve(sol)?;
-        Ok(lu.det())
+        dense_bordered_solve(self.dim(), jac, border, rhs, sol)
     }
+}
+
+/// The default [`Problem::bordered_solve`] of an N by N problem: a dense LU of the bordered
+/// matrix, built anew.
+pub(crate) fn dense_bordered_solve(
+    n: usize,
+    jac: &[f64],
+    border: &[f64],
+    rhs: &[f64],
+    sol: &mut [f64],
+) -> Result<f64, EngineError> {
+    if sol.len() != n || rhs.len() != n {
+        return Err(EngineError::BadProblem(
+            "bordered_solve: wrong lengths".into(),
+        ));
+    }
+    let lu = dense_bordered_lu(n, jac, border)?;
+    sol.copy_from_slice(rhs);
+    lu.solve(sol)?;
+    Ok(lu.det())
 }
 
 /// The LU factorization of the N by N matrix made of `jac` (N-1 rows, column-major) and

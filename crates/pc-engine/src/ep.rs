@@ -11,13 +11,13 @@ use crate::lost::{self, Spectrum};
 use crate::model::ModelEval;
 use crate::normal::{SITTING_TOL, attach_map_coefficients};
 use crate::palc::{NOT_FINITE_STOP, residual_at_floor, run_branch_with, step_at_floor};
-use crate::problem::Problem;
+use crate::problem::{Problem, dense_bordered_solve};
 use crate::refine::{
     branch_point_between, branch_point_on, broken_branch_point, refine_specials, refined_hopf,
 };
 use crate::tests_fn::{by_modulus, sign_log_without};
 use pc_ir::EntryKind;
-use pc_linalg::{LinalgError, Lu, null_right, room, singular_values};
+use pc_linalg::{LinalgError, Lu, LuWork, null_right, room, singular_values};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Where and along which parameter an equilibrium branch starts.
@@ -70,6 +70,8 @@ pub struct EpProblem<'a> {
     map: bool,
     detect_pd: bool,
     detect_ns: bool,
+    /// The storage of the bordered solve, kept between calls for a small model.
+    work: Option<LuWork>,
 }
 
 /// A factor of a PD or NS test of at most this modulus at the start of a run that begins at
@@ -134,6 +136,7 @@ impl<'a> EpProblem<'a> {
             map,
             detect_pd: true,
             detect_ns: true,
+            work: None,
         })
     }
 }
@@ -170,6 +173,28 @@ fn check_setup(model: &dyn ModelEval, setup: &EpSetup, need_free: bool) -> Resul
 impl Problem for EpProblem<'_> {
     fn dim(&self) -> usize {
         self.model.n() + 1
+    }
+
+    /// The bordered solve of the trait, in the kept storage while the matrix is small (see
+    /// [`LuWork`]). What that storage does not take goes to the default route, which names
+    /// the error or scales the matrix.
+    fn bordered_solve(
+        &mut self,
+        jac: &[f64],
+        border: &[f64],
+        rhs: &[f64],
+        sol: &mut [f64],
+    ) -> Result<f64, EngineError> {
+        let n = self.dim();
+        if self.work.is_none() {
+            self.work = LuWork::new(n);
+        }
+        if let Some(work) = &mut self.work
+            && let Some(det) = work.solve_border_row(jac, border, rhs, sol)
+        {
+            return Ok(det);
+        }
+        dense_bordered_solve(n, jac, border, rhs, sol)
     }
 
     fn residual(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
@@ -898,6 +923,83 @@ fn special_tangent(problem: &mut EpProblem<'_>, x: &[f64]) -> Result<Vec<f64>, E
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pc_linalg::MAX_WORK;
+
+    /// A model of n states, for the solves that never ask it for a value.
+    struct Sizes(usize);
+
+    impl ModelEval for Sizes {
+        fn n(&self) -> usize {
+            self.0
+        }
+        fn n_p(&self) -> usize {
+            1
+        }
+        fn eval(
+            &mut self,
+            _: &EntryKind,
+            _: &[f64],
+            _: &[f64],
+            _: &[f64],
+            _: &mut [f64],
+        ) -> Result<(), EngineError> {
+            Ok(())
+        }
+    }
+
+    /// The override of the bordered solve answers as the default route does, below, at and
+    /// above the size up to which it keeps its storage, after a failed call as before one.
+    #[test]
+    fn the_bordered_solve_of_an_equilibrium_branch_is_that_of_the_trait() {
+        let bits = |v: &[f64]| v.iter().map(|a| a.to_bits()).collect::<Vec<u64>>();
+        for states in [1, 2, 9, MAX_WORK - 1, MAX_WORK] {
+            let n = states + 1;
+            let mut model = Sizes(states);
+            let setup = EpSetup::new(0, vec![0.0], vec![0.0; states]);
+            let mut problem = EpProblem::new(&mut model, &setup).unwrap();
+            let mut seed = 0x9E37_79B9_u64;
+            let mut draw = move || {
+                seed = seed.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(1);
+                (seed >> 11) as f64 / (1u64 << 52) as f64 - 1.0
+            };
+            let jac: Vec<f64> = (0..states * n).map(|_| draw()).collect();
+            let border: Vec<f64> = (0..n).map(|_| draw()).collect();
+            let rhs: Vec<f64> = (0..n).map(|_| draw()).collect();
+            let mut not_finite = border.clone();
+            not_finite[0] = f64::NAN;
+            let zero = vec![0.0; n];
+            // diag(1, .., 1e20), which only the scaled retry takes.
+            let mut far = vec![0.0; states * n];
+            for k in 0..states {
+                far[k + states * k] = 1.0;
+            }
+            let mut far_border = zero.clone();
+            far_border[states] = 1e20;
+            let cases: [(&[f64], &[f64], usize); 8] = [
+                (&jac, &border, n),
+                (&jac, &not_finite, n),
+                (&jac, &border, n),
+                (&jac, &zero, n),
+                (&far, &far_border, n),
+                (&jac[1..], &border, n),
+                (&jac, &border, n - 1),
+                (&jac, &border, n),
+            ];
+            for (jac, border, len) in cases {
+                let mut got = vec![7.0; len];
+                let mut want = vec![7.0; len];
+                let a = problem.bordered_solve(jac, border, &rhs, &mut got);
+                let b = dense_bordered_solve(n, jac, border, &rhs, &mut want);
+                assert_eq!(
+                    a.map(f64::to_bits).map_err(|e| e.to_string()),
+                    b.map(f64::to_bits).map_err(|e| e.to_string()),
+                    "n = {n}"
+                );
+                assert_eq!(bits(&got), bits(&want), "n = {n}");
+            }
+            assert_eq!(problem.work.is_some(), n <= MAX_WORK, "n = {n}");
+        }
+    }
 
     /// `u' = p0 - u^2`, counting the evaluations of each entry.
     struct Counting {
