@@ -277,11 +277,16 @@ fn leading_positive(set: &RootSet) -> Option<CharRoot> {
 const SIDE_BY_SIDE_ORDER: usize = 40;
 /// About the memory that the solves running side by side may take together.
 const SIDE_BY_SIDE_BYTES: usize = 128 << 20;
+/// About the address space that a helper thread takes beside its solve: its stack and, with
+/// glibc, an allocation arena of its own, for which twice 64 MiB are mapped at first.
+const HELPER_BYTES: usize = 130 << 20;
 
 /// How many of the root solves of a branch run side by side, from `lin`, the linear
 /// equation of one of its points, and the degree `n`: the limit that the other parallel
 /// parts of the engine obey, `RAYON_NUM_THREADS` or the number of logical cores, as far as
-/// the memory of the solves allows, and 1 for a small matrix.
+/// the memory of the solves allows, and 1 for a small matrix. Under a limit on the address
+/// space a run takes fewer: a solve that finds no memory ends the process, so the helpers
+/// must leave the room that one thread works in.
 fn side_by_side(lin: &LinearDde, n: usize) -> usize {
     let order = delayed_states(lin)
         .len()
@@ -300,7 +305,8 @@ fn side_by_side(lin: &LinearDde, n: usize) -> usize {
     let largest = n.saturating_add(1).saturating_mul(lin.dim);
     let each = largest.saturating_mul(largest).saturating_mul(64);
     let mut threads = limit.min(SIDE_BY_SIDE_BYTES / each.max(1)).max(1);
-    while threads > 1 && pc_linalg::room(largest, largest.saturating_mul(8 * threads)).is_err() {
+    let numbers = HELPER_BYTES.saturating_add(each) / size_of::<f64>();
+    while threads > 1 && pc_linalg::room(threads, numbers).is_err() {
         threads /= 2;
     }
     threads
@@ -730,8 +736,6 @@ pub fn continue_equilibrium(
     let lin = ctx.linear_at(&x0)?;
     let first = characteristic_roots(&lin, ctx.roots)?;
     ctx.note(&first, "point 0");
-    let threads = side_by_side(&lin, ctx.roots.n);
-    drop(lin);
 
     // The roots of every point are found after the branch and take three matrices of this
     // order, which the points of the branch must leave free.
@@ -790,6 +794,9 @@ pub fn continue_equilibrium(
         ctx.check_cancel()?;
         counted(&mut ctx, 0, first.clone())?;
     }
+    // Asked here, where the points of the branch take their memory already.
+    let threads = side_by_side(&lin, ctx.roots.n);
+    drop(lin);
     let (roots, cancel) = (ctx.roots, ctx.cancel);
     in_windows(
         &mut ctx,
