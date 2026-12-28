@@ -890,7 +890,8 @@ phasecont.internal.warnEnd({br}, false);
         end
         error(err.identifier, "%s\nThe start used the detected period T = %.6g. " + ...
             "Pass Period to give the period, or simulate longer so the orbit " + ...
-            "settles onto the cycle.", err.message, detected.Period);
+            "settles onto the cycle. The orbit may be spiralling into an " + ...
+            "equilibrium, which holds no cycle.", err.message, detected.Period);
     end
 
     function res = finish(out)

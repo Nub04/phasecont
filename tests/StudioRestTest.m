@@ -373,11 +373,11 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.runNow(st);
             key = testCase.one(st, "pc-diagram-key");
             testCase.verifyEqual(string(key.Text), ...
-                "solid stable, dashed unstable, pink: mu now");
+                "solid stable, dashed not stable, pink: mu now");
             k = find(string({r.Branches{1}.Specials.Label}) == "H", 1);
             r.pickSpecial(1, k);
             testCase.verifyEqual(string(key.Text), ...
-                "solid stable, dashed unstable, ring: next start, pink: mu now");
+                "solid stable, dashed not stable, ring: next start, pink: mu now");
         end
 
         function awiderWindowStaysOnTheWorkspace(testCase)

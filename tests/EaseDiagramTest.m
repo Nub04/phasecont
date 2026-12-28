@@ -120,7 +120,7 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             testCase.verifyEqual(nnz(abs(ends) < 1e-6), 2);
             testCase.verifyGreaterThan(max(ends), 1);
             testCase.verifyLessThan(min(ends), -1);
-            testCase.verifySubstring(st.Status, "followed 2 equilibria in r and 1 branch point");
+            testCase.verifySubstring(st.Status, "followed 2 equilibria of the window in r and 1 branch point");
             testCase.verifySubstring(st.Status, "1 equilibrium found on a branch already drawn");
             testCase.verifySubstring(st.Status, "1e-6");
             testCase.scriptGivesTheSameBranches(st);
@@ -139,7 +139,7 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             testCase.press(st);
             r = st.Runner;
             testCase.assertNumElements(r.Branches, 4);
-            testCase.verifySubstring(st.Status, "followed 1 equilibrium in r and 1 branch point");
+            testCase.verifySubstring(st.Status, "followed 1 equilibrium of the window in r and 1 branch point");
             side = cellfun(@(b) b.U(end, 1), r.Branches);
             testCase.verifyGreaterThan(max(side), 1.2);
             testCase.verifyLessThan(min(side), -1.2);

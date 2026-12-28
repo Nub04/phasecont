@@ -93,7 +93,7 @@ classdef EaseBasinsTest < matlab.unittest.TestCase
             st.Plane.showEquilibria(false);
             e = testCase.basins(st, 10);
             testCase.verifyEqual(e.Summary(:, 1:2), {'other', 25});
-            testCase.verifySubstring(st.Status, "Check Find equilibria above the plane");
+            testCase.verifySubstring(st.Status, "Turn on Find equilibria (under More)");
         end
 
         function aOneVariableModelAndAMapWork(testCase)

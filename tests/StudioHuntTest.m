@@ -145,8 +145,11 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "Cleared the Run seed");
             testCase.verifyEqual(string(testCase.one(st, "pc-run-seed").Text), "none");
             % A fold point of the diagram is cleared by a parameter change.
-            p.setParameter("a", 1);
+            % A fold starts a curve, which needs a second parameter.
+            [st, p] = testCase.open(["x' = a - x^2 + b"; "y' = -y"; "par a=1, b=0"; "init x=1,y=0"]);
+            r = st.Runner;
             p.selectPoint(1);
+            r.setFree("a");
             r.setBounds([-1 2]);
             r.setDirection(-1);
             testCase.runIt(r);
@@ -245,8 +248,9 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             r.setType("LC");
             r.setBounds([]);
             testCase.runIt(r);
-            testCase.verifySubstring(st.Status, ...
-                "stopped after 1000 steps; set From and To to limit the range");
+            % A vertical branch: no advice about steps.
+            testCase.verifySubstring(st.Status, "mu stayed at 0 along the whole branch");
+            testCase.verifySubstring(st.Status, "stopped after 1000 steps.");
             % The cycles of this model have no fold (the engine drops the one
             % that was rounding noise), so H stays the one label.
             labels = findobj(st.Figure, "Tag", "pc-diagram-label");

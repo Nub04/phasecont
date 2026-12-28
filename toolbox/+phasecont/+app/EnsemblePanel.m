@@ -125,6 +125,9 @@ classdef EnsemblePanel < handle
         DevicesText (1,1) string = ""
         % What More set in place of a filled box, for the end of the run.
         MoreNote (1,1) string = ""
+        % What the status said of the run of Result, for a Show that has no
+        % text of its own.
+        RunSaid (1,1) string = ""
         % The boxes that still hold a value the panel filled in: the bits
         % TBit, PrecisionBit, RtolBit and AtolBit.
         Filled (1,1) uint8 = 0
@@ -955,6 +958,10 @@ classdef EnsemblePanel < handle
             if obj.noPaths()
                 obj.setStatus(obj.noPathsText());
             end
+            if ~obj.basins() && ~obj.noPaths() && ~isempty(obj.Result)
+                % A note about the view before this one does not stay.
+                obj.setStatus(obj.RunSaid);
+            end
         end
 
         function text = said(~, err)
@@ -1066,17 +1073,23 @@ classdef EnsemblePanel < handle
             if lab.SinglePrecision
                 text = text + " Single precision is for screening: refine in double precision before continuation.";
             end
-            if obj.noPaths()
-                text = text + " " + obj.noPathsText();
-            end
+            after = "";
             if obj.showLine()
-                text = text + " The marks are on the phase line.";
+                after = " The marks are on the phase line.";
             end
             if obj.Studio.LayoutMode == "narrow"
                 % The plane is behind the other tab of the window.
-                text = text + " See the plane in the Workspace tab.";
+                after = after + " See the plane in the Workspace tab.";
             end
-            obj.setStatus(text);
+            obj.RunSaid = text + after;
+            if obj.basins()
+                % Basins has its own text in front, which another view drops.
+                obj.RunSaid = extractAfter(obj.RunSaid, strlength(strip(obj.basinText()) + " "));
+            end
+            if obj.noPaths()
+                text = text + " " + obj.noPathsText();
+            end
+            obj.setStatus(text + after);
         end
 
         function fail(obj, err)
@@ -1198,16 +1211,43 @@ classdef EnsemblePanel < handle
                 return
             end
             if isempty(E)
-                how = " Check Find equilibria above the plane, or click one with Equilibrium mode.";
+                one = "equilibrium";
+                if obj.Model.IsMap
+                    one = "fixed point";
+                end
+                plane = obj.Studio.Plane;
                 if obj.Model.IsMap && isscalar(obj.Model.Variables)
                     % The cobweb finds no fixed points by itself.
-                    how = " Click one in Equilibrium mode, then press Run.";
+                    text = " Basins: the plane has no stable equilibrium, so every " ...
+                        + "start is grey. Click one in Equilibrium mode, then press Run.";
+                elseif plane.EquilibriaOn
+                    text = " Basins: every start is grey. No stable " + one ...
+                        + " lies in the window. Widen the window; a cycle or chaos " ...
+                        + "has no basin color.";
+                else
+                    text = " Basins: every start is grey. Turn on Find equilibria " ...
+                        + "(under More), or click one with Equilibrium mode.";
                 end
-                text = " Basins: the plane has no stable equilibrium, so every start is grey." + how;
                 return
             end
             text = sprintf(" Basins: %d of %d starts ended within 1 percent of the window of a stable equilibrium (%d in the list); the others are grey.", ...
                 nnz(cls), numel(cls), size(E, 2));
+            % A start that ended outside the window (it may rest at an equilibrium
+            % that is not in the list) or that diverged or stopped early is not
+            % helped by a longer time: only grey starts that ran to the end
+            % inside the window count.
+            [~, out] = obj.outsideText();
+            if any(cls(:) == 0 & obj.Result.Status(:) == "ok" & ~out(:))
+                name = "t";
+                longer = "T";
+                if obj.Model.IsMap
+                    name = "n";
+                    longer = "N";
+                end
+                text = extractBefore(text, strlength(text)) + sprintf(": they had not " ...
+                    + "reached one by %s = %.6g, and a larger %s may help.", name, ...
+                    obj.Result.Times(end), longer);
+            end
         end
 
         function c = basinColor(obj, k)
@@ -1347,9 +1387,9 @@ classdef EnsemblePanel < handle
             obj.refreshHeaders();
         end
 
-        function text = outsideText(obj)
+        function [text, out] = outsideText(obj)
             % A sentence with the count of the end states of the result that
-            % lie outside the window of the plane, or "".
+            % lie outside the window of the plane, or ""; OUT is true for each.
             text = "";
             pl = obj.Studio.Plane;
             F = obj.Result.Final;
@@ -1476,7 +1516,9 @@ classdef EnsemblePanel < handle
                 g.RowHeight = repmat({20}, 1, rows);
                 g.RowHeight{5} = 0;
             end
-            g.ColumnWidth = {34, "1x", 34, "1x", 54, "1x", 34, "1x"};
+            % The last column is wider, so that the list of the precision shows
+            % its whole word at 1100x700.
+            g.ColumnWidth = {34, "1x", 34, "1x", 54, "1x", 34, "1.35x"};
             ui = struct();
             ui.Controls = g;
             ui.Grid = field(g, 1, 1, "Grid", "pc-ens-grid", num2str(obj.DefaultGrid), ...
