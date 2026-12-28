@@ -1232,9 +1232,12 @@ classdef EnsemblePanel < handle
             end
             text = sprintf(" Basins: %d of %d starts ended within 1 percent of the window of a stable equilibrium (%d in the list); the others are grey.", ...
                 nnz(cls), numel(cls), size(E, 2));
-            % A start that left (diverged or stopped early) is not helped by a
-            % longer time, so only grey starts that ran to the end count.
-            if any(cls(:) == 0 & obj.Result.Status(:) == "ok")
+            % A start that ended outside the window (it may rest at an equilibrium
+            % that is not in the list) or that diverged or stopped early is not
+            % helped by a longer time: only grey starts that ran to the end
+            % inside the window count.
+            [~, out] = obj.outsideText();
+            if any(cls(:) == 0 & obj.Result.Status(:) == "ok" & ~out(:))
                 name = "t";
                 longer = "T";
                 if obj.Model.IsMap
@@ -1384,9 +1387,9 @@ classdef EnsemblePanel < handle
             obj.refreshHeaders();
         end
 
-        function text = outsideText(obj)
+        function [text, out] = outsideText(obj)
             % A sentence with the count of the end states of the result that
-            % lie outside the window of the plane, or "".
+            % lie outside the window of the plane, or ""; OUT is true for each.
             text = "";
             pl = obj.Studio.Plane;
             F = obj.Result.Final;

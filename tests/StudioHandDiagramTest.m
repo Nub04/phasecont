@@ -488,6 +488,17 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "larger T"), st.Status);
         end
 
+        function startsThatWentElsewhereDoNotAskForALargerT(testCase)
+            % x = 3 is stable and outside the window, so it is not listed: a
+            % start that rests there has reached an equilibrium.
+            st = testCase.open("par a=1" + newline + "x'=-(x+0.5)*(x-0.5)*(x-3)" + newline ...
+                + "y'=-a*y" + newline + "init x=0,y=0.5" + newline ...
+                + "@ xlo=-2,xhi=2,ylo=-2,yhi=2" + newline + "done" + newline);
+            testCase.basins(st, 30);
+            testCase.verifySubstring(st.Status, "the others are grey");
+            testCase.verifyFalse(contains(st.Status, "larger T"), st.Status);
+        end
+
         function aLoopFollowedBothWaysIsDrawnOnce(testCase)
             st = testCase.open(testCase.Circle);
             st.Plane.setWindow([-2 2 -1 1]);
