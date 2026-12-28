@@ -34,9 +34,9 @@ use std::sync::atomic::AtomicBool;
 /// at a zero-Hopf point, say) leaves the search at a large value and fails this check.
 pub(crate) const POLE_TOL: f64 = 1e-2;
 
-/// A BP or H search passes a pole where a value at its bracket grew to more than this times
-/// the value at that end of the step. A zero lets the values fall, and a jump between two
-/// finite values stays near the values beside it.
+/// A BP or H search passes a pole only where a value at its bracket grew to more than this
+/// times the value at that end of the step (`locate_one` states the whole rule). A jump between
+/// two finite values stays near the values beside it.
 const POLE_GROWTH: f64 = 10.0;
 
 /// A codim-2 value at an end of a step of at most this times the other values around it is
@@ -388,10 +388,11 @@ fn special(label: &str, index: usize, point: Point) -> SpecialPoint {
 /// `psi_h_relative` (test H) or a long product rebuilt from its multipliers. Returns
 /// `Ok(None)` when the search fails, and also when a codim-2 test ends at a value above
 /// `POLE_TOL` times its smaller end value, since that sign change is a pole and not a zero.
-/// So is a BP or H search that passes a pole, which sets `pole`: the values at its bracket
-/// grew to more than `POLE_GROWTH` times an end value, and the point it would give is farther
-/// from zero than the end of the step on its side. The LP test is a part of a unit vector and
-/// has no pole.
+/// So is a BP or H search that passes a pole, which sets `pole`. That is so where, at either
+/// end of the bracket, the latest trial did not come nearer to zero than the one before it, a
+/// value there grew to more than `POLE_GROWTH` times the value at that end of the step, and
+/// the point the search would give is farther from zero than the end of the step on its side.
+/// The LP test is a part of a unit vector and has no pole.
 ///
 /// Regula falsi creeps where the test spans many orders of magnitude over one step. A search
 /// that used all `max_locate` trials and left a bracket wider than `WIDE_BRACKET` is finished
@@ -415,8 +416,10 @@ fn locate_one(
 ) -> Result<Option<(f64, Point, bool)>, StopReason> {
     let (mut lo, mut hi, mut flo, mut fhi) = (0.0, 1.0, fa, fb);
     let mut side = 0i8;
-    // The values at the ends of the bracket, without the halving of the Illinois rule.
+    // The values at the ends of the bracket, without the halving of the Illinois rule, and
+    // for each end whether its latest trial came nearer to zero (bit 0 lo, bit 1 hi).
     let (mut vlo, mut vhi) = (fa, fb);
+    let mut fell = 0u8;
     // Parameter, value and point of the trial that is nearest to zero.
     let mut best: Option<(f64, f64, Point)> = None;
     let mut ran_out = true;
@@ -461,6 +464,7 @@ fn locate_one(
         }
         if same_sign(fs, fhi) {
             hi = s;
+            fell = (fell & !2) | (u8::from(fs.abs() < vhi.abs()) << 1);
             (fhi, vhi) = (fs, fs);
             if side == -1 {
                 flo /= 2.0;
@@ -468,6 +472,7 @@ fn locate_one(
             side = -1;
         } else {
             lo = s;
+            fell = (fell & !1) | u8::from(fs.abs() < vlo.abs());
             (flo, vlo) = (fs, fs);
             if side == 1 {
                 fhi /= 2.0;
@@ -504,8 +509,10 @@ fn locate_one(
                 break;
             }
             if same_sign(fs, fhi) {
+                fell = (fell & !2) | (u8::from(fs.abs() < vhi.abs()) << 1);
                 (hi, vhi) = (s, fs);
             } else {
+                fell = (fell & !1) | u8::from(fs.abs() < vlo.abs());
                 (lo, vlo) = (s, fs);
             }
         }
@@ -522,6 +529,7 @@ fn locate_one(
     }
     let grew = |v: f64, end: f64| v.abs() > POLE_GROWTH * end.abs();
     *pole = (t == BP || t == H)
+        && fell == 0
         && (grew(vlo, fa) || grew(vhi, fb))
         && best
             .as_ref()
@@ -2481,5 +2489,121 @@ mod off_step_tests {
         let big = [1e6, 2.05e6];
         assert!(!on_step(&[1.2e6, 2.05e6], &[1e6, 2e6], &v, 1e5, 1e-10));
         assert!(on_step(&big, &[1e6, 2e6], &v, 1e5, 1e-10));
+    }
+}
+
+#[cfg(test)]
+mod pole_rule_tests {
+    use super::*;
+
+    /// Two unknowns, the equation x0 = 0, and psi_BP = `psi(alpha)`: the border solve returns
+    /// it as its determinant.
+    struct Shape {
+        alpha: f64,
+        psi: fn(f64) -> f64,
+    }
+    impl Problem for Shape {
+        fn dim(&self) -> usize {
+            2
+        }
+        fn residual(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            self.alpha = x[1];
+            out[0] = x[0];
+            Ok(())
+        }
+        fn jacobian(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            self.alpha = x[1];
+            out.copy_from_slice(&[1.0, 0.0]);
+            Ok(())
+        }
+        fn bordered_solve(
+            &mut self,
+            _jac: &[f64],
+            _border: &[f64],
+            rhs: &[f64],
+            sol: &mut [f64],
+        ) -> Result<f64, EngineError> {
+            sol.copy_from_slice(rhs);
+            Ok((self.psi)(self.alpha))
+        }
+    }
+
+    /// The step of length 0.1 in alpha from alpha = 0.
+    fn run(psi: fn(f64) -> f64) -> (Vec<String>, Vec<SpecialPoint>) {
+        let point = |alpha: f64| Point {
+            u: vec![0.0],
+            alpha,
+            tangent: vec![0.0, 1.0],
+            eigenvalues: Vec::new(),
+            tests: [f64::NAN, psi(alpha), f64::NAN],
+            codim2: Vec::new(),
+            h: 0.1,
+            newton_iters: 1,
+            mesh: Vec::new(),
+        };
+        let (mut w, mut sp) = (Vec::new(), Vec::new());
+        detect_step(
+            &mut Shape { alpha: 0.0, psi },
+            &[0.0, 0.0],
+            &[0.0, 1.0],
+            0.1,
+            &[point(0.0), point(0.1)],
+            &Options::default(),
+            &AtomicBool::new(false),
+            &mut w,
+            &mut sp,
+        )
+        .unwrap();
+        (w, sp)
+    }
+
+    /// A zero where the other factors of the determinant change by many powers of ten: the
+    /// values beside it stay far above an end value, and fall as the search closes in.
+    #[test]
+    fn a_zero_beside_values_far_above_an_end_is_kept() {
+        let shapes: [fn(f64) -> f64; 6] = [
+            |a| (a - 0.05) * (1000.0 * a).exp(),
+            |a| (a - 0.05) * (-1000.0 * a).exp(),
+            |a| (a - 0.03) * (1000.0 * a).exp(),
+            |a| (a - 0.03) * (-1000.0 * a).exp(),
+            |a| (a - 0.07) * (1000.0 * a).exp(),
+            |a| (a - 0.07) * (-1000.0 * a).exp(),
+        ];
+        for (i, psi) in shapes.into_iter().enumerate() {
+            let (w, sp) = run(psi);
+            assert_eq!(sp.len(), 1, "shape {i}: {w:?}");
+            assert_eq!(sp[0].label, "BP", "shape {i}");
+        }
+    }
+
+    /// A jump between two finite values, which rise a little towards it, keeps its point.
+    #[test]
+    fn a_jump_between_finite_values_is_kept() {
+        let (w, sp) = run(|a| {
+            if a < 0.05 {
+                -(1.0 + 10.0 * a)
+            } else {
+                1.0 + 10.0 * (0.1 - a)
+            }
+        });
+        assert_eq!(sp.len(), 1, "{w:?}");
+    }
+
+    #[test]
+    fn a_pole_gives_no_point() {
+        let shapes: [fn(f64) -> f64; 3] = [
+            |a| 1.0 / (a - 0.05),
+            |a| 1.0 / (0.0123 - a),
+            |a| (1.0 + 30.0 * a) / (a - 0.0871),
+        ];
+        for (i, psi) in shapes.into_iter().enumerate() {
+            let (w, sp) = run(psi);
+            assert!(sp.is_empty(), "shape {i}: {}", sp[0].point.alpha);
+            assert_eq!(
+                w,
+                ["could not locate BP between points 0 and 1"],
+                "shape {i}"
+            );
+        }
     }
 }
