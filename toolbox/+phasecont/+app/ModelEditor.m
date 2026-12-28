@@ -1574,6 +1574,8 @@ classdef ModelEditor < handle
                 if ~isempty(app.Studio) && isvalid(app.Studio)
                     app.Studio.setStatus(said);
                 end
+                % The list says what is wrong, the line under it what to do.
+                app.setStatus("Open another file, or type a model here and press Check.");
                 return
             end
             if ~app.mayReplace("Open the file and discard them?") || ~isvalid(app)

@@ -615,9 +615,10 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
                 writelines(text, file);
                 testCase.verifyFalse(st.openAsked(file));
                 testCase.verifyEqual(st.Status, name + " is empty.");
-                % The button of the editor says the same.
+                % The button of the editor lists the same, and says what to do.
                 testCase.verifyFalse(st.Editor.openAsked(file));
-                testCase.verifyEqual(st.Editor.Status, name + " is empty.");
+                testCase.verifyEqual(st.Editor.Status, ...
+                    "Open another file, or type a model here and press Check.");
             end
             % A file with no byte at all.
             file = fullfile(testCase.Temp, "nothing.ode");

@@ -115,5 +115,19 @@ classdef StudioHandLastPlaneTest < matlab.unittest.TestCase
             testCase.verifySubstring(testCase.noSeed(st), "A cobweb has no Points list");
         end
 
+        % ---- an empty model file ----
+
+        function anEmptyFileSaysOnceWhatIsWrongAndWhatToDo(testCase)
+            [st, ~] = testCase.open(testCase.Turns);
+            empty = fullfile(testCase.Temp, "empty.ode");
+            fclose(fopen(empty, "w"));
+            testCase.verifyFalse(st.Editor.openAsked(empty));
+            list = findobj(st.Panels.Model, "Type", "uilistbox");
+            testCase.verifyEqual(string(list.Items), "empty.ode is empty.");
+            testCase.verifyEqual(st.Editor.Status, ...
+                "Open another file, or type a model here and press Check.");
+            % The line of the window names the file.
+            testCase.verifyEqual(st.Status, "empty.ode is empty.");
+        end
     end
 end
