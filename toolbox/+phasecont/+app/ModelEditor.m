@@ -1561,6 +1561,16 @@ classdef ModelEditor < handle
             % go, then reads FILE. OK is true when the file was read, also
             % when its text has problems to mend.
             ok = false;
+            if phasecont.app.ModelEditor.isBlankFile(file)
+                % Nothing is replaced, so nothing is asked.
+                [~, name, ext] = fileparts(string(file));
+                said = name + ext + " is empty.";
+                app.report(struct("message", char(said)));
+                if ~isempty(app.Studio) && isvalid(app.Studio)
+                    app.Studio.setStatus(said);
+                end
+                return
+            end
             if ~app.mayReplace("Open the file and discard them?") || ~isvalid(app)
                 return
             end
@@ -1639,6 +1649,24 @@ classdef ModelEditor < handle
             if app.Answered.File == string(file)
                 answer = app.Answered.Answer;
             end
+        end
+    end
+
+    methods (Static, Hidden)
+        function tf = isBlankFile(file)
+            % True for a file that can be read and holds nothing but blanks.
+            tf = false;
+            fid = fopen(file, "r");
+            if fid < 0
+                return
+            end
+            bytes = fread(fid, 4096, "*uint8");
+            whole = feof(fid);
+            fclose(fid);
+            if numel(bytes) >= 3 && isequal(bytes(1:3), uint8([239; 187; 191]))
+                bytes = bytes(4:end);
+            end
+            tf = whole && all(ismember(bytes, uint8([9 10 13 32])));
         end
     end
 

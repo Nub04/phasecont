@@ -590,6 +590,30 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             testCase.assertTrue(st.Editor.check(), st.Status);
             testCase.verifyEqual(string(testCase.one(st, "pc-slider-target-1").Value), "s:y");
         end
+        % ---- a file that holds no model ----
+
+        function anEmptyModelFileIsNamed(testCase)
+            st = testCase.open(testCase.OneRun);
+            for name = ["empty.ode" "blank.xml"]
+                file = fullfile(testCase.Temp, name);
+                text = "";
+                if name == "blank.xml"
+                    text = "  " + newline + sprintf("\t") + newline;
+                end
+                writelines(text, file);
+                testCase.verifyFalse(st.openAsked(file));
+                testCase.verifyEqual(st.Status, name + " is empty.");
+                % The button of the editor says the same.
+                testCase.verifyFalse(st.Editor.openAsked(file));
+                testCase.verifyEqual(st.Editor.Status, name + " is empty.");
+            end
+            % A file with no byte at all.
+            file = fullfile(testCase.Temp, "nothing.ode");
+            fclose(fopen(file, "w"));
+            testCase.verifyFalse(st.openAsked(file));
+            testCase.verifyEqual(st.Status, "nothing.ode is empty.");
+        end
+
     end
 
     methods

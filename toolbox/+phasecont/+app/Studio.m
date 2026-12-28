@@ -1003,6 +1003,17 @@ classdef Studio < handle
             ok = false;
             file = string(file);
             [~, name, ext] = fileparts(file);
+            if isModelFile(file) && phasecont.app.ModelEditor.isBlankFile(file)
+                % It is no session, which the test below would call it.
+                if ~isempty(app.Editor) && isvalid(app.Editor)
+                    app.requireWindow();
+                    app.requireIdle();
+                    ok = app.Editor.openAsked(file);
+                else
+                    app.setStatus(name + ext + " is empty.");
+                end
+                return
+            end
             if startsOtherThanObject(file)
                 if isModelFile(file) && ~isempty(app.Editor) && isvalid(app.Editor)
                     app.requireWindow();
