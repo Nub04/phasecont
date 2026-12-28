@@ -4624,23 +4624,44 @@ classdef RunPanel < handle
                 name, obj.oneValue(br, call), name, name);
         end
 
-        function tf = constantParameter(~, br, call)
+        function tf = constantParameter(obj, br, call)
             % Whether the one free parameter of BR stays the same along the
             % whole branch, by the measure of the engine's warning of a
-            % vertical branch (SPEC, the Run panel): 10 TolX (1 + |value|).
+            % vertical branch (SPEC, the Run panel): 10 TolX (1 + |value|). That
+            % floor is absolute, so the change must also be at most a millionth
+            % of the range that the run was asked to cover: a parameter in units
+            % of 1e-9 moves by less than 1e-9 along a branch that is not flat.
             a = br.Alpha;
             tf = size(a, 1) >= 3 && size(a, 2) == 1;
             if tf
                 tf = max(a) - min(a) <= 10 * lastTolX(call) * (1 + abs(a(1)));
             end
+            if tf
+                tf = max(a) - min(a) <= 1e-6 * obj.rangeWidth(br, call);
+            end
         end
 
-        function value = oneValue(~, br, call)
+        function w = rangeWidth(obj, br, call)
+            % The width of the range that the run of BR was asked to cover in its
+            % first free parameter: its From and To, else its slider; Inf
+            % without one.
+            w = Inf;
+            range = lastValue(call(3:end), "Bounds");
+            if isempty(range)
+                range = obj.sliderRange(br.Free(1));
+            end
+            if numel(range) == 2 && all(isfinite(range))
+                w = abs(range(2) - range(1));
+            end
+        end
+
+        function value = oneValue(obj, br, call)
             % The value of a branch whose parameter stays constant, with 0
             % for a value that is rounding residue.
             a = br.Alpha(1);
             value = round(a, 6, "significant");
-            if abs(value) <= 10 * lastTolX(call) * (1 + abs(a))
+            if abs(value) <= min(10 * lastTolX(call) * (1 + abs(a)), ...
+                    1e-6 * obj.rangeWidth(br, call))
                 value = 0;
             end
         end

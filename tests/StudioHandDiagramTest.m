@@ -423,6 +423,17 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
             end
         end
 
+        function aParameterInSmallUnitsIsNotALineOfEquilibria(testCase)
+            st = testCase.open("par k=1e-10" + newline + "x'=k*1e12-x" + newline ...
+                + "y'=-y" + newline + "init x=100,y=0" + newline + "done" + newline);
+            testCase.range(st, 0, 2e-9);
+            testCase.press(st);
+            br = st.Runner.Branches{1};
+            testCase.assertEqual(br.Stop, "MaxSteps");
+            testCase.verifyFalse(contains(st.Status, "line of equilibria"), st.Status);
+            testCase.verifySubstring(st.Status, "raise Steps");
+        end
+
         function aLoopFollowedBothWaysIsDrawnOnce(testCase)
             st = testCase.open(testCase.Circle);
             st.Plane.setWindow([-2 2 -1 1]);
