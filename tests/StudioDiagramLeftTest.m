@@ -215,5 +215,30 @@ classdef StudioDiagramLeftTest < matlab.unittest.TestCase
             testCase.verifyEqual(br{1}.Alpha(end), 1, AbsTol = 1e-6);
             testCase.verifyEqual(br{1}.U(end, 1), 1e6, RelTol = 1e-6);
         end
+
+        function tallCyclesDoNotFlattenTheDiagram(testCase)
+            st = testCase.open(testCase.Rayleigh);
+            testCase.press(st);
+            r = st.Runner;
+            at = testCase.special(r, "H");
+            r.pickSpecial(at(1), at(2));
+            testCase.start(st);
+            br = r.Branches{end};
+            testCase.assertEqual(br.Type, "LC");
+            top = max(br.U(:));
+            testCase.assertGreaterThan(top, 50);
+            testCase.verifyTrue(startsWith(st.Status, "mu stayed at 0 along the whole branch " ...
+                + "(double click the diagram to see all of it):"), st.Status);
+            ax = testCase.one(st, "pc-diagram-special");
+            ax = ancestor(ax(1), "axes");
+            testCase.verifyLessThan(ax.YLim(2), 10);
+            testCase.verifyGreaterThan(ax.YLim(1), -10);
+            % Every point is drawn, and a double click shows it.
+            lines = findobj(ax, "-regexp", "Tag", "^pc-diagram-(stable|unstable)$");
+            testCase.verifyGreaterThan(max([lines.YData]), 50);
+            st.Figure.SelectionType = 'open';
+            ax.ButtonDownFcn(ax, struct("IntersectionPoint", [0 0 0]));
+            testCase.verifyGreaterThan(ax.YLim(2), 0.9 * top);
+        end
     end
 end

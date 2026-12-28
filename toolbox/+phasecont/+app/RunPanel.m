@@ -4179,6 +4179,26 @@ classdef RunPanel < handle
             tf = s(2) > s(1) && log(slope(1) / slope(2)) > obj.PoleExponent * log(s(2) / s(1));
         end
 
+        function tf = tallCycles(obj, br, call)
+            % Whether BR is a branch of cycles that used up its steps at one
+            % value of its parameter and reaches past the window of the
+            % plane, on a y axis that the window bounds. Such a branch has no
+            % end, and its full height would flatten the other branches.
+            tf = false;
+            plane = obj.Studio.Plane;
+            n = numel(obj.Model.Variables);
+            if br.Type ~= "LC" || br.Stop ~= "MaxSteps" || size(br.Alpha, 2) ~= 1 ...
+                    || obj.cycleAxis() ~= "" || isempty(plane) || ~isvalid(plane) ...
+                    || plane.Coordinates ~= "euclidean" || mod(size(br.U, 2), n) ~= 0 ...
+                    || ~any(find(obj.Model.Variables == obj.YAxis, 1) == [plane.XIndex plane.YIndex]) ...
+                    || ~obj.constantParameter(br, call)
+                return
+            end
+            % U holds each cycle point after point.
+            x = reshape(br.U.', n, []);
+            tf = obj.outsideWindow(max(x, [], 2)) || obj.outsideWindow(min(x, [], 2));
+        end
+
         function tf = outsideWindow(obj, u)
             % Whether the state U lies outside the window of the plane; a
             % variable that is on no axis counts against its largest end.
@@ -4237,7 +4257,8 @@ classdef RunPanel < handle
             away = false(size(Y));
             for i = 1:numel(Y)
                 k = obj.Drawn(i).Index;
-                away(i) = obj.endless(obj.Branches{k}, obj.callOf(k)) ~= "";
+                away(i) = obj.endless(obj.Branches{k}, obj.callOf(k)) ~= "" ...
+                    || obj.tallCycles(obj.Branches{k}, obj.callOf(k));
             end
             if ~any(away)
                 return
@@ -4637,6 +4658,11 @@ classdef RunPanel < handle
                 stills(end+1) = obj.stoodStill(br(k), call); %#ok<AGROW>
             end
             stills = unique(stills(stills ~= ""), "stable");
+            % The engine's warning stands for the sentence of stoodStill.
+            if isempty(stills) && ~any(ahead) ...
+                    && any(arrayfun(@(b) obj.tallCycles(b, call), br))
+                text = text + " Double click the diagram to see all of it.";
+            end
             if ~isempty(stills)
                 % In front: the line is cut where the window ends.
                 text = strjoin(stills, " ") + " " + text;
@@ -4714,11 +4740,16 @@ classdef RunPanel < handle
                 return
             end
             name = br.Free(1);
-            text = sprintf("%s stayed at %.6g along the whole branch: all these cycles " ...
+            % In front: the line is cut where the window ends.
+            more = "";
+            if obj.tallCycles(br, call)
+                more = " (double click the diagram to see all of it)";
+            end
+            text = sprintf("%s stayed at %.6g along the whole branch%s: all these cycles " ...
                 + "exist at that one value of %s (a conservative model, or a Hopf point " ...
                 + "with first Lyapunov coefficient 0), and their size and period change " ...
                 + "along it. For another %s, set it and start an orbit in the plane.", ...
-                name, obj.oneValue(br, call), name, name);
+                name, obj.oneValue(br, call), more, name, name);
         end
 
         function tf = constantParameter(obj, br, call)
