@@ -530,6 +530,21 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             testCase.verifySubstring(string(b.Tooltip), "Run panel");
         end
 
+        % ---- keys and the control that has the keyboard ----
+
+        function aButtonThatWasClickedGivesTheKeyboardBack(testCase)
+            st = testCase.open(testCase.OneRun);
+            pressed = ["pc-btn-arrows" "pc-btn-clear" "pc-run-initial" "pc-btn-backward" ...
+                "pc-btn-fill" "pc-more" "pc-editor-check"];
+            for tag = pressed
+                testCase.verifyTrue(phasecont.app.Studio.pressedByEnter(testCase.one(st, tag)), tag);
+            end
+            for tag = ["pc-theme" "pc-editor-par" "pc-t-start" "pc-auto-table"]
+                testCase.verifyFalse(phasecont.app.Studio.pressedByEnter(testCase.one(st, tag)), tag);
+            end
+            testCase.verifyFalse(phasecont.app.Studio.pressedByEnter([]));
+        end
+
     end
 
     methods

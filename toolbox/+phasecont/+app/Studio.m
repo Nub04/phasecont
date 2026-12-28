@@ -1815,6 +1815,20 @@ classdef Studio < handle
             end
         end
 
+        function leaveButton(app)
+            % MATLAB presses the button that has the keyboard for Enter also
+            % with Ctrl held, and before the window hears of the Enter. So a
+            % button that was clicked gives the keyboard back to the window,
+            % and Ctrl+Enter then checks and presses nothing beside it.
+            fig = app.Figure;
+            if app.Asking || isempty(fig) || ~isvalid(fig) || string(fig.Visible) ~= "on"
+                return
+            end
+            if phasecont.app.Studio.pressedByEnter(fig.CurrentObject)
+                focus(fig);
+            end
+        end
+
         function actKey(app, what)
             names = struct("s", "Ctrl+S", "o", "Ctrl+O", "return", "Ctrl+Enter", ...
                 "f5", "F5");
@@ -1918,6 +1932,13 @@ classdef Studio < handle
     end
 
     methods (Static, Hidden)
+        function tf = pressedByEnter(control)
+            % True for a control that Enter presses while it has the keyboard.
+            tf = ~isempty(control) && isvalid(control) ...
+                && (isa(control, "matlab.ui.control.Button") ...
+                || isa(control, "matlab.ui.control.StateButton"));
+        end
+
         function savedPicture(fig)
             % A window read from a .fig file has no live app behind it.
             % Every control but the close button says so.
@@ -2459,6 +2480,12 @@ classdef Studio < handle
             fig.AutoResizeChildren = "off";
             fig.SizeChangedFcn = @(~, ~) app.applyLayout();
             fig.WindowKeyPressFcn = @(~, ev) app.onKey(ev);
+            try
+                addlistener(fig, "WindowMouseRelease", @(~, ~) app.leaveButton());
+            catch
+                % Without the event, which is not documented, a button that was
+                % clicked keeps the keyboard.
+            end
             app.Figure = fig;
             app.AutoTheme = string(fig.Theme.BaseColorStyle);
             if isprop(fig, "ThemeChangedFcn")
