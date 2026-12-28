@@ -1649,9 +1649,9 @@ Owner answers of 2026-11-17 (items 1, 3 and 5 settled by the advisor at the owne
 - Condensation of cycles: the reduced system is factored again on the patterns and pivot order that faer found last (`crates/pc-linalg/src/condense/refactor.rs`), and in full when a pivot is no longer the strict largest. Morris-Lecar ntst 100 142 to 109 ms, Hodgkin-Huxley ntst 100 393 to 255, Rossler period doubling ntst 100 356 to 288, a 7-variable chain ntst 40 (42% misses) 1607 to 1622 (no change). Peak heap at most 5.6% higher.
 - Curves of fold, period-doubling and torus points of cycles keep the solvers of their coefficients from point to point, up to 32 MiB: period-doubling curve ntst 100 265 to 251 ms, ntst 40 100 to 93. Peak heap at ntst 100 36% higher.
 - Cycles of delay equations form the basis derivatives only for the Jacobian: 124 to 106 ms.
-- Branches of delay equilibria solve the roots of their points on several threads from a matrix order of 40: a ring of 8 states 2.51 to 2.17 s, with 60 history points 17.0 to 14.5 s. Peak memory rises with the threads (12 to 23 MB, 17 to 55 MB), with at most 128 MiB of matrices at once.
+- Branches of delay equilibria solve the roots of their points on several threads from a matrix order of 40: a ring of 8 states 2.51 to 2.17 s, with 60 history points 17.0 to 14.5 s. Peak memory rises with the threads (12 to 23 MB, 17 to 55 MB), with at most 128 MiB of matrices at once. Runs that go on side by side share the helper threads of one run.
 - CUDA with RK4 or a map reads the control block only after a launch that can finish the run, and at least every 8th launch: van der Pol RK4 single, 100,000 members, 8.5 to 6.7 ms. Cancel still returns within one launch. OpenCL and Metal read after every launch (not changed: no OpenCL or Metal device in WSL).
-- `pc-cli ensemble` on the CPU compiles the model for runs of 2^17 member steps or more, up to 2^13 DAG nodes (compile time grows faster than the model): van der Pol, 20,000 members, 191 to 85 ms.
+- `pc-cli ensemble` on the CPU compiles the model for runs of 2^17 member steps or more, up to 2^13 DAG nodes (compile time grows faster than the model; both limits are on the safe side): van der Pol, 20,000 members, 191 to 85 ms.
 
 ### Against XPPAUT
 

@@ -213,12 +213,13 @@ pub fn ensemble(file: &Path, job_path: &Path) -> ExitCode {
 }
 
 /// Member steps from which a CPU run compiles the right-hand side of its model. Timed on van
-/// der Pol and on Lorenz-96 with 14 threads: with fewer steps the compile takes about as long
-/// as the compiled code saves, or longer.
+/// der Pol with 14 threads: with fewer steps a compile gains nothing there. A model with many
+/// states repays it sooner, so the number is on the safe side.
 const COMPILE_FROM_STEPS: u64 = 1 << 17;
 
 /// Most DAG nodes of a model a CPU run compiles. The compile time grows faster than the model
-/// (timed on Lorenz-96: 10 ms with 400 states, 0.14 s with 2000, 3.6 s with 8000).
+/// (timed on Lorenz-96: 10 ms with 400 states, 0.14 s with 2000, 3.6 s with 8000), so a larger
+/// model keeps the tape, also where a very long run would repay the compile.
 const COMPILE_NODES_MOST: usize = 1 << 13;
 
 /// True when the run is long enough and the model small enough for a compile to pay.
