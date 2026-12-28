@@ -2937,7 +2937,8 @@ classdef RunPanel < handle
                 else
                     n = nnz(away == said);
                     text = text + " " + counted(n, "branch runs", "branches run") ...
-                        + " off without bound as " + press.Free + " nears " + part(2) ...
+                        + " off without bound (" + press.Free + " = " + part(2) + " at " ...
+                        + plural(n) + " end)" ...
                         + ", so more Steps would not end " + pronoun(n) + ".";
                 end
             end
@@ -4462,8 +4463,8 @@ classdef RunPanel < handle
                 if end_ ~= ""
                     why = obj.lineSentence(br(k).Free(1), value);
                     if end_ == "runs"
-                        why = "it runs off without bound as " + br(k).Free(1) + " nears " ...
-                            + value + ", so more Steps would not end it";
+                        why = "it runs off without bound (" + br(k).Free(1) + " = " ...
+                            + value + " at its end), so more Steps would not end it";
                     end
                     parts(end+1) = sprintf("%s: %s, %s, stopped after %s; %s", what, ...
                         counted(size(br(k).Alpha, 1), "point", "points"), spec, ...
@@ -6881,6 +6882,14 @@ end
 function types = defaultTypes(m)
 % What the Type box offers without a labeled point.
 types = canGo(m, phasecont.app.RunPanel.typesOf(m));
+end
+
+function word = plural(n)
+% "its" for one, "their" for more.
+word = "their";
+if n == 1
+    word = "its";
+end
 end
 
 function word = pronoun(n)
