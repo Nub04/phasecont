@@ -499,6 +499,24 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "larger T"), st.Status);
         end
 
+        function thePointsOfTwiceThePeriodDoNotAskForTheOtherDir(testCase)
+            % Both ways from a PD point go to the same side of it: no Dir
+            % follows the part of the range before r = 3.
+            st = testCase.open(testCase.Line);
+            r = st.Runner;
+            r.setSeed(phasecont.equilibrium(st.Plane.Model, 0.64, Params = 2.8));
+            r.setFree("r");
+            r.setBounds([2.5 3.4]);
+            testCase.start(st);
+            j = find(string({r.Branches{1}.Specials.Label}) == "PD", 1);
+            testCase.assertNotEmpty(j);
+            r.pickSpecial(1, j);
+            r.setType("EP");
+            testCase.start(st);
+            testCase.assertEqual(r.Branches{end}.Iterate, 2);
+            testCase.verifyFalse(contains(st.Status, "was not followed"), st.Status);
+        end
+
         function aLoopFollowedBothWaysIsDrawnOnce(testCase)
             st = testCase.open(testCase.Circle);
             st.Plane.setWindow([-2 2 -1 1]);

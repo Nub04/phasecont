@@ -4586,14 +4586,17 @@ classdef RunPanel < handle
 
         function text = leftBehind(~, br, call)
             % Which part of From to To a run of Start did not follow because
-            % it goes one way from a start inside the range, or "". A run
-            % of cycles goes where the cycles are, and Dir does not change
-            % that.
+            % it goes one way from a start inside the range, or "". Only for a
+            % branch of equilibria or fixed points: there Dir says which way the
+            % parameter goes first. Not from an LP, PD or BP point, where both
+            % ways can lie on one side of the start.
             text = "";
             names = string(call(3:2:end));
             bounds = lastValue(call(3:end), "Bounds");
-            if ~isscalar(br) || br.Type == "LC" || size(br.Alpha, 1) < 2 || numel(bounds) ~= 2 ...
-                    || ~all(isfinite(bounds)) || any(strcmpi("Switch", names))
+            if ~isscalar(br) || br.Type ~= "EP" || size(br.Alpha, 1) < 2 || numel(bounds) ~= 2 ...
+                    || ~all(isfinite(bounds)) || any(strcmpi("Switch", names)) ...
+                    || (isa(call{2}, "phasecont.Point") && isscalar(call{2}) ...
+                    && any(call{2}.Label == ["LP" "PD" "BP"]))
                 return
             end
             a = br.Alpha(:, end);
