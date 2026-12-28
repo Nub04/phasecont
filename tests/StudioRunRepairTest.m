@@ -212,7 +212,8 @@ classdef StudioRunRepairTest < matlab.unittest.TestCase
             testCase.startButton(st);
             r.pickSpecial(1, testCase.special(r, 1, "PD"));
             testCase.verifyEqual(r.Type, "EP");
-            testCase.verifyEqual(r.Offered, ["PD" "EP"]);
+            % A PD curve needs two parameters and this map has one.
+            testCase.verifyEqual(r.Offered, "EP");
         end
 
         % ---- delay runs ----

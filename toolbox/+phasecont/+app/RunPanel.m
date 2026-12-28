@@ -6012,14 +6012,8 @@ classdef RunPanel < handle
                     obj.setFreeFromBranch(br.Free);
                 end
                 obj.offerTypes(types);
-                first = types(1);
-                if isscalar(obj.Model.Parameters) && numel(types) > 1 ...
-                        && phasecont.app.RunPanel.isCurveType(first)
-                    % A curve needs two parameters: take the run that can go.
-                    first = types(2);
-                end
-                obj.Type = first;
-                obj.Ui.Type.Value = char(first);
+                obj.Type = types(1);
+                obj.Ui.Type.Value = char(types(1));
                 obj.refreshControls();
                 obj.showSeed();
                 said = arrayfun(@(t) t + " (" + typeWords(obj.Model, label, t) + ")", types);
