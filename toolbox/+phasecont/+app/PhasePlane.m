@@ -3708,6 +3708,7 @@ classdef PhasePlane < handle
             % cylindrical or spherical coordinates searches a model-coordinate
             % box instead.
             % NOSTART is true when Newton's method converged from no start.
+            % With one variable searchBox can add a point to those of the call.
             if app.Coordinates ~= "euclidean"
                 [pts, noStart] = app.searchEquilibriaMapped();
                 return
@@ -3738,6 +3739,93 @@ classdef PhasePlane < handle
                 Variables = app.Model.Variables(idx), At = at, Grid = g, ...
                 Params = app.Params);
             noStart = ~any(raw.Converged);
+            if isscalar(app.Model.Variables)
+                pts = app.withMissed(pts);
+            end
+        end
+
+        function pts = withMissed(app, pts)
+            % One variable: between two neighbouring simple zeros of F
+            % (of f(x) - x on a map) at which F' has the same sign lies
+            % another zero. Where the search returned such a pair, look
+            % between them. The points of PTS stay as they are; what is
+            % found comes after them, so they keep their names.
+            if numel(pts) < 2
+                return
+            end
+            u = arrayfun(@(q) q.U(1), pts);
+            slope = arrayfun(@(q) app.slopeSign(q), pts);
+            [u, order] = sort(u(:).');
+            slope = slope(order);
+            found = pts(1, []);
+            for k = find(slope(1:end-1) .* slope(2:end) > 0)
+                if app.simpleZero(pts(order(k))) && app.simpleZero(pts(order(k + 1)))
+                    found = [found, app.zeroBetween(u(k), u(k + 1), slope(k))]; %#ok<AGROW>
+                end
+            end
+            pts = [reshape(pts, 1, []), found];
+        end
+
+        function s = slopeSign(app, pt)
+            % The sign of F' at a zero of one variable; 0 when unknown.
+            s = 0;
+            ev = pt.Eigenvalues;
+            if isscalar(ev) && isfinite(ev)
+                s = sign(real(ev) - double(app.Model.IsMap));
+            end
+        end
+
+        function tf = simpleZero(app, pt)
+            % False for a zero that classify reads as degenerate: a double
+            % zero is found a little beside its place, with a slope of
+            % either sign.
+            tf = app.Model.IsMap;
+            if ~tf
+                c = classifyOrEmpty(pt);
+                tf = isempty(c) || c.Hyperbolic;
+            end
+        end
+
+        function pt = zeroBetween(app, a, b, s)
+            % The zero between the zeros A and B, at both of which F' has the
+            % sign S: F has the sign S just right of A and the other one just
+            % left of B. Halve until the interval is as small as the rule for
+            % equal points (MergeTol of phasecont.equilibria), then solve.
+            % Empty when F does not take both signs there (a double zero at
+            % an end), when F is not finite (a pole) or when the solve gives
+            % no third point of the other slope (a jump).
+            pt = phasecont.Point.empty(1, 0);
+            near = @(x, y) abs(x - y) <= 1e-6 * max(1, abs(y));
+            lo = a;
+            hi = b;
+            % Bit 1: a value of the sign S was met; bit 2: the other sign.
+            met = uint8(0);
+            p = app.Params(:);
+            while ~near(lo, hi)
+                x = lo + (hi - lo) / 2;
+                F = phasecont.internal.rhsGaps(app.Model, x, p) - double(app.Model.IsMap) * x;
+                if ~isfinite(F)
+                    return
+                elseif F == 0
+                    lo = x;
+                    hi = x;
+                    met = uint8(3);
+                elseif sign(F) == s
+                    lo = x;
+                    met = bitor(met, uint8(1));
+                else
+                    hi = x;
+                    met = bitor(met, uint8(2));
+                end
+            end
+            if met ~= 3
+                return
+            end
+            q = phasecont.equilibria(app.Model, lo + (hi - lo) / 2, Params = app.Params);
+            if isscalar(q) && app.slopeSign(q) == -s && q.U > a && q.U < b ...
+                    && ~near(q.U, a) && ~near(q.U, b)
+                pt = q;
+            end
         end
 
         function pts = searchAround(app)

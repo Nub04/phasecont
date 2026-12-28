@@ -89,6 +89,50 @@ classdef StudioHandLastPlaneTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        % ---- an equilibrium between two close ones ----
+
+        function theZeroBetweenTwoCloseOnesIsFound(testCase)
+            [st, p] = testCase.open(testCase.Close);
+            for r = [1e-4 0.001 0.00308]
+                p.setParameter("r", r);
+                p.setWindow([-1.2 0.9 -1.2 0.9]);
+                u = sort(arrayfun(@(q) q.U(1), p.AutoEquilibria));
+                testCase.verifyEqual(u, [-sqrt(r) 0 sqrt(r)], ...
+                    sprintf("r = %g: %s", r, mat2str(u)), AbsTol = 1e-8);
+                % The two of the search stay, bit for bit and first.
+                pts = phasecont.equilibria(p.Model, Window = [-1.2 0.9], Params = r);
+                testCase.assertNumElements(pts, 2);
+                testCase.verifyEqual([p.AutoEquilibria(1:2).U], [pts.U]);
+                testCase.verifyEqual([p.AutoEquilibria(1:2).Eigenvalues], [pts.Eigenvalues]);
+            end
+            % The point that was added is named after them.
+            p.selectPoint(3);
+            testCase.verifySubstring(st.Status, "Point P3: unstable at x = ");
+        end
+
+        function theFixedPointBetweenTwoCloseOnesIsFound(testCase)
+            [~, p] = testCase.open("par r=0.001" + newline + "x(t+1)=x+r*x-x^3" + newline ...
+                + "init x=0.5" + newline + "done" + newline);
+            p.setWindow([-1.2 0.9 -1.2 0.9]);
+            u = sort(arrayfun(@(q) q.U(1), p.AutoEquilibria));
+            testCase.verifyEqual(u, [-sqrt(0.001) 0 sqrt(0.001)], AbsTol = 1e-8);
+        end
+
+        function aPoleAJumpAndADoubleZeroAddNothing(testCase)
+            % Each has two zeros with the same sign of F' as neighbours, or a
+            % double zero that the solve finds a little beside its place.
+            cases = ["x'=1/x-x" "x'=x-1/x" "x'=x+1-2*heav(x)" "x'=x*(x-1)^2" ...
+                "x'=x^3-2*x^2+x" "x(t+1)=x+x*(x-1)^2" "x(t+1)=x^3-2*x^2+2*x"];
+            for c = cases
+                [~, p] = testCase.open(c + newline + "init x=0.5" + newline + "done" + newline);
+                for w = {[-2 2], [-1.2 3], [-1.5 1.7]}
+                    p.setWindow([w{1} w{1}]);
+                    testCase.verifyNumElements(p.AutoEquilibria, 2, ...
+                        c + " over " + mat2str(w{1}) + ": " + mat2str([p.AutoEquilibria.U], 8));
+                end
+            end
+        end
+
         % ---- a saddle that turns into a node ----
 
         function aSaddleThatTurnedIntoANodeIsSaid(testCase)
