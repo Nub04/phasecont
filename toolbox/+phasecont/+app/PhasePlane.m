@@ -442,6 +442,10 @@ classdef PhasePlane < handle
         % rows [place in the old list, place in the new one] of the points
         % that followPoints followed.
         Followed (:,2) double = zeros(0, 2)
+        % The arguments of followPoints while a change of parameters
+        % searches: it runs before the points are drawn, so that they are
+        % drawn once.
+        ToFollow cell = {}
         % Of those, the ones that are still listed and are no saddle any more.
         TurnedSaddles (1,:) string = strings(1, 0)
         % The parameter values the held curves were made with.
@@ -3644,6 +3648,9 @@ classdef PhasePlane < handle
             missing = "";
             if failure == "" && (app.FieldOn || app.NullclinesOn)
                 missing = app.missingText();
+            end
+            if ~isempty(app.ToFollow)
+                app.followPoints(app.ToFollow{:});
             end
             app.drawAuto();
             app.fillAutoTable();
@@ -8885,8 +8892,9 @@ classdef PhasePlane < handle
             app.redraw();
             msg = strjoin(compose("%s = %.6g", names(:), double(values(:))), ", ") + ".";
             app.setStatus(msg + app.tellPanels("params"));
+            app.ToFollow = {from, listed, listedNames, pick};
             app.updateEquilibria(false);
-            app.followPoints(from, listed, listedNames, pick);
+            app.ToFollow = {};
             app.restorePick(pick);
             lost = app.LostSaddles + app.followSaddles(listed, listedNames);
             app.LostSaddles = 0;
@@ -10974,13 +10982,19 @@ classdef PhasePlane < handle
             end
             want = unique(want);
             now = app.pointNames(numel(new));
-            lose = false(size(want));
-            for i = 1:numel(want)
-                j = app.samePoint(old, want(i), new);
-                lose(i) = j == 0 || now(j) ~= names(want(i));
+            % The points of the new list that the rule already gives to a
+            % point of the old one.
+            taken = zeros(1, numel(old));
+            for i = 1:numel(old)
+                j = app.samePoint(old, i, new);
+                if j > 0 && now(j) == names(i)
+                    taken(i) = j;
+                end
             end
-            want = want(lose);
-            if isempty(want)
+            want = want(taken(want) == 0);
+            % With every new point taken, a lost one has no place to go: it
+            % left, or merged with another, and no part is solved.
+            if isempty(want) || numel(unique(taken(taken > 0))) == numel(new)
                 return
             end
             started = tic;
@@ -11006,7 +11020,10 @@ classdef PhasePlane < handle
                 at = zeros(size(track));
                 for i = 1:numel(track)
                     j = app.samePoint(cur, track(i), pts);
-                    if j > 0 && j == raw.Group(track(i)) && numNext(j) == num(track(i))
+                    % Two points that Newton takes to one have merged:
+                    % the part is not taken, so no point passes a merge.
+                    if j > 0 && j == raw.Group(track(i)) && numNext(j) == num(track(i)) ...
+                            && nnz(raw.Group == j) == 1
                         at(i) = j;
                     end
                 end
@@ -11056,8 +11073,6 @@ classdef PhasePlane < handle
             app.NamedStates = app.ListedPoints;
             app.NameNumbers = all_;
             app.NamedAt = app.Params;
-            app.drawAuto();
-            app.fillAutoTable();
         end
 
         function j = samePoint(app, old, k, new)
