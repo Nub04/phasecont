@@ -301,6 +301,9 @@ classdef RunPanel < handle
         RowMore (1,:) cell = cell(1, 0)
         % The run number of the diagram branch the seed was picked from, or 0.
         SeedRun (1,1) double = 0
+        % Why Start refuses after a pick that no run starts from, or "": a
+        % curve point of a model with one parameter.
+        Refused (1,1) string = ""
         % The run of the plane that a cycle run starts from (From run), or [].
         FromRun = []
         % The call {m, start, Name, Value, ...} that the next start takes in
@@ -1045,6 +1048,7 @@ classdef RunPanel < handle
             obj.dropPending();
             obj.DiagramFree = "";
             obj.SeedRun = 0;
+            obj.Refused = "";
             obj.refreshViews();
             obj.Studio.diagramChanged();
             obj.fillState();
@@ -1211,6 +1215,8 @@ classdef RunPanel < handle
                 return
             end
             obj.SeedParams = p;
+            % A refusal was about the point picked at the old values.
+            obj.Refused = "";
             if ~isempty(obj.Pending)
                 note = "Cleared the switch run picked in the diagram: it belongs to the old values.";
             elseif obj.SeedBranch > 0
@@ -1385,7 +1391,8 @@ classdef RunPanel < handle
             plane = obj.Studio.Plane;
             obj.Took = "";
             if ~obj.Busy && obj.Type == "EP" && isempty(obj.Seed) && isempty(obj.Pending) ...
-                    && obj.SeedBranch == 0 && strtrim(string(obj.Ui.State.Value)) == "" ...
+                    && obj.Refused == "" && obj.SeedBranch == 0 ...
+                    && strtrim(string(obj.Ui.State.Value)) == "" ...
                     && obj.noStart() == "" && ~isempty(plane) && isvalid(plane) ...
                     && isscalar(plane.AutoEquilibria) && isempty(plane.AutoSingular)
                 obj.requireIdle();
@@ -2183,6 +2190,7 @@ classdef RunPanel < handle
             obj.SeedIndex = 0;
             obj.FromRun = [];
             obj.SeedRun = 0;
+            obj.Refused = "";
             obj.dropPending();
             obj.Ui.State.Value = '';
             obj.Ui.Index.Value = '';
@@ -2234,6 +2242,7 @@ classdef RunPanel < handle
             obj.SeedBranch = 0;
             obj.SeedIndex = 0;
             obj.FromRun = [];
+            obj.Refused = "";
             obj.dropPending();
             obj.SeedAt = double.empty(1, 0);
             obj.SeedP = double.empty(1, 0);
@@ -2356,6 +2365,8 @@ classdef RunPanel < handle
             why = obj.noStart();
             if why ~= ""
                 text = why;
+            elseif obj.Refused ~= ""
+                text = obj.Refused;
             elseif m.IsDelay
                 text = "There is no seed. A delay model has no Points list: type a State, " ...
                     + "or click a labeled point of the diagram.";
@@ -5911,7 +5922,14 @@ classdef RunPanel < handle
                 end
             end
             hit = list{i};
-            obj.AlsoHere = names(mod(i, numel(list)) + 1);
+            next = mod(i, numel(list)) + 1;
+            obj.AlsoHere = names(next);
+            % Of one parameter, a curve point starts nothing: no click is
+            % asked for it.
+            if isscalar(obj.Model.Parameters) && isempty(phasecont.app.RunPanel.typesFor( ...
+                    obj.Model, obj.Branches{list{next}.Branch}.Type, list{next}.Label))
+                obj.AlsoHere = "";
+            end
         end
 
         function applyPick(obj, hit)
@@ -6091,20 +6109,33 @@ classdef RunPanel < handle
             elseif isempty(types)
                 note = "";
                 if special
+                    why = "";
                     if label == "BP" && obj.Model.IsDelay
                         % No run starts at the value of the point itself.
                         msg = msg + " BP point: a delay model has no switch here. To follow " ...
                             + "the other branch, set " + br.Free + " a little above or below this " ...
                             + "value, type a State near that branch and press Start.";
                     else
-                        why = "";
                         if isscalar(obj.Model.Parameters) && phasecont.app.RunPanel.isCurveType(label)
                             why = ", as " + lower(article(label)) + " " + label ...
                                 + " curve needs two parameters and this model has one";
                         end
                         msg = msg + " " + label + " point: no run starts from it" + why + ".";
                     end
-                    % Such a point changes nothing of what was picked.
+                    % Such a point changes nothing of what was picked, but a
+                    % curve point of one parameter: Start would follow the
+                    % branch again from the seed picked before.
+                    if why ~= ""
+                        obj.SeedAt = double.empty(1, 0);
+                        obj.SeedP = double.empty(1, 0);
+                        obj.clearStart();
+                        obj.offerTypes([]);
+                        obj.showSeed();
+                        obj.Refused = "No run starts from the " + label + " point, as " ...
+                            + lower(article(label)) + " " + label + " curve needs two parameters " ...
+                            + "and this model has one: click a point on a branch instead, " ...
+                            + "then press Start.";
+                    end
                     obj.noteParams();
                 else
                     if phasecont.app.RunPanel.isCurveType(br.Type)
@@ -6113,7 +6144,9 @@ classdef RunPanel < handle
                     % No new start: the one picked before follows the values.
                     note = obj.seedChanged();
                 end
-                if note ~= ""
+                if isscalar(obj.Model.Parameters) && phasecont.app.RunPanel.isCurveType(label)
+                    % Nothing picked before stays.
+                elseif note ~= ""
                     msg = msg + " " + note;
                 elseif ~isempty(obj.Seed)
                     msg = msg + " The Run seed stays the " + obj.Seed.Label + " point picked before";

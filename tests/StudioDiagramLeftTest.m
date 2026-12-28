@@ -1,0 +1,157 @@
+classdef StudioDiagramLeftTest < matlab.unittest.TestCase
+    % Picks that start nothing, branch points of a line of equilibria, switches
+    % in small and large units, tall cycles and the line styles of the SPEC.
+    % The windows are hidden.
+
+    properties (Constant)
+        % One parameter, a fold at a = 0.
+        Fold = "par a=1" + newline + "x'=a-x^2" + newline + "y'=-y" + newline ...
+            + "init x=1,y=0" + newline + "done" + newline
+        % One parameter and one variable: a BP and an LP at r = 0.
+        Fork = "par r=-1" + newline + "x'=r*x-x^3" + newline + "init x=0.5" ...
+            + newline + "done" + newline
+        % One parameter: folds at a = 0 and Hopf points at a = 1.
+        FoldAndHopf = "par a=2" + newline + "x'=a-x^2" + newline ...
+            + "u'=(a-1)*u-v-u*(u^2+v^2)" + newline + "v'=u+(a-1)*v-v*(u^2+v^2)" + newline ...
+            + "init x=1.4,u=0,v=0" + newline + "done" + newline
+        % At a = 0 every point of the line y = 0 rests.
+        PredPrey = "par a=1, b=1" + newline + "x'=a*x-x*y" + newline + "y'=-y+b*x*y" ...
+            + newline + "init x=1,y=0.5" + newline + "done" + newline
+        % At r = 0 every point rests; its branch has marks of its own.
+        Line = "par r=-1" + newline + "x'=r*x-x^2*r" + newline + "init x=0.3" ...
+            + newline + "done" + newline
+        % The point at r = 0 is too flat to be located.
+        Flat = "par r=-1" + newline + "x'=x*(r-x)^3" + newline + "init x=0.3" ...
+            + newline + "done" + newline
+        % Every cycle stands at mu = 0, at every size.
+        Rayleigh = "par mu=1" + newline + "x'=y" + newline + "y'=mu*(y-y^3/3)-x" ...
+            + newline + "init x=0.5,y=0" + newline + "done" + newline
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "toolbox")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue(isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+        end
+    end
+
+    methods
+        function st = open(testCase, text)
+            m = phasecont.Model.fromSource(text);
+            testCase.addTeardown(@() delete(m));
+            st = phasecont.app.Studio(Visible = "off", Model = m);
+            testCase.addTeardown(@() delete(st));
+        end
+
+        function h = one(testCase, st, tag)
+            h = findobj(st.Figure, "Tag", tag);
+            testCase.assertNumElements(h, 1, "one control " + tag);
+        end
+
+        function range(testCase, st, lo, hi)
+            names = ["pc-slider-from-1" "pc-slider-to-1"];
+            values = [lo hi];
+            order = [2 1];
+            if values(2) < testCase.one(st, names(1)).Value
+                order = [1 2];
+            end
+            for k = order
+                f = testCase.one(st, names(k));
+                f.Value = values(k);
+                f.ValueChangedFcn(f, struct());
+            end
+        end
+
+        function press(testCase, st)
+            b = testCase.one(st, "pc-slider-diagram-1");
+            b.ButtonPushedFcn(b, struct());
+            testCase.assertTrue(st.Runner.waitRun(120));
+        end
+
+        function start(testCase, st)
+            b = testCase.one(st, "pc-run-start");
+            b.ButtonPushedFcn(b, struct());
+            testCase.assertTrue(st.Runner.waitRun(120));
+        end
+
+        function at = special(testCase, r, label)
+            % [branch, point] of the last special point with this label.
+            at = [];
+            for k = 1:numel(r.Branches)
+                j = find(string({r.Branches{k}.Specials.Label}) == label, 1);
+                if ~isempty(j)
+                    at = [k j];
+                end
+            end
+            testCase.assertNotEmpty(at, label);
+        end
+
+        function br = switched(testCase, st)
+            % The branches that leave the line x = 0.
+            br = st.Runner.Branches(cellfun(@(b) any(abs(b.U(:, 1)) > 0), st.Runner.Branches));
+            testCase.assertNotEmpty(br, st.Status);
+        end
+    end
+
+    methods (Test)
+        function startAfterAnLpPickOfOneParameterRefuses(testCase)
+            st = testCase.open(testCase.Fold);
+            testCase.press(st);
+            r = st.Runner;
+            n = numel(r.Branches);
+            at = testCase.special(r, "LP");
+            r.pickSpecial(at(1), at(2));
+            testCase.verifySubstring(st.Status, "no run starts from it");
+            testCase.verifyFalse(contains(st.Status, "picked before"), st.Status);
+            testCase.verifyEmpty(r.Seed);
+            testCase.start(st);
+            testCase.verifyNumElements(r.Branches, n, st.Status);
+            testCase.verifyEqual(st.Status, "No run starts from the LP point, as an LP curve " ...
+                + "needs two parameters and this model has one: click a point on a branch " ...
+                + "instead, then press Start.");
+            % A second Start says the same, and a point of a branch starts.
+            testCase.start(st);
+            testCase.verifySubstring(st.Status, "No run starts from the LP point");
+            r.pickPoint(1, 3);
+            testCase.start(st);
+            testCase.verifyGreaterThan(numel(r.Branches), n, st.Status);
+        end
+
+        function theClickOnAJoinedMarkDoesNotOfferTheFold(testCase)
+            st = testCase.open(testCase.Fork);
+            testCase.press(st);
+            r = st.Runner;
+            hit = r.clickDiagram(0, 0);
+            testCase.assertEqual(string(hit.Label), "BP", st.Status);
+            testCase.verifyFalse(contains(st.Status, "click again"), st.Status);
+            hit = r.clickDiagram(0, 0);
+            testCase.assertEqual(string(hit.Label), "LP", st.Status);
+            % The BP at the place does start a run.
+            testCase.verifySubstring(st.Status, "click again");
+            n = numel(r.Branches);
+            testCase.start(st);
+            testCase.verifyNumElements(r.Branches, n, st.Status);
+            testCase.verifySubstring(st.Status, "No run starts from the LP point");
+            r.clickDiagram(0, 0);
+            testCase.start(st);
+            testCase.verifyGreaterThan(numel(r.Branches), n, st.Status);
+        end
+
+        function theHopfPointOfSuchAModelStillStartsCycles(testCase)
+            st = testCase.open(testCase.FoldAndHopf);
+            testCase.press(st);
+            r = st.Runner;
+            at = testCase.special(r, "LP");
+            r.pickSpecial(at(1), at(2));
+            at = testCase.special(r, "H");
+            r.pickSpecial(at(1), at(2));
+            r.setSteps(5);
+            testCase.start(st);
+            testCase.verifyEqual(r.Branches{end}.Type, "LC", st.Status);
+        end
+    end
+end
