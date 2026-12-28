@@ -1,0 +1,228 @@
+classdef StudioDiagramLastTest < matlab.unittest.TestCase
+    % A press of the button Diagram that keeps the controls taken between its
+    % runs, a Start from a branch point that fails, the loop of a branch from
+    % a branch point, a way back from the far end and a step of the timer
+    % that lands in a draw. The windows are hidden.
+
+    properties (Constant)
+        % The branch point at r = 0 and the side branches x = +-sqrt(r).
+        Pitchfork = "par r=1" + newline + "x'=r*x-x^3" + newline + "y'=-y" + newline ...
+            + "init x=0.5, y=0" + newline + "done" + newline
+        % Two folds in r, and a curve of them in (r, h).
+        Cusp = "par r=1, h=0.1" + newline + "x'=h+r*x-x^3" + newline + "y'=-y" + newline ...
+            + "init x=0.5, y=0" + newline + "done" + newline
+        % The point at r = 0 is too flat to be located.
+        Flat = "par r=-1" + newline + "x'=x*(r-x)^3" + newline + "init x=0.3" ...
+            + newline + "done" + newline
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "toolbox")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue(isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+        end
+    end
+
+    methods
+        function st = open(testCase, text)
+            m = phasecont.Model.fromSource(text);
+            testCase.addTeardown(@() delete(m));
+            st = phasecont.app.Studio(Visible = "off", Model = m);
+            testCase.addTeardown(@() delete(st));
+        end
+
+        function h = one(testCase, st, tag)
+            h = findobj(st.Figure, "Tag", tag);
+            testCase.assertNumElements(h, 1, "one control " + tag);
+        end
+
+        function range(testCase, st, lo, hi)
+            names = ["pc-slider-from-1" "pc-slider-to-1"];
+            values = [lo hi];
+            order = [2 1];
+            if values(2) < testCase.one(st, names(1)).Value
+                order = [1 2];
+            end
+            for k = order
+                f = testCase.one(st, names(k));
+                f.Value = values(k);
+                f.ValueChangedFcn(f, struct());
+            end
+        end
+
+        function push(testCase, st)
+            b = testCase.one(st, "pc-slider-diagram-1");
+            b.ButtonPushedFcn(b, struct());
+        end
+
+        function press(testCase, st)
+            testCase.push(st);
+            testCase.assertTrue(st.Runner.waitRun(120));
+        end
+
+        function st = pitchfork(testCase)
+            st = testCase.open(StudioDiagramLastTest.Pitchfork);
+            st.Plane.setWindow([-2 2 -1 1]);
+            testCase.range(st, -1, 2);
+        end
+
+        function [h, on] = enabled(~, st)
+            % The controls of the window that are on.
+            h = findall(st.Figure, "-property", "Enable");
+            on = arrayfun(@(x) string(x.Enable) == "on", h);
+            h = h(on);
+        end
+
+        function givenBack(testCase, st, h)
+            % Every control of H, on before a press, is on again.
+            testCase.verifyFalse(st.Busy);
+            h = h(isvalid(h));
+            off = h(arrayfun(@(x) string(x.Enable) ~= "on", h));
+            testCase.verifyEmpty(off, strjoin(string(arrayfun(@(x) string(x.Tag) ...
+                + " " + class(x), off, UniformOutput = false)), ", "));
+        end
+
+        function n = claims(testCase, st)
+            % How often the press that follows disables the controls.
+            profile("off");
+            profile("clear");
+            profile("on");
+            stop = onCleanup(@() profile("off"));
+            testCase.press(st);
+            profile("off");
+            p = profile("info");
+            names = string({p.FunctionTable.FunctionName});
+            n = sum([p.FunctionTable(endsWith(names, "disableForBusy")).NumCalls]);
+        end
+
+        function failNext(testCase, name)
+            % The next call of the function NAME raises an error, and only
+            % that one.
+            testCase.applyFixture(matlab.unittest.fixtures.SuppressedWarningsFixture( ...
+                "MATLAB:dispatcher:nameConflict"));
+            folder = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture).Folder;
+            file = fopen(fullfile(folder, name + ".m"), "w");
+            fprintf(file, "function varargout = %s(varargin)\n", name);
+            fprintf(file, "rmpath(fileparts(mfilename(""fullpath"")));\n");
+            fprintf(file, "error(""test:notStarted"", ""The test stopped this start."");\n");
+            fprintf(file, "end\n");
+            fclose(file);
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(folder));
+        end
+
+        function slowPress(~, st)
+            % Runs long enough that a press still goes when the test acts.
+            st.Runner.setSteps(20000);
+            st.Runner.setMore("Hmax = 2e-4, H0 = 2e-4");
+        end
+
+        function ticks(testCase, r, n)
+            % Steps of the timer until the diagram has more than N branches.
+            % The test drives them: a timer of its own would end runs
+            % between two lines of the test.
+            t0 = tic;
+            testCase.stopClock();
+            while r.Busy && numel(r.Branches) <= n && toc(t0) < 60
+                r.tick();
+                testCase.stopClock();
+                pause(0.01);
+            end
+        end
+
+        function stopClock(~)
+            clock = timerfindall("Tag", "pc-run-timer");
+            if ~isempty(clock)
+                stop(clock);
+            end
+        end
+    end
+
+    methods (Test)
+
+        % ---- the controls during a press ----
+
+        function aPressOfManyRunsDisablesTheControlsOnce(testCase)
+            st = testCase.pitchfork();
+            [h, ~] = testCase.enabled(st);
+            testCase.verifyEqual(testCase.claims(st), 1);
+            testCase.assertGreaterThan(numel(st.Runner.Branches), 2);
+            testCase.givenBack(st, h);
+        end
+
+        function aPressBesideRunsAndHeldCurvesGivesTheControlsBack(testCase)
+            st = testCase.pitchfork();
+            st.Plane.clickAt(0.5, 0.2);
+            st.Plane.holdCurves(true);
+            st.Plane.setParameter("r", 1.5);
+            [h, ~] = testCase.enabled(st);
+            testCase.press(st);
+            testCase.givenBack(st, h);
+        end
+
+        function aPressWhoseNextRunDoesNotStartGivesTheControlsBack(testCase)
+            % The second half of the first branch, and then a later run.
+            for n = [-1 0]
+                st = testCase.pitchfork();
+                [h, ~] = testCase.enabled(st);
+                testCase.slowPress(st);
+                testCase.push(st);
+                r = st.Runner;
+                testCase.ticks(r, n);
+                testCase.assertTrue(r.Busy, st.Status);
+                testCase.failNext("lastwarn");
+                testCase.assertTrue(r.waitRun(120));
+                line = findall(st.Figure, "Tag", "pc-status");
+                testCase.verifySubstring(string(line.Tooltip), "The test stopped this start");
+                testCase.givenBack(st, h);
+                testCase.press(st);
+                testCase.givenBack(st, h);
+            end
+        end
+
+        function aCancelledPressGivesTheControlsBack(testCase)
+            for n = [0 2]
+                st = testCase.pitchfork();
+                [h, ~] = testCase.enabled(st);
+                testCase.slowPress(st);
+                testCase.push(st);
+                r = st.Runner;
+                testCase.ticks(r, n);
+                r.cancel();
+                testCase.assertTrue(r.waitRun(90));
+                testCase.givenBack(st, h);
+            end
+        end
+
+        function aSecondPressDuringTheFirstChangesNothing(testCase)
+            st = testCase.pitchfork();
+            [h, ~] = testCase.enabled(st);
+            testCase.slowPress(st);
+            testCase.push(st);
+            r = st.Runner;
+            testCase.ticks(r, 1);
+            testCase.assertTrue(r.Busy, st.Status);
+            testCase.verifyEqual(string(testCase.one(st, "pc-slider-diagram-1").Enable), "off");
+            testCase.push(st);
+            testCase.assertTrue(r.waitRun(120));
+            testCase.givenBack(st, h);
+            testCase.verifyNumElements(r.Branches, 4);
+        end
+
+    end
+
+    methods
+        function [b, j] = special(testCase, r, label)
+            for b = 1:numel(r.Branches)
+                j = find(string({r.Branches{b}.Specials.Label}) == label, 1);
+                if ~isempty(j)
+                    return
+                end
+            end
+            testCase.assertFail("no " + label + " point");
+        end
+    end
+end

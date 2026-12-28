@@ -2552,6 +2552,7 @@ classdef RunPanel < handle
                     job = obj.pressNext();
                 end
             end
+            obj.Studio.setBusy(false);
             press = obj.Pressing;
             replaced = obj.endPress(false);
             obj.refreshViews();
@@ -2704,7 +2705,6 @@ classdef RunPanel < handle
         function tf = backAgain(obj, call)
             % Start the run back with CALL; TF is false when it cannot start.
             obj.Busy = false;
-            obj.Studio.setBusy(false);
             try
                 obj.launch(struct("Kind", "back", "Note", obj.Pressing.Note, ...
                     "Point", [], "Call", {call}, "Reach", []));
@@ -4061,7 +4061,16 @@ classdef RunPanel < handle
                 obj.View = "branches";
             end
             obj.Busy = false;
-            obj.Studio.setBusy(false);
+            if isempty(after) && (isempty(obj.Queue) || state == "cancelled")
+                % A press that goes on keeps the window busy: the next run
+                % starts in this step, and to give every control back and
+                % take it again costs more than a short run. So what runs
+                % between two runs of a press must not call requireIdle
+                % without the owner "run", nor set Enable on a control that
+                % disableForBusy takes: the release at the end of the press
+                % puts back the values from before its first run.
+                obj.Studio.setBusy(false);
+            end
             obj.Studio.diagramChanged();
             if isempty(br)
                 obj.viewBack();
@@ -4387,7 +4396,6 @@ classdef RunPanel < handle
             obj.Pressing.Held = struct("Br", br, "Call", {call}, "Hmax", h, ...
                 "Count", obj.Pressing.Count);
             obj.Busy = false;
-            obj.Studio.setBusy(false);
             try
                 if kind == "eq"
                     obj.startWith(direction, bounds, sprintf("Hmax = %.2g", h));
