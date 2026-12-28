@@ -448,6 +448,9 @@ classdef PhasePlane < handle
         OpeningSlot (1,1) double = 0
         % The bit Pending: the opening run waits for a start value or N.
         Marks (1,1) uint8 = 0
+        % True for a cobweb that the window opened: it lists the fixed
+        % points of the map, which a plane of a script does not.
+        CobwebSearch (1,1) logical = false
         % What Reset goes back to, as the plane was when the model opened.
         Opened (1,1) struct = struct()
         % The number of listed points before a drag of a parameter slider.
@@ -636,9 +639,12 @@ classdef PhasePlane < handle
             app.drawSelection();
             if k > 0
                 pt = app.AutoEquilibria(k);
-                app.setStatus(sprintf("Point %d of %d: %s at %s.", k, ...
-                    numel(app.AutoEquilibria), app.autoTypeOf(pt), ...
-                    app.pointText(pt)) + eigenText(pt.Eigenvalues, app.Model.IsMap));
+                % By the name of the point, which a new list can put on
+                % another row.
+                names = app.pointNames(numel(app.AutoEquilibria));
+                app.setStatus(sprintf("Point %s: %s at %s.", names(k), ...
+                    app.autoTypeOf(pt), app.pointText(pt)) ...
+                    + eigenText(pt.Eigenvalues, app.Model.IsMap));
                 if ~isempty(app.Studio) && isvalid(app.Studio)
                     app.Studio.planePicked();
                 end
@@ -804,6 +810,13 @@ classdef PhasePlane < handle
             app.keepOpened();
             app.sayNoRun();
             app.takeSessionRun(appFields);
+            if app.OwnsStudio
+                % A window of the Studio says this where it opens the model.
+                note = app.Studio.takeDropNote();
+                if note ~= ""
+                    app.setStatus(app.Status + note);
+                end
+            end
         end
 
         function tr = clickAt(app, x, y)
@@ -1273,13 +1286,13 @@ classdef PhasePlane < handle
             % (AutoEquilibria, Tags pc-auto-equilibrium and pc-auto-label).
             % On a map the points are fixed points. The search runs again
             % after a change of parameter, slice, window or axes, never
-            % after a click. The model must be autonomous, and the cobweb
-            % view has no search.
+            % after a click. The model must be autonomous. A cobweb searches
+            % only when the window opened the model.
             arguments
                 app (1,1) phasecont.app.PhasePlane
                 on (1,1) logical
             end
-            if on && app.View == "cobweb"
+            if on && app.View == "cobweb" && ~app.CobwebSearch
                 error("phasecont:app:mapModel", ...
                     "The cobweb view finds no equilibria by itself. The fixed points lie where the graph crosses the diagonal.");
             end
@@ -1454,6 +1467,8 @@ classdef PhasePlane < handle
             app.Model = S.Model;
             app.OwnsModel = true;
             app.Items = S.Items;
+            % A session that a script opens has no list on a cobweb.
+            app.CobwebSearch = false;
             app.View = view;
             app.Generation = app.Generation + 1;
             if ownedOld
@@ -1671,27 +1686,53 @@ classdef PhasePlane < handle
                 return
             end
             app.Removed(end) = [];
-            for k = 1:numel(b.Items)
-                it = b.Items{k};
-                if b.Slots(k) > 0 && isempty(runAt(app.ColorRuns, it))
+            % A run that was made again since is not drawn twice.
+            back = cellfun(@(c) ~drawnAlready(app.Items, c), b.Items);
+            if ~any(back)
+                app.setStatus("Nothing is brought back: what was removed is in the plane already.");
+                return
+            end
+            items = b.Items(back);
+            slots = b.Slots(back);
+            listed = @(list) list(cellfun(@(c) holds(items, c), list));
+            for k = 1:numel(items)
+                it = items{k};
+                if slots(k) > 0 && isempty(runAt(app.ColorRuns, it))
                     app.ColorRuns{end+1} = it;
-                    app.ColorSlots(end+1) = b.Slots(k);
+                    app.ColorSlots(end+1) = slots(k);
                 end
             end
-            app.Items = [app.Items, b.Items];
-            app.OpeningRuns = [app.OpeningRuns, b.Opening];
+            app.Items = [app.Items, items];
+            app.OpeningRuns = [app.OpeningRuns, listed(b.Opening)];
             % A Run made since the removal keeps the start values.
             if isempty(app.InitialRuns)
-                app.InitialRuns = b.Initial;
+                app.InitialRuns = listed(b.Initial);
             end
             app.Generation = app.Generation + 1;
             app.redrawItems();
             note = app.tellPanels("values");
             noun = "1 item";
-            if numel(b.Items) > 1
-                noun = numel(b.Items) + " items";
+            if numel(items) > 1
+                noun = numel(items) + " items";
             end
-            app.setStatus("Brought back " + noun + "." + note);
+            twice = "";
+            if ~all(back)
+                twice = " What is in the plane already was not added again.";
+            end
+            app.setStatus("Brought back " + noun + "." + twice + note);
+        end
+
+        function searchCobweb(app)
+            % The window opened a map with one variable: list its fixed
+            % points, which Diagram follows.
+            if app.View ~= "cobweb" || ~app.Model.Autonomous
+                return
+            end
+            app.CobwebSearch = true;
+            app.EquilibriaOn = true;
+            app.refreshControls();
+            app.updateEquilibria(false);
+            app.updateColorLine();
         end
     end
 
@@ -2326,7 +2367,7 @@ classdef PhasePlane < handle
                 elseif isempty(app.runTime())
                     parts(2) = "give N, then " + parts(2);
                 end
-                if any(cellfun(@(c) isa(c, "phasecont.Point"), app.Items))
+                if any(cellfun(@(c) isa(c, "phasecont.Point"), app.Items)) || ~isempty(app.AutoEquilibria)
                     parts = [parts(1) "&#9679; stable &nbsp; &#9675; unstable or marginal" parts(2)];
                 end
                 return
@@ -3152,6 +3193,9 @@ classdef PhasePlane < handle
                     rows = app.Sliders.openedRows(init(1));
                 end
                 app.Sliders.setRows(rows);
+                if ~isempty(app.SessionRows)
+                    app.Sliders.keepChoice();
+                end
             end
             app.noteLineRange();
             app.SessionRows = [];
@@ -3548,14 +3592,22 @@ classdef PhasePlane < handle
 
         function ok = autoApplicable(app)
             % True when the search can run: an autonomous ODE or map in the
-            % plane view (not the cobweb view).
-            ok = app.View ~= "cobweb" && app.Model.Autonomous;
+            % plane view, or in a cobweb that the window opened.
+            ok = (app.View ~= "cobweb" || app.CobwebSearch) && app.Model.Autonomous;
         end
 
         function updateEquilibria(app, announce)
             % Run the search when it is on, then redraw the markers, the
             % labels and the list. A failure goes to the status line. With
             % ANNOUNCE the status says how many points were found.
+            if app.Held && app.CobwebSearch && app.View == "cobweb"
+                % A search on each step of a held slider makes the drag
+                % slow on a cobweb: the marks go, and letting go finds the
+                % points again. The list is kept, for the pick.
+                delete(findobj(app.Axes, "-regexp", "Tag", ...
+                    "^pc-(auto-equilibrium|auto-label|point-name|selected-point)$"));
+                return
+            end
             app.AutoEquilibria = phasecont.Point.empty;
             app.SelectedIndex = 0;
             app.AutoSingular = app.AutoSingular(1, []);
@@ -3602,7 +3654,7 @@ classdef PhasePlane < handle
             elseif announce
                 one = "equilibrium";
                 many = "equilibria";
-                if app.View == "map"
+                if app.Model.IsMap
                     one = "fixed point";
                     many = "fixed points";
                 end
@@ -3615,7 +3667,7 @@ classdef PhasePlane < handle
             app.Missed = "";
             if noStart && isempty(app.AutoSingular)
                 one = "equilibrium";
-                if app.View == "map"
+                if app.Model.IsMap
                     one = "fixed point";
                 end
                 none = "The search found no " + one + " inside the window.";
@@ -3660,6 +3712,10 @@ classdef PhasePlane < handle
             % phasecont.equilibria over the window W, and the z range ZW in
             % the 3D view.
             idx = app.plottedIndices();
+            if app.View == "cobweb"
+                % Both axes show the one variable.
+                idx = app.XIndex;
+            end
             box = [w(1:2); w(3:4)];
             box = box(1:min(2, numel(idx)), :);
             g = app.AutoGrid;
@@ -3997,6 +4053,9 @@ classdef PhasePlane < handle
             % view.
             tbl = app.Ui.AutoTable;
             idx = app.plottedIndices();
+            if app.View == "cobweb"
+                idx = app.XIndex;
+            end
             nc = numel(idx);
             names = cellstr(app.Model.Variables(idx));
             tbl.ColumnName = [names(:).', {'Type'}];
@@ -4418,7 +4477,9 @@ classdef PhasePlane < handle
             if app.NullclinesOn
                 f.nullclines = true;
             end
-            if app.autoApplicable() && ~m.IsDelay && ~app.EquilibriaOn
+            % A session of a cobweb holds no key for its list: a plane of a
+            % script has none there.
+            if app.autoApplicable() && app.View ~= "cobweb" && ~m.IsDelay && ~app.EquilibriaOn
                 f.equilibria = false;
             end
             if ~isempty(app.MaxSteps)
@@ -5945,9 +6006,9 @@ classdef PhasePlane < handle
                 "y", 7, "YLo", "YHi", "pc-y-range"};
             for k = 1:2
                 row = uigridlayout(left, [1 3]);
-                row.ColumnWidth = {"1x", 22, "1x"};
+                row.ColumnWidth = {"1x", 14, "1x"};
                 row.Padding = [0 0 0 0];
-                row.ColumnSpacing = 2;
+                row.ColumnSpacing = 1;
                 place(row, ranges{k, 2}, 2);
                 place(uilabel(left, Text = ranges{k, 1} + " from"), ranges{k, 2}, 1);
                 ui.(ranges{k, 3}) = uieditfield(row, "numeric", ...
@@ -5962,9 +6023,9 @@ classdef PhasePlane < handle
             place(ui.ZLab, 8, 1);
             place(ui.ZDrop, 8, 2);
             zrow = uigridlayout(left, [1 3]);
-            zrow.ColumnWidth = {"1x", 22, "1x"};
+            zrow.ColumnWidth = {"1x", 14, "1x"};
             zrow.Padding = [0 0 0 0];
-            zrow.ColumnSpacing = 2;
+            zrow.ColumnSpacing = 1;
             place(zrow, 9, 2);
             place(uilabel(left, Text = "z from"), 9, 1);
             ui.ZLo = uieditfield(zrow, "numeric", Tag = "pc-z-from", ...
@@ -6601,11 +6662,11 @@ classdef PhasePlane < handle
             if m.IsDelay
                 ui.AutoBox.Tooltip = 'The plane finds no equilibria of a delay model.';
             end
-            if app.View == "cobweb"
+            if app.View == "cobweb" && ~app.CobwebSearch
                 ui.AutoBox.Text = 'Find equilibria (not on a cobweb)';
             elseif ~auto
                 ui.AutoBox.Text = 'Find equilibria (model uses t)';
-            elseif app.View == "map"
+            elseif m.IsMap
                 ui.AutoBox.Text = 'Find fixed points';
             else
                 ui.AutoBox.Text = 'Find equilibria';
@@ -7175,11 +7236,13 @@ classdef PhasePlane < handle
             app.ManifoldRuns = cell(1, 0);
         end
 
-        function lost = followSaddles(app, old)
+        function lost = followSaddles(app, old, names)
             % After a parameter moved: each noted saddle goes to the same
-            % point of the new list (samePoint, from the list OLD). LOST
-            % counts those with none; they are forgotten.
+            % point of the new list (samePoint, from the list OLD), which
+            % must have the name it had there, NAMES. LOST counts those
+            % with none; they are forgotten.
             lost = 0;
+            now = app.pointNames(numel(app.AutoEquilibria));
             keep = false(1, size(app.Saddles, 2));
             for k = 1:size(app.Saddles, 2)
                 at = 0;
@@ -7190,7 +7253,7 @@ classdef PhasePlane < handle
                 end
                 if at > 0
                     j = app.samePoint(old, at, app.AutoEquilibria);
-                    if j > 0 && app.noManifolds(app.AutoEquilibria(j)) == ""
+                    if j > 0 && now(j) == names(at) && app.noManifolds(app.AutoEquilibria(j)) == ""
                         app.Saddles(:, k) = app.AutoEquilibria(j).U(:);
                         keep(k) = true;
                     end
@@ -7391,9 +7454,10 @@ classdef PhasePlane < handle
             app.fillMapN();
             said = strings(1, 0);
             if app.View == "line"
-                said(end+1) = "One variable: no direction field or nullclines.";
+                said(end+1) = "One variable: no nullclines. The Time tab draws the slope field.";
             elseif app.View == "cobweb"
                 said(end+1) = "Cobweb view: no arrows or nullclines.";
+                app.searchCobweb();
             elseif ~m.Autonomous
                 said(end+1) = "The model uses t: no arrows, nullclines or equilibria.";
             else
@@ -7597,7 +7661,9 @@ classdef PhasePlane < handle
                 s.View = app.Axes.View;
             end
             s.Rows = app.Sliders.rows();
+            s.RowsByHand = app.Sliders.chosenByHand();
             s.Tab = string(app.Ui.Tabs.SelectedTab.Title);
+            s.CobwebSearch = app.CobwebSearch;
             s.TimeNames = app.Times.chosen();
             s.Orbits = [];
             if ~isempty(app.Orbits) && isvalid(app.Orbits)
@@ -7644,6 +7710,7 @@ classdef PhasePlane < handle
             % Put S, the editState of the plane this one replaces, onto the
             % plane of the edited model, and compute its runs again. A value
             % that the edit itself changed wins over the one S holds.
+            app.CobwebSearch = s.CobwebSearch && app.View == "cobweb";
             m = app.Model;
             vars = m.Variables;
             % For each variable its place in the old model, and back.
@@ -7734,7 +7801,14 @@ classdef PhasePlane < handle
             end
             % The list of the Time tab, filled or not, takes the choice.
             app.Times.choose(s.TimeNames);
-            app.Sliders.setRows(s.Rows);
+            % A model that had no parameter and has one now: a row that the
+            % window chose by itself shows the parameter.
+            if s.RowsByHand || ~isempty(s.Parameters) || isempty(m.Parameters)
+                app.Sliders.setRows(s.Rows);
+                if s.RowsByHand
+                    app.Sliders.keepChoice();
+                end
+            end
             % A one-variable delay model has no time plot to stay on.
             if s.Tab == "Time" && app.View ~= "delay"
                 app.Ui.Tabs.SelectedTab = app.Ui.TimeTab;
@@ -8051,6 +8125,7 @@ classdef PhasePlane < handle
             free = onCleanup(@() app.unhold());
             pick = app.pickState();
             listed = app.AutoEquilibria;
+            listedNames = app.pointNames(numel(listed));
             % The manifolds come back when the knob is let go.
             if ~isempty(app.ManifoldRuns)
                 app.dropManifoldRuns();
@@ -8064,7 +8139,7 @@ classdef PhasePlane < handle
             app.setStatus(sprintf("%s = %.6g.", name, value) + app.tellPanels("drag"));
             app.updateEquilibria(false);
             app.restorePick(pick);
-            app.LostSaddles = app.LostSaddles + app.followSaddles(listed);
+            app.LostSaddles = app.LostSaddles + app.followSaddles(listed, listedNames);
             app.checkOrbits(true);
             res = app.rerunItems(false, app.DragBudget);
             if res.Stale
@@ -8096,7 +8171,11 @@ classdef PhasePlane < handle
             end
             codes = app.angleOf(idx);
             for k = find(codes)
-                lo = -pi * double(codes(k) == 2);
+                % Not -pi times 0: the box would show -0.
+                lo = 0;
+                if codes(k) == 2
+                    lo = -pi;
+                end
                 w(2 * k - [1 0]) = [lo, lo + 2 * pi];
             end
             if app.View == "line" && codes(1) && bitand(app.Marks, app.YGivenBit) == 0
@@ -8530,8 +8609,10 @@ classdef PhasePlane < handle
                 why = "A diagram of a delay model needs Roots: start the run in the Run tab.";
             elseif ~app.Model.Autonomous
                 why = "A diagram needs an autonomous model, and this model uses t.";
-            elseif app.View == "cobweb"
+            elseif app.View == "cobweb" && ~app.CobwebSearch
                 why = "The cobweb view has no Points list: start the run in the Run tab.";
+            elseif ~isempty(app.Studio) && isvalid(app.Studio) && app.Studio.runPanelMissing()
+                why = "The Run panel could not be built, so there is no diagram.";
             end
         end
 
@@ -8676,6 +8757,7 @@ classdef PhasePlane < handle
             app.DragFrom = [];
             pick = app.pickState();
             listed = app.AutoEquilibria;
+            listedNames = app.pointNames(numel(listed));
             app.dropManifoldRuns();
             app.Params(idx) = double(values(:));
             app.Moved = [];
@@ -8685,7 +8767,7 @@ classdef PhasePlane < handle
             app.setStatus(msg + app.tellPanels("params"));
             app.updateEquilibria(false);
             app.restorePick(pick);
-            lost = app.LostSaddles + app.followSaddles(listed);
+            lost = app.LostSaddles + app.followSaddles(listed, listedNames);
             app.LostSaddles = 0;
             after = app.pointCount();
             app.checkOrbits(false);
@@ -9123,6 +9205,7 @@ classdef PhasePlane < handle
             manifolds = app.ManifoldRuns;
             saddles = app.Saddles;
             listed = app.AutoEquilibria;
+            listedNames = app.pointNames(numel(listed));
             % moveTo finds no run to remove, and so says nothing of one.
             app.Items = items(~cellfun(@(c) isa(c, "phasecont.Trajectory") ...
                 || isa(c, "phasecont.Point"), items));
@@ -9141,7 +9224,7 @@ classdef PhasePlane < handle
                 % The manifolds belong to the values they were made with:
                 % computeAgain draws them again at the saddle of the new ones.
                 app.Items = items(~cellfun(@(c) holds(manifolds, c), items));
-                app.LostSaddles = app.LostSaddles + app.followSaddles(listed);
+                app.LostSaddles = app.LostSaddles + app.followSaddles(listed, listedNames);
             else
                 % Nothing to compute: runs that are being computed, with
                 % these values, go on (rerunItems).
@@ -9152,15 +9235,17 @@ classdef PhasePlane < handle
             app.redrawItems();
         end
 
-        function [values, stable] = lineEquilibria(app, range)
+        function [values, stable, words] = lineEquilibria(app, range)
             % The values of the marked equilibria (fixed points) of a
-            % one-variable model and which of them are stable, for the Time
-            % tab. None when they are not isolated points. RANGE is what the
-            % time plot shows: where it reaches past the window of the plane
-            % it is searched too, unless a knob is moved or "Find
-            % equilibria" is off.
+            % one-variable model, which of them are stable and the word for
+            % each, for the Time tab. A point that is not hyperbolic has the
+            % word of the Points list, since it can attract. None when they
+            % are not isolated points. RANGE is what the time plot shows:
+            % where it reaches past the window of the plane it is searched
+            % too, unless a knob is moved or "Find equilibria" is off.
             values = zeros(1, 0);
             stable = false(1, 0);
+            words = strings(1, 0);
             if ~any(app.View == ["line" "cobweb"]) || ~app.Model.Autonomous ...
                     || app.notIsolated()
                 return
@@ -9184,6 +9269,15 @@ classdef PhasePlane < handle
                 end
                 values(end+1) = pt.U(1); %#ok<AGROW>
                 stable(end+1) = yes; %#ok<AGROW>
+                word = "stable";
+                if ~yes
+                    word = "unstable";
+                    found = classifyOrEmpty(pt);
+                    if ~isempty(found) && ~found.Hyperbolic
+                        word = app.autoLabelOf(pt);
+                    end
+                end
+                words(end+1) = word; %#ok<AGROW>
             end
         end
 
@@ -9496,8 +9590,11 @@ classdef PhasePlane < handle
             % Of the type labels with one word, and of the point names, show
             % only those clear of the ones before: the points of a line of
             % equilibria would stack them, and there a label hides any that
-            % would lie on it. The marks all stay. The boxes are estimates in
-            % pixels, since reading Extent draws the figure.
+            % would lie on it. The marks all stay. Elsewhere a type label
+            % whose word would lie on another word goes to another corner of
+            % its point, if one is free, and a name keeps off a label that
+            % did. The boxes are estimates in pixels, since reading Extent
+            % draws the figure.
             ax = app.Axes;
             ip = ax.InnerPosition;
             app.LabelSize = ip(3:4);
@@ -9513,34 +9610,98 @@ classdef PhasePlane < handle
             line = app.notIsolated();
             boxes = zeros(0, 4);
             words = strings(0, 1);
-            for tag = ["pc-auto-label" "pc-point-name"]
-                if ~line
+            labels = reshape(flip(findobj(ax, "Tag", "pc-auto-label")), 1, []);
+            % The points that have a label, in pixels. A label whose word
+            % would reach over another point comes last: it is the one to
+            % move, since beside that point it reads as its word.
+            points = zeros(0, 2);
+            if ~line
+                for t = labels
+                    if numel(t.UserData) == 2
+                        points(end+1, :) = (t.UserData - [ax.XLim(1) ax.YLim(1)]) .* scale; %#ok<AGROW>
+                    end
+                end
+                over = false(size(labels));
+                for k = 1:numel(labels)
+                    t = labels(k);
+                    if numel(t.UserData) == 2
+                        anchor = (t.UserData - [ax.XLim(1) ax.YLim(1)]) .* scale;
+                        natural = wordBox(anchor, app.LabelOffset, ...
+                            [2 * (t.HorizontalAlignment == "left") - 1, 2 * (t.VerticalAlignment == "bottom") - 1], ...
+                            app.CharPixels * strlength(strtrim(t.String)), app.LabelPixels);
+                        over(k) = reachesOver(natural, anchor, points);
+                    end
+                end
+                [~, order] = sort(over);
+                labels = labels(order);
+            end
+            % The words of the type labels shown, and of those that changed
+            % their corner.
+            types = zeros(0, 4);
+            turned = zeros(0, 4);
+            names = reshape(flip(findobj(ax, "Tag", "pc-point-name")), 1, []);
+            stack = [labels, names];
+            for k = 1:numel(stack)
+                t = stack(k);
+                type = k <= numel(labels);
+                if ~line && k == numel(labels) + 1
                     boxes = zeros(0, 4);
                     words = strings(0, 1);
                 end
-                for t = reshape(flip(findobj(ax, "Tag", tag)), 1, [])
-                    at = (t.Position(1:2) - [ax.XLim(1) ax.YLim(1)]) .* scale;
-                    wide = app.CharPixels * strlength(t.String) + 4;
-                    left = at(1) - wide * (t.HorizontalAlignment == "right");
-                    low = at(2) - app.LabelPixels * (t.VerticalAlignment == "top");
-                    box = [left, left + wide, low, low + app.LabelPixels];
-                    word = "";
-                    if tag == "pc-auto-label"
-                        word = string(t.String);
+                at = (t.Position(1:2) - [ax.XLim(1) ax.YLim(1)]) .* scale;
+                wide = app.CharPixels * strlength(t.String) + 4;
+                left = at(1) - wide * (t.HorizontalAlignment == "right");
+                low = at(2) - app.LabelPixels * (t.VerticalAlignment == "top");
+                box = [left, left + wide, low, low + app.LabelPixels];
+                word = "";
+                if type
+                    word = string(t.String);
+                end
+                if line && type
+                    % The margin of the text moves its letters away from
+                    % the point.
+                    box = box + [0, 6, -5 * (t.VerticalAlignment == "top"), ...
+                        5 * (t.VerticalAlignment == "bottom")];
+                end
+                same = words == word | line;
+                crowded = any(same & box(1) < boxes(:, 2) & box(2) > boxes(:, 1) ...
+                    & box(3) < boxes(:, 4) & box(4) > boxes(:, 3));
+                corner = [2 * (t.HorizontalAlignment == "left") - 1, 2 * (t.VerticalAlignment == "bottom") - 1];
+                long = app.CharPixels * strlength(strtrim(t.String));
+                moved = false;
+                if ~line && ~crowded && numel(t.UserData) == 2
+                    anchor = (t.UserData - [ax.XLim(1) ax.YLim(1)]) .* scale;
+                    if type && overlapsAny(wordBox(anchor, app.LabelOffset, corner, long, app.LabelPixels), types)
+                        off = app.LabelOffset;
+                        other = freeCorner(anchor, off, [wide app.LabelPixels], long, types, points, ip(3:4));
+                        moved = ~isempty(other);
+                    elseif ~type && overlapsAny(box, turned)
+                        off = 0.6 * app.LabelOffset;
+                        other = freeCorner(anchor, off, [wide app.LabelPixels], [], ...
+                            [types; boxes], zeros(0, 2), ip(3:4));
+                        moved = ~isempty(other);
                     end
-                    if line && tag == "pc-auto-label"
-                        % The margin of the text moves its letters away from
-                        % the point.
-                        box = box + [0, 6, -5 * (t.VerticalAlignment == "top"), ...
-                            5 * (t.VerticalAlignment == "bottom")];
-                    end
-                    same = words == word | line;
-                    crowded = any(same & box(1) < boxes(:, 2) & box(2) > boxes(:, 1) ...
-                        & box(3) < boxes(:, 4) & box(4) > boxes(:, 3));
-                    t.Visible = ~crowded;
-                    if ~crowded
-                        boxes(end+1, :) = box; %#ok<AGROW>
-                        words(end+1, 1) = word; %#ok<AGROW>
+                end
+                if moved
+                    corner = other;
+                    low = anchor + corner * off - [wide app.LabelPixels] .* (corner < 0);
+                    box = [low(1), low(1) + wide, low(2), low(2) + app.LabelPixels];
+                    t.Position(1:2) = t.UserData + corner * off ./ scale;
+                    sides = ["right" "left"];
+                    stands = ["top" "bottom"];
+                    t.HorizontalAlignment = sides(1 + (corner(1) > 0));
+                    t.VerticalAlignment = stands(1 + (corner(2) > 0));
+                end
+                t.Visible = ~crowded;
+                if ~crowded
+                    boxes(end+1, :) = box; %#ok<AGROW>
+                    words(end+1, 1) = word; %#ok<AGROW>
+                    if type && ~line && numel(t.UserData) == 2
+                        anchor = (t.UserData - [ax.XLim(1) ax.YLim(1)]) .* scale;
+                        types(end+1, :) = wordBox(anchor, app.LabelOffset, corner, long, app.LabelPixels); %#ok<AGROW>
+                        if moved
+                            turned(end+1, :) = types(end, :); %#ok<AGROW>
+                        end
                     end
                 end
             end
@@ -10611,7 +10772,7 @@ classdef PhasePlane < handle
         function restorePick(app, s)
             % Pick the point of the new list that is the one S held, after a
             % parameter or a slice value moved. The status says which it was.
-            if isempty(s)
+            if isempty(s) || (app.Held && app.CobwebSearch && app.View == "cobweb")
                 return
             end
             j = app.samePoint(s.Points, s.Index, app.AutoEquilibria);
@@ -10637,11 +10798,12 @@ classdef PhasePlane < handle
 
         function j = samePoint(app, old, k, new)
             % The place in the list NEW of the point K of the list OLD, or 0.
-            % The lists must be as long as each other, and each of the two
-            % points must be the nearest of the other one, with a plotted
-            % variable measured in its axis and another one in its size.
+            % Each of the two points must be the nearest of the other one,
+            % with a plotted variable measured in its axis and another one
+            % in its size. The lists need not be as long as each other: the
+            % callers also ask that the name of the point is the same.
             j = 0;
-            if numel(new) ~= numel(old) || isempty(new)
+            if isempty(new)
                 return
             end
             A = reshape([old.U], [], numel(old));
@@ -10699,6 +10861,61 @@ classdef PhasePlane < handle
 
 end
 
+function tf = overlapsAny(box, taken)
+% True when BOX, [left right low high], lies on one of the rows of TAKEN.
+tf = any(box(1) < taken(:, 2) & box(2) > taken(:, 1) ...
+    & box(3) < taken(:, 4) & box(4) > taken(:, 3));
+end
+
+function box = wordBox(anchor, off, corner, long, high)
+% The box of the word of a type label, LONG by HIGH pixels, that stands OFF
+% pixels from ANCHOR in the CORNER, the signs of the two offsets. The text
+% has a margin of 5 pixels, and two blanks start it at its left. A few
+% pixels more on both sides keep two words apart.
+left = anchor(1) + off + 11;
+if corner(1) < 0
+    left = anchor(1) - off - 5 - long;
+end
+low = anchor(2) + corner(2) * off - high * (corner(2) < 0);
+box = [left - 3, left + long + 3, low, low + high];
+end
+
+function tf = reachesOver(box, anchor, points)
+% True when BOX reaches over or under the mark of another of POINTS, one in
+% the height of the label of the point at ANCHOR.
+others = any(abs(points - anchor) > 1, 2);
+tf = any(others & points(:, 1) > box(1) - 5 & points(:, 1) < box(2) + 5 ...
+    & points(:, 2) > box(3) - 18 & points(:, 2) < box(4) + 18);
+end
+
+function corner = freeCorner(anchor, off, extent, long, taken, points, room)
+% The corner of the point at ANCHOR at which a text of the width and height
+% EXTENT, OFF pixels across and up or down, lies inside the axes of the size
+% ROOM and on none of TAKEN: the signs of the two offsets, or [] when none
+% of the four corners is free. For a type label, LONG is the length of its
+% word, and a corner from which the word does not reach over one of POINTS
+% comes first.
+corners = [1 -1 1 -1; 1 1 -1 -1];
+for clear = [true false]
+    for c = corners
+        corner = c.';
+        low = anchor + corner * off - extent .* (corner < 0);
+        if ~(all(low >= 0) && all(low + extent <= room))
+            continue
+        end
+        if isempty(long)
+            box = [low(1), low(1) + extent(1), low(2), low(2) + extent(2)];
+        else
+            box = wordBox(anchor, off, corner, long, extent(2));
+        end
+        if ~overlapsAny(box, taken) && ~(clear && reachesOver(box, anchor, points))
+            return
+        end
+    end
+end
+corner = [];
+end
+
 function tf = holds(list, item)
 % True when ITEM, a run of the plane, is one of the trajectories of LIST.
 tf = isa(item, "phasecont.Trajectory") ...
@@ -10708,6 +10925,13 @@ end
 function at = runAt(list, run)
 % The place of the trajectory RUN in LIST, or [].
 at = find(cellfun(@(c) isa(c, "phasecont.Trajectory") && c == run, list), 1);
+end
+
+function tf = drawnAlready(list, item)
+% True when LIST has a run with the values of the run ITEM.
+tf = isa(item, "phasecont.Trajectory") && any(cellfun(@(c) isa(c, "phasecont.Trajectory") ...
+    && isequaln(c.X0, item.X0) && isequaln(c.TSpan, item.TSpan) && isequaln(c.P, item.P) ...
+    && isequaln(c.T, item.T) && isequaln(c.X, item.X), list));
 end
 
 function h = textHeight(text, chars, minimum)

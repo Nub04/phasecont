@@ -314,7 +314,8 @@ classdef StudioHandTest < matlab.unittest.TestCase
             [st, p] = testCase.open("par mu=0.4" + newline + "x'=y" + newline ...
                 + "y'=mu*(1-x^2)*y-x" + newline + "done" + newline);
             box = testCase.one(st, "pc-slider-value-1");
-            for v = [-8.12252e-18 8.12252e-100 -0.000123456 -123456 0.4]
+            % -8e-18 is rounding under the range 0 to 0.8 and shows as 0.
+            for v = [-8.12252e-8 8.12252e-100 -0.000123456 -123456 0.4]
                 p.setParameter("mu", v);
                 shown = strtrim(string(sprintf(box.ValueDisplayFormat, box.Value)));
                 testCase.verifyEqual(str2double(shown), v, shown, RelTol = 0.05);

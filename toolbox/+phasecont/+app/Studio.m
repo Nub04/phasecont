@@ -232,6 +232,8 @@ classdef Studio < handle
         % What the panels dropped with the old model (a sentence for the
         % status line that follows the new model), or "".
         DropNote (1,1) string = ""
+        % True when the Run panel of the plane of now could not be built.
+        NoRunPanel (1,1) logical = false
         % True while a question about unsaved branches or text is open.
         Asking (1,1) logical = false
         % True while an export leaves the text of the LaTeX tab as it is.
@@ -353,6 +355,10 @@ classdef Studio < handle
                 app.Plane.openSession(file);
             else
                 phasecont.app.PhasePlane(file, Studio = app);
+                note = app.takeDropNote();
+                if note ~= ""
+                    app.setStatus(app.Status + note);
+                end
             end
             app.show("Plane");
         end
@@ -648,6 +654,9 @@ classdef Studio < handle
             app.fitToolbar(w);
             live = ~isempty(app.Plane) && isvalid(app.Plane);
             open = live && app.SettingsOpen;
+            if ~isempty(app.Latex) && isvalid(app.Latex)
+                app.Latex.fitBars(pos(3), pos(4));
+            end
             % A narrow window folds the columns beside the plane into tabs,
             % first the one on its right, then the one on its left.
             fold = uint8(0);
@@ -997,6 +1006,17 @@ classdef Studio < handle
             ok = false;
             file = string(file);
             [~, name, ext] = fileparts(file);
+            if isModelFile(file) && phasecont.app.ModelEditor.isBlankFile(file)
+                % It is no session, which the test below would call it.
+                if ~isempty(app.Editor) && isvalid(app.Editor)
+                    app.requireWindow();
+                    app.requireIdle();
+                    ok = app.Editor.openAsked(file);
+                else
+                    app.setStatus(name + ext + " is empty.");
+                end
+                return
+            end
             if startsOtherThanObject(file)
                 if isModelFile(file) && ~isempty(app.Editor) && isvalid(app.Editor)
                     app.requireWindow();
@@ -1023,6 +1043,7 @@ classdef Studio < handle
                     app.rememberFile(file);
                     % A map that the Open button brought into the window.
                     app.Plane.fillMapN();
+                    app.Plane.searchCobweb();
                 catch err
                     % The text of sessionCodec for JSON that is no session.
                     if ~startsWith(err.message, """format""")
@@ -1368,6 +1389,11 @@ classdef Studio < handle
             app.Ui.PlaneGrid.RowHeight{4} = h;
         end
 
+        function tf = runPanelMissing(app)
+            % True when the Run panel of the plane could not be built.
+            tf = app.NoRunPanel;
+        end
+
         function tf = planeAutoOpens(app)
             % True when the editor's Check opens the plane by itself.
             tf = ismember("Plane", app.Live);
@@ -1491,12 +1517,26 @@ classdef Studio < handle
             % live in the window. The plane calls this once it is built.
             app.requireWindow();
             app.detachRunner();
+            app.NoRunPanel = false;
             if isempty(app.Model) || isempty(app.Plane) || ~isvalid(app.Plane)
                 return
             end
-            app.Runner = phasecont.app.RunPanel(app);
-            app.Ensembler = phasecont.app.EnsemblePanel(app);
-            app.Fitter = phasecont.app.FitPanel(app);
+            % A panel that cannot be built costs its own tab only: the plane
+            % and the other panels stay, and the status line says so.
+            names = ["Run" "Ensemble" "Fit"];
+            slots = ["Runner" "Ensembler" "Fitter"];
+            make = {@phasecont.app.RunPanel, @phasecont.app.EnsemblePanel, ...
+                @phasecont.app.FitPanel};
+            for k = 1:3
+                try
+                    app.(slots(k)) = make{k}(app);
+                catch err
+                    app.NoRunPanel = app.NoRunPanel || k == 1;
+                    why = regexprep(string(err.message), "\s+", " ");
+                    app.DropNote = strip(app.DropNote + " The " + names(k) ...
+                        + " panel could not be built: " + why);
+                end
+            end
         end
 
         function detachRunner(app)
@@ -1649,6 +1689,8 @@ classdef Studio < handle
             xlabel(ax, "parameter");
             ylabel(ax, "state");
             title(ax, "Bifurcation diagram");
+            % The box may hold the keys of a cycle branch.
+            app.Ui.DiagramVar.ItemsData = [];
             app.Ui.DiagramVar.Items = {'-'};
             app.Ui.DiagramVar.Enable = "off";
             app.Ui.DiagramClear.Enable = "off";
@@ -1787,6 +1829,20 @@ classdef Studio < handle
             end
         end
 
+        function leaveButton(app)
+            % MATLAB presses the button that has the keyboard for Enter also
+            % with Ctrl held, and before the window hears of the Enter. So a
+            % button that was clicked gives the keyboard back to the window,
+            % and Ctrl+Enter then checks and presses nothing beside it.
+            fig = app.Figure;
+            if app.Asking || isempty(fig) || ~isvalid(fig) || string(fig.Visible) ~= "on"
+                return
+            end
+            if phasecont.app.Studio.pressedByEnter(fig.CurrentObject)
+                focus(fig);
+            end
+        end
+
         function actKey(app, what)
             names = struct("s", "Ctrl+S", "o", "Ctrl+O", "return", "Ctrl+Enter", ...
                 "f5", "F5");
@@ -1872,9 +1928,8 @@ classdef Studio < handle
                 return
             end
             box = fig.CurrentObject;
-            if isempty(box) || ~isvalid(box) || isa(box, "matlab.ui.control.Label") ...
-                    || isa(box, "matlab.ui.control.UIAxes") ...
-                    || ~startsWith(string(class(box)), "matlab.ui.control.")
+            % A button or a list holds no typed text and keeps the keyboard.
+            if ~phasecont.app.Studio.holdsTypedText(box)
                 return
             end
             before = held(box);
@@ -1890,6 +1945,25 @@ classdef Studio < handle
     end
 
     methods (Static, Hidden)
+        function tf = pressedByEnter(control)
+            % True for a control that Enter presses while it has the keyboard.
+            tf = ~isempty(control) && isvalid(control) ...
+                && (isa(control, "matlab.ui.control.Button") ...
+                || isa(control, "matlab.ui.control.StateButton"));
+        end
+
+        function tf = holdsTypedText(control)
+            % True for a control that takes typed text when the keyboard
+            % leaves it.
+            tf = ~isempty(control) && isvalid(control) ...
+                && (isa(control, "matlab.ui.control.EditField") ...
+                || isa(control, "matlab.ui.control.NumericEditField") ...
+                || isa(control, "matlab.ui.control.Spinner") ...
+                || isa(control, "matlab.ui.control.TextArea") ...
+                || isa(control, "matlab.ui.control.Table") ...
+                || (isa(control, "matlab.ui.control.DropDown") && control.Editable == "on"));
+        end
+
         function savedPicture(fig)
             % A window read from a .fig file has no live app behind it.
             % Every control but the close button says so.
@@ -2431,6 +2505,12 @@ classdef Studio < handle
             fig.AutoResizeChildren = "off";
             fig.SizeChangedFcn = @(~, ~) app.applyLayout();
             fig.WindowKeyPressFcn = @(~, ev) app.onKey(ev);
+            try
+                addlistener(fig, "WindowMouseRelease", @(~, ~) app.leaveButton());
+            catch
+                % Without the event, which is not documented, a button that was
+                % clicked keeps the keyboard.
+            end
             app.Figure = fig;
             app.AutoTheme = string(fig.Theme.BaseColorStyle);
             if isprop(fig, "ThemeChangedFcn")

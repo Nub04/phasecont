@@ -127,7 +127,9 @@ for j = 1:numel(names)
     end
     columns{j} = vertcat(pieces{:});
 end
+% With one part repelem has a scalar and gives a row.
 which = repelem((1:numel(parts)).', heights(:));
+which = which(:);
 first = matlab.lang.makeUniqueStrings(id, names, namelengthmax);
 tbl = table(which, columns{:}, VariableNames = cellstr([first names]));
 notes = strings(1, 0);

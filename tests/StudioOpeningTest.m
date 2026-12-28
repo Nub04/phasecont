@@ -235,7 +235,7 @@ classdef StudioOpeningTest < matlab.unittest.TestCase
             testCase.verifyEqual(tr{1}.X0, 0.5);
             tabs = testCase.one(st, "pc-plane-tabs");
             testCase.verifyEqual(string(tabs.SelectedTab.Title), "Time");
-            testCase.verifySubstring(st.Status, "no direction field or nullclines");
+            testCase.verifySubstring(st.Status, "no nullclines");
         end
 
         function aDelayModelOpensAndSaysWhatIsNotDrawn(testCase)

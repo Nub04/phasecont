@@ -3654,6 +3654,8 @@ classdef RunPanel < handle
             ui.Grid = host.Grid;
             cla(ui.Axes);
             names = cellstr([obj.Model.Variables(:); "norm"]');
+            % The box may hold the keys of a cycle branch of another model.
+            ui.YBox.ItemsData = [];
             ui.YBox.Items = names;
             ui.YBox.Value = names{1};
             ui.YBox.ValueChangedFcn = @(s, ~) obj.guard(@() obj.setYAxis(string(s.Value)));

@@ -65,6 +65,8 @@ classdef SliderStrip < handle
     properties (Constant, Access = private)
         Moving = uint8(1)
         Release = uint8(2)
+        % The bit of State that says the user chose what the rows show.
+        Chosen = uint8(4)
         MaxRows = 3
         RowHeight = 26
         % A plot column narrower than this many pixels takes the narrow row.
@@ -225,10 +227,21 @@ classdef SliderStrip < handle
             end
             r = obj.rangeFor(codes(1), v);
             held = obj.valueOf(codes(1));
-            if isfinite(held)
+            if isfinite(held) && ~obj.pastByRounding(r, held)
                 r = [min(r(1), held), max(r(2), held)];
             end
             s = struct("Codes", codes(1), "Ranges", r);
+        end
+
+        function tf = chosenByHand(obj)
+            % True when the user chose what the rows show or their ranges.
+            tf = bitand(obj.State, obj.Chosen) ~= 0;
+        end
+
+        function keepChoice(obj)
+            % The rows are a choice of the user: those of a session file, or
+            % those the user chose before an edit of the model.
+            obj.State = bitor(obj.State, obj.Chosen);
         end
 
         function reopen(obj)
@@ -251,6 +264,7 @@ classdef SliderStrip < handle
         function reset(obj)
             % One row, on the first target of the model of now.
             obj.Model = obj.Plane.Model;
+            obj.State = bitand(obj.State, bitcmp(obj.Chosen));
             codes = obj.targets();
             obj.Codes = strings(1, 0);
             obj.Ranges = zeros(0, 2);
@@ -323,10 +337,32 @@ classdef SliderStrip < handle
             end
         end
 
+        function tf = pastByRounding(~, r, v)
+            % True when V lies outside the range R by no more than rounding:
+            % 1e-12 of its length, as for an axis of the plane.
+            past = max(r(1) - v, v - r(2));
+            tf = past > 0 && past <= 1e-12 * (r(2) - r(1));
+        end
+
+        function v = shownValue(obj, k)
+            % The value that row K shows: 0 for one that is zero but for
+            % rounding and lies past an end. The plane computes with the
+            % value as it is.
+            v = obj.Last(k);
+            r = obj.Ranges(k, :);
+            if obj.pastByRounding(r, v) && abs(v) <= 1e-12 * (r(2) - r(1))
+                v = 0;
+            end
+        end
+
         function widen(obj, k, v)
             r = obj.Ranges(k, :);
             if any(isnan(r))
                 obj.Ranges(k, :) = obj.rangeFor(obj.Codes(k), v);
+                return
+            end
+            % A value that rounding alone put past an end leaves the range.
+            if obj.pastByRounding(r, v)
                 return
             end
             if v < r(1)
@@ -447,7 +483,7 @@ classdef SliderStrip < handle
                 ui.Value.Value = [];
                 ui.Value.Tooltip = 'The value now. Type one to set it.';
             else
-                ui.Value.Value = v;
+                ui.Value.Value = obj.shownValue(k);
                 % A tip is not rewritten while the knob is held: each new one
                 % is drawn. It follows when the move ends.
                 if obj.Grip == 0
@@ -486,7 +522,7 @@ classdef SliderStrip < handle
             % the thumb no width changes, or the thumb would move under the
             % pointer.
             box = obj.Ui(k).Value;
-            v = obj.Last(k);
+            v = obj.shownValue(k);
             format = "%11.4g";
             if contains(sprintf("%.4g", v), "e")
                 format = "%.2g";
@@ -558,11 +594,13 @@ classdef SliderStrip < handle
             if isempty(free)
                 free = codes;
             end
+            obj.State = bitor(obj.State, obj.Chosen);
             obj.append(free(1));
             obj.resize();
         end
 
         function removeRow(obj, k)
+            obj.State = bitor(obj.State, obj.Chosen);
             obj.Codes(k) = [];
             obj.Ranges(k, :) = [];
             obj.Last(k) = [];
@@ -584,6 +622,7 @@ classdef SliderStrip < handle
 
         function pickTarget(obj, k, code)
             obj.Grip = 0;
+            obj.State = bitor(obj.State, obj.Chosen);
             v = obj.valueOf(code);
             obj.Codes(k) = code;
             obj.Ranges(k, :) = obj.rangeFor(code, v);
@@ -610,6 +649,7 @@ classdef SliderStrip < handle
                 obj.Plane.say(text);
                 return
             end
+            obj.State = bitor(obj.State, obj.Chosen);
             obj.Ranges(k, :) = [lo hi];
             obj.showRow(k);
             obj.Plane.say(sprintf("The slider runs from %g to %g.", lo, hi));
@@ -739,7 +779,7 @@ classdef SliderStrip < handle
         function rest(obj)
             % The end of a move, however it ended.
             if isvalid(obj)
-                obj.State = uint8(0);
+                obj.State = bitand(obj.State, obj.Chosen);
                 obj.forget(numel(obj.WaitCodes));
             end
         end
@@ -754,6 +794,12 @@ classdef SliderStrip < handle
         function diagram(obj, k)
             code = obj.Codes(k);
             r = obj.Ranges(k, :);
+            % A value that rounding put past an end, which widens no range,
+            % is still where the diagram starts.
+            v = obj.valueOf(code);
+            if obj.pastByRounding(r, v)
+                r = [min(r(1), v), max(r(2), v)];
+            end
             obj.guard(@() obj.Plane.diagramFrom(extractAfter(code, 2), r));
         end
 

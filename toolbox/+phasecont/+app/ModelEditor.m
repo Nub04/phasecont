@@ -1561,6 +1561,21 @@ classdef ModelEditor < handle
             % go, then reads FILE. OK is true when the file was read, also
             % when its text has problems to mend.
             ok = false;
+            if phasecont.app.ModelEditor.isBlankFile(file)
+                % Nothing is replaced, so nothing is asked.
+                [~, name, ext] = fileparts(string(file));
+                said = name + ext + " is empty.";
+                % The list holds what is wrong with this file, not the
+                % problems of the file before.
+                app.Diagnostics = struct("Line", NaN, "Column", NaN, ...
+                    "Message", char(said), "Id", "phasecont:app:empty");
+                app.showDiagnostics();
+                app.report(struct("message", char(said)));
+                if ~isempty(app.Studio) && isvalid(app.Studio)
+                    app.Studio.setStatus(said);
+                end
+                return
+            end
             if ~app.mayReplace("Open the file and discard them?") || ~isvalid(app)
                 return
             end
@@ -1589,7 +1604,19 @@ classdef ModelEditor < handle
                 action();
                 ok = true;
             catch err
-                app.report(err);
+                % The words of a reader do not say which file they are about.
+                [~, name, ext] = fileparts(string(file));
+                said = string(err.message);
+                if ~startsWith(string(err.identifier), "phasecont:app:") ...
+                        && ~contains(said, name + ext)
+                    said = name + ext + " could not be read: " + said;
+                end
+                app.report(struct("message", char(said)));
+                % The line of the window says it too, not the words of the
+                % file before.
+                if isvalid(app) && ~isempty(app.Studio) && isvalid(app.Studio)
+                    app.Studio.setStatus(said);
+                end
             end
             if ok && isvalid(app) && ~isempty(app.Studio) && isvalid(app.Studio)
                 app.Studio.rememberFile(file);
@@ -1639,6 +1666,24 @@ classdef ModelEditor < handle
             if app.Answered.File == string(file)
                 answer = app.Answered.Answer;
             end
+        end
+    end
+
+    methods (Static, Hidden)
+        function tf = isBlankFile(file)
+            % True for a file that can be read and holds nothing but blanks.
+            tf = false;
+            fid = fopen(file, "r");
+            if fid < 0
+                return
+            end
+            bytes = fread(fid, 4096, "*uint8");
+            whole = feof(fid);
+            fclose(fid);
+            if numel(bytes) >= 3 && isequal(bytes(1:3), uint8([239; 187; 191]))
+                bytes = bytes(4:end);
+            end
+            tf = whole && all(ismember(bytes, uint8([9 10 13 32])));
         end
     end
 
