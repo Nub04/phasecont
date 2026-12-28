@@ -245,6 +245,58 @@ impl Lu {
         }
     }
 
+    /// Factors the n-by-n matrix made of `rows` (its first n - 1 rows, column-major) and
+    /// `last` (its last row), the bordered matrix of a continuation. It is [`Lu::from_fn`]
+    /// on that matrix, with the same values in the same places and the same results, but it
+    /// copies each column at once instead of asking for one entry at a time. `BadShape` when
+    /// n is 0 or a length does not fit.
+    pub fn from_border_row(n: usize, rows: &[f64], last: &[f64]) -> Result<Lu, LinalgError> {
+        if n == 0 || last.len() != n || (n - 1).checked_mul(n) != Some(rows.len()) {
+            return Err(LinalgError::BadShape);
+        }
+        room(n, n)?;
+        let mut m = Mat::<f64>::with_capacity(n, n);
+        // The stride is the row capacity.
+        assert!(m.col_stride() >= n as isize);
+        // Both stay valid and unchanged until `m` is moved or reallocated, which happens
+        // only after the last write.
+        let stride = m.col_stride();
+        let base = m.as_ptr_mut();
+        let mut finite = true;
+        // SAFETY: `base` points to the storage of `m`, `stride` rows (at least n, asserted)
+        // by at least n columns (`with_capacity` reserves the columns asked for).
+        // - Each write is at `base + j * stride + i` with j < n (`last` has n entries) and
+        //   i < n, so it is inside that storage.
+        // - `col` has n - 1 doubles (`rows` has (n - 1) * n, checked above) and does not
+        //   overlap the storage, which was allocated here; a slice pointer is aligned.
+        // - `set_dims(n, n)` needs n rows and n columns within the capacity and every entry
+        //   initialized: for every j < n the loop writes the entries 0 to n - 2 (the copy)
+        //   and n - 1 of column j, and nothing between the loop and the call can leave it.
+        unsafe {
+            for (j, &end) in last.iter().enumerate() {
+                let col = &rows[(n - 1) * j..(n - 1) * (j + 1)];
+                let to = base.offset(j as isize * stride);
+                std::ptr::copy_nonoverlapping(col.as_ptr(), to, n - 1);
+                to.add(n - 1).write(end);
+                finite &= col.iter().fold(end.is_finite(), |a, v| a & v.is_finite());
+            }
+            m.set_dims(n, n);
+        }
+        if !finite {
+            return Err(LinalgError::NotFinite);
+        }
+        match Lu::factor(m, n) {
+            Err(LinalgError::Singular) => Lu::scaled(n, |i, j| {
+                if i + 1 < n {
+                    rows[(n - 1) * j + i]
+                } else {
+                    last[j]
+                }
+            }),
+            r => r,
+        }
+    }
+
     fn empty() -> Lu {
         Lu {
             n: 0,
@@ -679,5 +731,123 @@ mod tests {
         let lu = Lu::new(&[1.0, 0.0, 0.0, 1.0], 2).unwrap();
         assert_eq!(lu.solve(&mut [1.0; 3]), Err(LinalgError::BadShape));
         assert_eq!(lu.solve_transpose(&mut [1.0]), Err(LinalgError::BadShape));
+    }
+}
+
+#[cfg(test)]
+mod border_row_tests {
+    use super::testutil::Rng;
+    use super::*;
+
+    /// Everything a factorization holds or returns, as bits.
+    #[derive(Debug, PartialEq)]
+    struct Seen {
+        lu: Vec<u64>,
+        perm: Vec<usize>,
+        det: u64,
+        min_pivot: u64,
+        solved: Vec<u64>,
+        solved_transpose: Vec<u64>,
+        scaled: bool,
+        stride: isize,
+    }
+
+    fn seen(r: Result<Lu, LinalgError>) -> Result<Seen, LinalgError> {
+        r.map(|f| {
+            let n = f.n;
+            let rhs: Vec<f64> = (0..n).map(|i| 1.0 - 0.3 * i as f64).collect();
+            let mut x = rhs.clone();
+            f.solve(&mut x).unwrap();
+            let mut y = rhs;
+            f.solve_transpose(&mut y).unwrap();
+            let bits = |v: &[f64]| v.iter().map(|a| a.to_bits()).collect();
+            Seen {
+                lu: (0..n * n).map(|k| f.lu[(k % n, k / n)].to_bits()).collect(),
+                perm: f.perm_fwd.to_vec(),
+                det: f.det.to_bits(),
+                min_pivot: f.min_pivot.to_bits(),
+                solved: bits(&x),
+                solved_transpose: bits(&y),
+                scaled: f.scale.is_some(),
+                stride: f.lu.col_stride(),
+            }
+        })
+    }
+
+    /// Both constructors on the matrix of `rows` and `last`.
+    fn same(rows: &[f64], last: &[f64]) -> Result<Seen, LinalgError> {
+        let n = last.len();
+        let old = seen(Lu::from_fn(n, |i, j| {
+            if i + 1 < n {
+                rows[(n - 1) * j + i]
+            } else {
+                last[j]
+            }
+        }));
+        let new = seen(Lu::from_border_row(n, rows, last));
+        assert_eq!(new, old, "n = {n}, rows {rows:?}, last {last:?}");
+        new
+    }
+
+    #[test]
+    fn a_border_row_matrix_factors_as_from_fn_does() {
+        let mut rng = Rng(7);
+        for n in (1..=9).chain([16, 17, 64, 129, 200]) {
+            let rows: Vec<f64> = (0..(n - 1) * n).map(|_| rng.unit()).collect();
+            let last: Vec<f64> = (0..n).map(|_| rng.unit()).collect();
+            let good = same(&rows, &last).expect("a random matrix is regular");
+            assert!(!good.scaled);
+            // Not finite in the copied rows and in the last row, at the first and last place.
+            for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+                for at in [0, n - 1] {
+                    let mut l = last.clone();
+                    l[at] = bad;
+                    assert_eq!(same(&rows, &l), Err(LinalgError::NotFinite));
+                }
+                if n > 1 {
+                    for at in [0, rows.len() - 1] {
+                        let mut r = rows.clone();
+                        r[at] = bad;
+                        assert_eq!(same(&r, &last), Err(LinalgError::NotFinite));
+                    }
+                }
+            }
+            // A call after a failed one.
+            assert_eq!(same(&rows, &last), Ok(good));
+        }
+    }
+
+    #[test]
+    fn a_border_row_matrix_keeps_ties_zeros_and_singular_cases() {
+        // Equal pivot candidates, both zeros, size 1.
+        assert!(same(&[1.0, -1.0], &[1.0, 1.0]).is_ok());
+        assert!(same(&[0.0, -0.0, -0.0, 1.0, 1.0, 0.0], &[1.0, 1.0, -0.0]).is_ok());
+        assert!(same(&[], &[-3.0]).is_ok());
+        assert_eq!(same(&[], &[-0.0]), Err(LinalgError::Singular));
+        // Two equal rows, and a zero matrix.
+        assert_eq!(same(&[1.0, 2.0], &[1.0, 2.0]), Err(LinalgError::Singular));
+        assert_eq!(same(&[0.0; 6], &[0.0; 3]), Err(LinalgError::Singular));
+    }
+
+    #[test]
+    fn a_border_row_matrix_takes_the_scaled_retry() {
+        // diag(1, 1e20, 1): the plain pivot test calls it singular, the scaled one does not.
+        let s = same(&[1.0, 0.0, 0.0, 1e20, 0.0, 0.0], &[0.0, 0.0, 1.0]).expect("scaled");
+        assert!(s.scaled);
+    }
+
+    #[test]
+    fn a_border_row_matrix_of_a_wrong_shape_is_an_error() {
+        for (n, rows, last) in [
+            (0usize, 0usize, 0usize),
+            (2, 1, 2),
+            (2, 3, 2),
+            (2, 2, 1),
+            (2, 2, 3),
+            (usize::MAX, 0, 0),
+        ] {
+            let r = Lu::from_border_row(n, &vec![0.0; rows], &vec![0.0; last]);
+            assert_eq!(r.err(), Some(LinalgError::BadShape), "{n} {rows} {last}");
+        }
     }
 }

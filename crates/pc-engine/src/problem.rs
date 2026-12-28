@@ -316,13 +316,7 @@ pub(crate) fn dense_bordered_lu(n: usize, jac: &[f64], border: &[f64]) -> Result
             "bordered_solve: wrong lengths".into(),
         ));
     }
-    Ok(Lu::from_fn(n, |i, j| {
-        if i + 1 < n {
-            jac[(n - 1) * j + i]
-        } else {
-            border[j]
-        }
-    })?)
+    Ok(Lu::from_border_row(n, jac, border)?)
 }
 
 #[cfg(test)]
