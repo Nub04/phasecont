@@ -3590,6 +3590,14 @@ classdef PhasePlane < handle
             % Run the search when it is on, then redraw the markers, the
             % labels and the list. A failure goes to the status line. With
             % ANNOUNCE the status says how many points were found.
+            if app.Held && app.CobwebSearch && app.View == "cobweb"
+                % A search on each step of a held slider makes the drag
+                % slow on a cobweb: the marks go, and letting go finds the
+                % points again. The list is kept, for the pick.
+                delete(findobj(app.Axes, "-regexp", "Tag", ...
+                    "^pc-(auto-equilibrium|auto-label|point-name|selected-point)$"));
+                return
+            end
             app.AutoEquilibria = phasecont.Point.empty;
             app.SelectedIndex = 0;
             app.AutoSingular = app.AutoSingular(1, []);
@@ -10748,7 +10756,7 @@ classdef PhasePlane < handle
         function restorePick(app, s)
             % Pick the point of the new list that is the one S held, after a
             % parameter or a slice value moved. The status says which it was.
-            if isempty(s)
+            if isempty(s) || (app.Held && app.CobwebSearch && app.View == "cobweb")
                 return
             end
             j = app.samePoint(s.Points, s.Index, app.AutoEquilibria);

@@ -252,6 +252,20 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             testCase.verifyEmpty(app.AutoEquilibria);
         end
 
+        function aHeldSliderOnACobwebSearchesWhenLetGo(testCase)
+            [~, p] = testCase.open(testCase.Logistic);
+            p.selectPoint(2);
+            searches = p.SearchCount;
+            p.dragParameter("r", 2.7, false);
+            testCase.verifyEqual(p.SearchCount, searches);
+            testCase.verifyEmpty(findobj(p.Axes, "Tag", "pc-auto-equilibrium"));
+            testCase.verifyEmpty(findobj(p.Axes, "Tag", "pc-selected-point"));
+            p.dragParameter("r", 2.7, true);
+            testCase.verifyNumElements(findobj(p.Axes, "Tag", "pc-auto-equilibrium"), 2);
+            testCase.assertEqual(p.SelectedIndex, 2);
+            testCase.verifyEqual(p.SelectedPoint.U, 1 - 1 / 2.7, AbsTol = 1e-9);
+        end
+
         % ---- the pitchfork example ----
 
         function thePitchforkExampleShowsBothSides(testCase)
