@@ -6,10 +6,11 @@
 //! `palc::correct` to bracket each crossing. The method is my own, built from the definition
 //! of a local bifurcation of an equilibrium; SPEC section 8e says so.
 
-use super::eq::{Collapsed, check_params, linearize, stability};
+use super::eq::{Collapsed, check_params, linearize};
 use super::lyap::matrix_size;
 use super::roots::{
-    CharRoot, LinearDde, Missed, RootOptions, RootSet, characteristic_roots, missed_unstable_roots,
+    CharRoot, LinearDde, Missed, RootOptions, RootSet, characteristic_roots, delayed_states,
+    missed_unstable_roots,
 };
 use crate::branch::{Options, StopReason};
 use crate::ep::{EpProblem, EpSetup, rounding_warning, start_equilibrium};
@@ -19,7 +20,9 @@ use crate::lost::{self, Spectrum};
 use crate::model::{DdeModel, ModelEval};
 use crate::palc::{Corrected, correct, keep_room, run_branch};
 use pc_ir::DelayTime;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::ops::Range;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// A pair of roots that crosses with `|Im| <= OMEGA_MIN * matrix_size` is reported as a real
 /// crossing, where `matrix_size` is the size of the matrices of the linearization there (the
@@ -265,6 +268,132 @@ fn leading_positive(set: &RootSet) -> Option<CharRoot> {
         .copied()
 }
 
+/// The points of a delay branch whose pseudospectral matrix has at least this order have
+/// their roots computed several at a time. Measured on 14 threads: a branch of orders 17 and
+/// 25 took longer with threads, one of order 33 a tenth less time and one of order 73 almost
+/// a third less.
+const SIDE_BY_SIDE_ORDER: usize = 40;
+/// About the memory that the solves running side by side may take together.
+const SIDE_BY_SIDE_BYTES: usize = 128 << 20;
+
+/// How many of the root solves of a branch run side by side, from `lin`, the linear
+/// equation of one of its points, and the degree `n`: the limit that the other parallel
+/// parts of the engine obey, `RAYON_NUM_THREADS` or the number of logical cores, as far as
+/// the memory of the solves allows, and 1 for a small matrix.
+fn side_by_side(lin: &LinearDde, n: usize) -> usize {
+    let order = delayed_states(lin)
+        .len()
+        .saturating_mul(n)
+        .saturating_add(lin.dim);
+    if order < SIDE_BY_SIDE_ORDER {
+        return 1;
+    }
+    let limit = std::env::var("RAYON_NUM_THREADS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .filter(|&threads: &usize| threads > 0)
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from));
+    // The matrix, its balanced copy and the work of the eigenvalue routine, for the
+    // largest matrix of the model, with every state delayed.
+    let largest = n.saturating_add(1).saturating_mul(lin.dim);
+    let each = largest.saturating_mul(largest).saturating_mul(64);
+    let mut threads = limit.min(SIDE_BY_SIDE_BYTES / each.max(1)).max(1);
+    while threads > 1 && pc_linalg::room(largest, largest.saturating_mul(8 * threads)).is_err() {
+        threads /= 2;
+    }
+    threads
+}
+
+/// `f` of each of `items`, in their order, on up to `threads` threads with the caller as one
+/// of them. `None` for an item that `cancel` kept from being taken. A panic on a thread
+/// reaches the caller with its message.
+fn on_threads<T: Sync, R: Send + Sync>(
+    items: &[T],
+    threads: usize,
+    cancel: &AtomicBool,
+    f: impl Fn(&T) -> R + Sync,
+) -> Vec<Option<R>> {
+    let next = AtomicUsize::new(0);
+    let done: Vec<OnceLock<R>> = items.iter().map(|_| OnceLock::new()).collect();
+    let work = || {
+        while !cancel.load(Ordering::Relaxed) {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let (Some(item), Some(slot)) = (items.get(i), done.get(i)) else {
+                break;
+            };
+            // Each index is taken once, so the slot is empty.
+            let _ = slot.set(f(item));
+        }
+    };
+    std::thread::scope(|scope| {
+        // Where a thread cannot be started, the others and the caller do its share.
+        let helpers: Vec<_> = (1..threads.min(items.len()))
+            .map_while(|_| std::thread::Builder::new().spawn_scoped(scope, work).ok())
+            .collect();
+        work();
+        for helper in helpers {
+            if let Err(panic) = helper.join() {
+                std::panic::resume_unwind(panic);
+            }
+        }
+    });
+    done.into_iter().map(OnceLock::into_inner).collect()
+}
+
+/// Gives `take` each point of `points` with its roots, in their order. `linear` makes the
+/// linear equations one after another, `threads` at a time, and `solve` gives their roots on
+/// that many threads. A run ends with the error and at the point at which it would end with
+/// one point at a time: an error of `linear` waits for the points before it, and a solve
+/// that failed beside others is made again on its own, with the memory that it has then.
+fn in_windows<C, L: Sync, S: Send + Sync>(
+    c: &mut C,
+    points: Range<usize>,
+    threads: usize,
+    cancel: &AtomicBool,
+    mut linear: impl FnMut(&mut C, usize) -> Result<L, EngineError>,
+    solve: impl Fn(&L) -> Result<S, EngineError> + Sync,
+    mut take: impl FnMut(&mut C, usize, S) -> Result<(), EngineError>,
+) -> Result<(), EngineError> {
+    let check = || match cancel.load(Ordering::Relaxed) {
+        true => Err(EngineError::Cancelled),
+        false => Ok(()),
+    };
+    let mut start = points.start;
+    while start < points.end {
+        let end = points.end.min(start.saturating_add(threads.max(1)));
+        let mut lins = Vec::with_capacity(end - start);
+        let mut failed = None;
+        for i in start..end {
+            check()?;
+            match linear(c, i) {
+                Ok(lin) => lins.push(lin),
+                Err(e) => {
+                    failed = Some(e);
+                    break;
+                }
+            }
+        }
+        let mut ahead = match threads {
+            0 | 1 => Vec::new(),
+            _ => on_threads(&lins, threads, cancel, &solve),
+        }
+        .into_iter();
+        for (i, lin) in (start..).zip(&lins) {
+            check()?;
+            let set = match ahead.next() {
+                Some(Some(Ok(set))) => set,
+                _ => solve(lin)?,
+            };
+            take(c, i, set)?;
+        }
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        start = end;
+    }
+    Ok(())
+}
+
 /// Everything a trial needs: the model, the setup and the options of the run.
 struct Ctx<'a> {
     m: &'a mut DdeModel,
@@ -278,18 +407,29 @@ struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    /// The roots at the full state `x = (u, alpha)`.
-    fn roots_at(&mut self, x: &[f64], what: &str) -> Result<RootSet, EngineError> {
+    /// The linear equation at the full state `x = (u, alpha)`.
+    fn linear_at(&mut self, x: &[f64]) -> Result<LinearDde, EngineError> {
         let n = x.len() - 1;
         let mut p = self.setup.params.clone();
         p[self.setup.free] = x[n];
-        let set = stability(self.m, &x[..n], &p, self.roots)?;
+        linearize(self.m, &x[..n], &p)
+    }
+
+    /// Counts `set` when some of its candidates did not converge.
+    fn note(&mut self, set: &RootSet, what: &str) {
         if !set.unrefined.is_empty() {
             self.unrefined += 1;
             if self.first_unrefined.is_none() {
                 self.first_unrefined = Some(what.to_string());
             }
         }
+    }
+
+    /// The roots at the full state `x = (u, alpha)`.
+    fn roots_at(&mut self, x: &[f64], what: &str) -> Result<RootSet, EngineError> {
+        let lin = self.linear_at(x)?;
+        let set = characteristic_roots(&lin, self.roots)?;
+        self.note(&set, what);
         Ok(set)
     }
 
@@ -530,7 +670,11 @@ pub fn continue_equilibrium(
         first_unrefined: None,
     };
     // Counting the first point here reports a bad `n` before the run starts.
-    let first = ctx.roots_at(&x0, "point 0")?;
+    let lin = ctx.linear_at(&x0)?;
+    let first = characteristic_roots(&lin, ctx.roots)?;
+    ctx.note(&first, "point 0");
+    let threads = side_by_side(&lin, ctx.roots.n);
+    drop(lin);
 
     // The roots of every point are found after the branch and take three matrices of this
     // order, which the points of the branch must leave free.
@@ -574,18 +718,34 @@ pub fn continue_equilibrium(
     let mut counts = Vec::with_capacity(states.len());
     let mut sides = Vec::with_capacity(states.len());
     let mut known = Vec::with_capacity(states.len());
-    for (i, x) in states.iter().enumerate() {
-        ctx.check_cancel()?;
-        let set = match i {
-            0 => first.clone(),
-            _ => ctx.roots_at(x, &format!("point {i}"))?,
-        };
+    // Point 0 is solved already. The later points are solved `threads` at a time and
+    // counted in their order.
+    let mut counted = |ctx: &mut Ctx<'_>, i: usize, set: RootSet| {
+        let x = &states[i];
         let (unstable, sure) = ctx.point_count(x, &set, i, &mut unknown)?;
         counts.push(unstable);
         known.push(sure);
         // A count that is not known has a warning of its own.
         sides.push(if sure { side_count(&set) } else { None });
+        Ok::<_, EngineError>(())
+    };
+    if !states.is_empty() {
+        ctx.check_cancel()?;
+        counted(&mut ctx, 0, first.clone())?;
     }
+    let (roots, cancel) = (ctx.roots, ctx.cancel);
+    in_windows(
+        &mut ctx,
+        1..states.len(),
+        threads,
+        cancel,
+        |ctx, i| ctx.linear_at(&states[i]),
+        |lin| characteristic_roots(lin, roots),
+        |ctx, i, set| {
+            ctx.note(&set, &format!("point {i}"));
+            counted(ctx, i, set)
+        },
+    )?;
     // The steps that have a warning of their own about their crossings.
     let mut told = Vec::new();
 
@@ -1011,5 +1171,166 @@ mod tests {
         let mut t = |_: f64| -> Option<usize> { panic!("no trial is needed") };
         let b = bisect_crossings(&mut t, 1.0, 3, 3);
         assert!(b.brackets.is_empty() && !b.capped && b.failed_at.is_none());
+    }
+
+    /// `x' = -x(t) + sum of the neighbours, delayed`, a ring of `n` states, with rates and
+    /// coupling that `scale` moves a little.
+    fn ring(n: usize, scale: f64) -> LinearDde {
+        let mut a0 = vec![0.0; n * n];
+        let mut a1 = vec![0.0; n * n];
+        for i in 0..n {
+            a0[i * n + i] = -1.0 - 0.1 * i as f64;
+            a1[i * n + (i + 1) % n] = 1.2 * scale;
+            a1[i * n + (i + n - 1) % n] = -0.4;
+        }
+        LinearDde {
+            dim: n,
+            a0,
+            delays: vec![(1.5 * scale, a1)],
+        }
+    }
+
+    type Bits = (Vec<[u64; 3]>, Vec<[u64; 2]>);
+
+    fn bits(set: &RootSet) -> Bits {
+        (
+            set.roots
+                .iter()
+                .map(|r| [r.re, r.im, r.residual].map(f64::to_bits))
+                .collect(),
+            set.unrefined
+                .iter()
+                .map(|r| [r.0, r.1].map(f64::to_bits))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn roots_on_threads_have_the_bits_of_roots_one_after_another() {
+        let o = RootOptions {
+            n: 16,
+            re_min: -1.0,
+        };
+        let mut lins: Vec<LinearDde> = (0..9).map(|k| ring(5, 1.0 + 0.03 * k as f64)).collect();
+        // One equation that the search refuses, in the middle.
+        lins[4].a0[0] = f64::NAN;
+        let cancel = AtomicBool::new(false);
+        let serial: Vec<_> = lins.iter().map(|l| characteristic_roots(l, &o)).collect();
+        assert!(serial[4].is_err() && serial.iter().filter(|r| r.is_ok()).count() == 8);
+        assert!(serial.iter().flatten().all(|s| !s.roots.is_empty()));
+        for threads in [1, 2, 4, 9, 40] {
+            let side = on_threads(&lins, threads, &cancel, |l| characteristic_roots(l, &o));
+            assert_eq!(side.len(), lins.len());
+            for (i, (a, b)) in side.iter().zip(&serial).enumerate() {
+                match (a.as_ref().expect("solved"), b) {
+                    (Ok(a), Ok(b)) => assert_eq!(bits(a), bits(b), "{threads} threads, {i}"),
+                    (Err(a), Err(b)) => assert_eq!(a.to_string(), b.to_string()),
+                    other => panic!("{threads} threads, {i}: {other:?}"),
+                }
+            }
+        }
+        cancel.store(true, Ordering::Relaxed);
+        let side = on_threads(&lins, 4, &cancel, |l| characteristic_roots(l, &o));
+        assert!(side.iter().all(Option::is_none));
+        assert!(on_threads(&[] as &[LinearDde], 4, &cancel, |_| ()).is_empty());
+    }
+
+    #[test]
+    fn a_panic_on_a_thread_reaches_the_caller_with_its_message() {
+        let cancel = AtomicBool::new(false);
+        let items: Vec<usize> = (0..64).collect();
+        let caller = std::thread::current().id();
+        // Only a helper thread panics, and the caller waits until one has taken an item.
+        let taken = AtomicBool::new(false);
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            on_threads(&items, 4, &cancel, |_| {
+                if std::thread::current().id() != caller {
+                    taken.store(true, Ordering::Release);
+                    panic!("a helper failed");
+                }
+                while !taken.load(Ordering::Acquire) {
+                    std::thread::yield_now();
+                }
+            })
+        }));
+        let message = caught.expect_err("the panic of the helper");
+        assert_eq!(message.downcast_ref::<&str>(), Some(&"a helper failed"));
+    }
+
+    #[test]
+    fn a_small_matrix_is_solved_on_the_caller() {
+        let small = ring(3, 1.0);
+        assert_eq!(side_by_side(&small, 4), 1);
+        assert_eq!(side_by_side(&small, SIDE_BY_SIDE_ORDER / 3 - 2), 1);
+        // 3 delayed states at degree 64 give an order of 195.
+        let one_core = std::thread::available_parallelism().map_or(1, usize::from) == 1;
+        if !one_core && std::env::var_os("RAYON_NUM_THREADS").is_none() {
+            assert!(side_by_side(&ring(3, 1.0), 64) > 1);
+        }
+        // A matrix too large to hold twice is solved one at a time.
+        assert_eq!(side_by_side(&ring(2, 1.0), 1 << 20), 1);
+    }
+
+    /// The points that [`in_windows`] takes and how it ends, where `linear`, `solve` and
+    /// `take` fail at the given points and the run is cancelled after point `cancel_at`.
+    fn run_windows(
+        threads: usize,
+        [linear, solve, take, cancel_at]: [usize; 4],
+    ) -> (Vec<(usize, usize)>, Result<(), EngineError>) {
+        let cancel = AtomicBool::new(false);
+        let mut taken = Vec::new();
+        let fail = |what: &str, i: usize| EngineError::BadProblem(format!("{what} at {i}"));
+        let end = in_windows(
+            &mut taken,
+            1..12,
+            threads,
+            &cancel,
+            |_, i| match i == linear {
+                true => Err(fail("linear", i)),
+                false => Ok(i),
+            },
+            |&i| match i == solve {
+                true => Err(fail("solve", i)),
+                false => Ok(10 * i),
+            },
+            |taken, i, set| {
+                if i == take {
+                    return Err(fail("take", i));
+                }
+                taken.push((i, set));
+                if i == cancel_at {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+                Ok(())
+            },
+        );
+        (taken, end)
+    }
+
+    #[test]
+    fn windows_end_where_one_point_at_a_time_ends() {
+        const NONE: usize = usize::MAX;
+        let cases = [
+            [NONE; 4],
+            [5, NONE, NONE, NONE],
+            [1, NONE, NONE, NONE],
+            [NONE, 4, NONE, NONE],
+            [NONE, NONE, 7, NONE],
+            [5, NONE, 3, NONE],
+            [5, 4, NONE, NONE],
+            [3, 4, 4, NONE],
+            [NONE, 11, 11, NONE],
+            [NONE, NONE, NONE, 2],
+            [6, NONE, NONE, 2],
+        ];
+        for case in cases {
+            let serial = run_windows(1, case);
+            for threads in [0, 2, 3, 4, 11, 40] {
+                assert_eq!(run_windows(threads, case), serial, "{threads} {case:?}");
+            }
+        }
+        let all: Vec<(usize, usize)> = (1..12).map(|i| (i, 10 * i)).collect();
+        assert_eq!(run_windows(4, cases[0]), (all, Ok(())));
+        assert_eq!(run_windows(4, cases[9]).1, Err(EngineError::Cancelled));
     }
 }

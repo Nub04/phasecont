@@ -247,7 +247,7 @@ fn validate(p: &LinearDde, o: &RootOptions) -> Result<Vec<usize>, EngineError> {
 
 /// The states that a delayed term reads: the columns that are not zero in some `A_j`. Only
 /// these need history nodes.
-fn delayed_states(p: &LinearDde) -> Vec<usize> {
+pub(super) fn delayed_states(p: &LinearDde) -> Vec<usize> {
     let d = p.dim;
     (0..d)
         .filter(|&c| {
