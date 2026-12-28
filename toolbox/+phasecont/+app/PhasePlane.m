@@ -438,6 +438,10 @@ classdef PhasePlane < handle
         ManifoldRuns (1,:) cell = cell(1, 0)
         % Saddles that a held slider lost, said when the knob is let go.
         LostSaddles (1,1) double = 0
+        % While a change of parameters restores the pick and the saddles:
+        % rows [place in the old list, place in the new one] of the points
+        % that followPoints followed.
+        Followed (:,2) double = zeros(0, 2)
         % Of those, the ones that are still listed and are no saddle any more.
         TurnedSaddles (1,:) string = strings(1, 0)
         % The parameter values the held curves were made with.
@@ -7349,7 +7353,7 @@ classdef PhasePlane < handle
                     end
                 end
                 if at > 0
-                    j = app.samePoint(old, at, app.AutoEquilibria);
+                    j = app.pointNow(old, at);
                     if j > 0 && now(j) == names(at)
                         q = app.AutoEquilibria(j);
                         if app.noManifolds(q) == ""
@@ -8874,6 +8878,7 @@ classdef PhasePlane < handle
             listed = app.AutoEquilibria;
             listedNames = app.pointNames(numel(listed));
             app.dropManifoldRuns();
+            from = app.Params;
             app.Params(idx) = double(values(:));
             app.Moved = [];
             app.refreshControls();
@@ -8881,9 +8886,11 @@ classdef PhasePlane < handle
             msg = strjoin(compose("%s = %.6g", names(:), double(values(:))), ", ") + ".";
             app.setStatus(msg + app.tellPanels("params"));
             app.updateEquilibria(false);
+            app.followPoints(from, listed, listedNames, pick);
             app.restorePick(pick);
             lost = app.LostSaddles + app.followSaddles(listed, listedNames);
             app.LostSaddles = 0;
+            app.Followed = zeros(0, 2);
             after = app.pointCount();
             app.checkOrbits(false);
             res = app.rerunItems(true);
@@ -10906,7 +10913,7 @@ classdef PhasePlane < handle
             if isempty(s) || (app.Held && app.CobwebSearch && app.View == "cobweb")
                 return
             end
-            j = app.samePoint(s.Points, s.Index, app.AutoEquilibria);
+            j = app.pointNow(s.Points, s.Index);
             if j > 0
                 names = app.pointNames(numel(app.AutoEquilibria));
                 if names(j) ~= s.Name
@@ -10925,6 +10932,132 @@ classdef PhasePlane < handle
             if ~app.Held && ~isempty(app.Studio) && isvalid(app.Studio)
                 app.Studio.planePicked();
             end
+        end
+
+        function j = pointNow(app, old, k)
+            % The place in the list of now of the point K of the list OLD, or
+            % 0: where followPoints followed it, else by samePoint.
+            at = find(app.Followed(:, 1) == k, 1);
+            if isempty(at)
+                j = app.samePoint(old, k, app.AutoEquilibria);
+            else
+                j = app.Followed(at, 2);
+            end
+        end
+
+        function followPoints(app, from, old, names, pick)
+            % After the parameters went from FROM to the values of now in one
+            % step: where the rule of restorePick and followSaddles loses the
+            % picked point or a saddle with manifolds of the list OLD, with the
+            % names NAMES, go from FROM to now in parts. Each part solves from
+            % the points of the part before (Newton) and is taken when the
+            % point that the solve reaches is also the one that samePoint and
+            % the names give; a part that is not taken is halved. Followed then
+            % says where each point went, and it keeps its name. Nothing
+            % changes for a point that does not get to the end within
+            % DragBudget seconds, as one that merged with another on the way.
+            app.Followed = zeros(0, 2);
+            new = app.AutoEquilibria;
+            to = app.Params(:);
+            from = from(:);
+            if isempty(old) || isempty(new) || isequal(from, to)
+                return
+            end
+            want = zeros(1, 0);
+            if ~isempty(pick)
+                want = pick.Index;
+            end
+            for i = 1:numel(old)
+                if any(all(app.Saddles == old(i).U(:), 1))
+                    want(end+1) = i; %#ok<AGROW>
+                end
+            end
+            want = unique(want);
+            now = app.pointNames(numel(new));
+            lose = false(size(want));
+            for i = 1:numel(want)
+                j = app.samePoint(old, want(i), new);
+                lose(i) = j == 0 || now(j) ~= names(want(i));
+            end
+            want = want(lose);
+            if isempty(want)
+                return
+            end
+            started = tic;
+            numbers = str2double(extractAfter(names, 1));
+            cur = old;
+            track = want;
+            num = numbers;
+            done = 0;
+            part = 1;
+            while done < 1
+                next = min(1, done + part);
+                if next == done || toc(started) > app.DragBudget
+                    return
+                end
+                try
+                    [pts, raw] = phasecont.equilibria(app.Model, [cur.U], ...
+                        Params = from + next * (to - from));
+                catch
+                    % The way can leave the domain of the model.
+                    return
+                end
+                numNext = sameNumbers(stateRows(cur), num, stateRows(pts), false);
+                at = zeros(size(track));
+                for i = 1:numel(track)
+                    j = app.samePoint(cur, track(i), pts);
+                    if j > 0 && j == raw.Group(track(i)) && numNext(j) == num(track(i))
+                        at(i) = j;
+                    end
+                end
+                if all(at > 0)
+                    cur = pts;
+                    num = numNext;
+                    track = at;
+                    done = next;
+                    part = 2 * part;
+                else
+                    part = part / 2;
+                end
+            end
+            % The last part ends at the values of now: take the same points
+            % of the list.
+            found = zeros(0, 2);
+            for i = 1:numel(want)
+                j = app.samePoint(cur, track(i), new);
+                u = cur(track(i)).U;
+                if j > 0 && all(abs(new(j).U - u) <= 1e-6 * max(1, abs(u)))
+                    found(end+1, :) = [want(i), j]; %#ok<AGROW>
+                end
+            end
+            if isempty(found)
+                return
+            end
+            app.Followed = found;
+            app.keepNames(found(:, 2), numbers(found(:, 1)));
+        end
+
+        function keepNames(app, rows, numbers)
+            % Give the rows ROWS of the Points list the NUMBERS of their
+            % names; another row that had one of them takes the smallest free
+            % number.
+            all_ = app.ListedNumbers;
+            clash = ismember(all_, numbers);
+            clash(rows) = false;
+            all_(rows) = numbers;
+            for i = find(clash)
+                k = 1;
+                while any(all_([1:i-1, i+1:end]) == k)
+                    k = k + 1;
+                end
+                all_(i) = k;
+            end
+            app.ListedNumbers = all_;
+            app.NamedStates = app.ListedPoints;
+            app.NameNumbers = all_;
+            app.NamedAt = app.Params;
+            app.drawAuto();
+            app.fillAutoTable();
         end
 
         function j = samePoint(app, old, k, new)
@@ -11233,6 +11366,14 @@ function place(component, row, col)
 % Put a component in a grid cell.
 component.Layout.Row = row;
 component.Layout.Column = col;
+end
+
+function U = stateRows(pts)
+% The points PTS as rows of listedStates, for sameNumbers.
+U = zeros(numel(pts), 0);
+if ~isempty(pts)
+    U = [zeros(numel(pts), 1), reshape([pts.U], [], numel(pts)).'];
+end
 end
 
 function [num, mem, memNum] = sameNumbers(old, oldNum, new, reserve)

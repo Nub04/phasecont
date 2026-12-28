@@ -186,6 +186,83 @@ classdef StudioHandLastPlaneTest < matlab.unittest.TestCase
             testCase.verifySubstring(testCase.noSeed(st), "A cobweb has no Points list");
         end
 
+        % ---- the pick on a big step of a parameter ----
+
+        function aPickedSidePointStaysOnABigStep(testCase)
+            % The pitchfork: the side points move like sqrt(r), the point
+            % between them stays.
+            [st, p] = testCase.open("par r=1" + newline + "x'=r*x-x^3" + newline + "y'=-y" ...
+                + newline + "init x=0.5, y=1" + newline + "@ xlo=-2,xhi=2,ylo=-1,yhi=1" ...
+                + newline + "done" + newline);
+            p.setWindow([-2 2 -1 1]);
+            testCase.pickAt(p, [1; 0]);
+            name = extractBetween(st.Status, "Point ", ":");
+            testCase.assertNotEmpty(name);
+            for r = [0.1 1 0.001 2]
+                p.editParameter("r", r);
+                testCase.assertNotEmpty(p.SelectedPoint, sprintf("r = %g: %s", r, st.Status));
+                testCase.verifyEqual(p.SelectedPoint.U, [sqrt(r); 0], AbsTol = 1e-8);
+                testCase.verifySubstring(st.Status, name + " stays picked.");
+            end
+        end
+
+        function aSaddleBesideAnotherPointKeepsItsManifoldsOnABigStep(testCase)
+            % The transcritical: the saddle at x = m goes past the middle
+            % between itself and the point at 0.
+            [st, p] = testCase.open("par m=-0.5" + newline + "x'=m*x-x^2" + newline + "y'=-y" ...
+                + newline + "init x=0.5, y=1" + newline + "@ xlo=-1,xhi=1,ylo=-1,yhi=1" ...
+                + newline + "done" + newline);
+            p.setWindow([-1 1 -1 1]);
+            testCase.pickAt(p, [-0.5; 0]);
+            name = extractBetween(st.Status, "Point ", ":");
+            p.drawManifolds();
+            n = numel(findobj(p.Axes, "Tag", "pc-manifold"));
+            testCase.assertGreaterThan(n, 0, p.Status);
+            p.editParameter("m", -0.1);
+            testCase.verifyNumElements(findobj(p.Axes, "Tag", "pc-manifold"), n, st.Status);
+            testCase.assertNotEmpty(p.SelectedPoint, st.Status);
+            testCase.verifyEqual(p.SelectedPoint.U, [-0.1; 0], AbsTol = 1e-8);
+            testCase.verifySubstring(st.Status, name + " stays picked.");
+            testCase.verifySubstring(st.Status, "The manifolds were drawn again");
+        end
+
+        function aBigStepInPolarCoordinatesKeepsTheName(testCase)
+            [st, p] = testCase.open("par m=1" + newline + "x'=x*(m-x^2)" + newline + "y'=-y" ...
+                + newline + "@ xlo=-2,xhi=2,ylo=-2,yhi=2" + newline + "done" + newline);
+            p.setWindow([-2 2 -2 2]);
+            p.setCoordinates("polar", "math");
+            testCase.pickAt(p, [1; 0]);
+            name = extractBetween(st.Status, "Point ", ":");
+            testCase.assertNotEmpty(name);
+            p.editParameter("m", 0.5);
+            testCase.assertNotEmpty(p.SelectedPoint, st.Status);
+            testCase.verifyEqual(p.SelectedPoint.U, [sqrt(0.5); 0], AbsTol = 1e-8);
+            testCase.verifySubstring(st.Status, name + " stays picked.");
+        end
+
+        function aPointThatVanishesOrMergesIsStillDropped(testCase)
+            % Down through the pitchfork the side points end in the middle
+            % one; across the transcritical they pass each other. Neither is
+            % followed.
+            [st, p] = testCase.open("par r=1" + newline + "x'=r*x-x^3" + newline + "y'=-y" ...
+                + newline + "init x=0.5, y=1" + newline + "@ xlo=-2,xhi=2,ylo=-1,yhi=1" ...
+                + newline + "done" + newline);
+            p.setWindow([-2 2 -1 1]);
+            testCase.pickAt(p, [1; 0]);
+            p.editParameter("r", -1);
+            testCase.verifyEmpty(p.SelectedPoint);
+            testCase.verifySubstring(st.Status, "is no longer picked");
+
+            [st, p] = testCase.open("par m=-0.5" + newline + "x'=m*x-x^2" + newline + "y'=-y" ...
+                + newline + "init x=0.5, y=1" + newline + "@ xlo=-1,xhi=1,ylo=-1,yhi=1" ...
+                + newline + "done" + newline);
+            p.setWindow([-1 1 -1 1]);
+            testCase.pickAt(p, [-0.5; 0]);
+            p.editParameter("m", 0.5);
+            testCase.verifyEmpty(p.SelectedPoint, st.Status);
+            testCase.verifySubstring(st.Status, "is no longer picked");
+        end
+
         % ---- the range boxes ----
 
         function theRangeBoxesHoldALongNumber(testCase)
