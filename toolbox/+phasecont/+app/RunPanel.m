@@ -2353,21 +2353,27 @@ classdef RunPanel < handle
         function text = noSeedText(obj)
             % What to do about a Start with no seed, by the kind of model.
             m = obj.Model;
+            plane = obj.Studio.Plane;
+            % A cobweb that the window opened lists the fixed points; one that
+            % a script made does not.
+            listed = ~isempty(plane) && isvalid(plane) && plane.listsPoints();
             why = obj.noStart();
             if why ~= ""
                 text = why;
             elseif m.IsDelay
                 text = "There is no seed. A delay model has no Points list: type a State, " ...
                     + "or click a labeled point of the diagram.";
-            elseif m.IsMap && numel(m.Variables) == 1
+            elseif m.IsMap && numel(m.Variables) == 1 && ~listed
                 text = "There is no seed. A cobweb has no Points list: set Click to Equilibrium " ...
                     + "under More, click near a fixed point and press Use pick, or type a State.";
-            elseif ~isempty(obj.Studio.Plane) && isvalid(obj.Studio.Plane) ...
-                    && ~obj.Studio.Plane.EquilibriaOn
-                text = "There is no seed. Find equilibria is off, so the Points list is empty: " ...
+            elseif ~isempty(plane) && isvalid(plane) && ~plane.EquilibriaOn
+                box = "Find equilibria";
+                if m.IsMap
+                    box = "Find fixed points";
+                end
+                text = "There is no seed. " + box + " is off, so the Points list is empty: " ...
                     + "turn it on under More, or type a State.";
-            elseif ~isempty(obj.Studio.Plane) && isvalid(obj.Studio.Plane) ...
-                    && isempty(obj.Studio.Plane.AutoEquilibria)
+            elseif ~isempty(plane) && isvalid(plane) && isempty(plane.AutoEquilibria)
                 text = "There is no seed. The Points list is empty: widen the window or press Fit " ...
                     + "until it has a point, or type a State.";
             else

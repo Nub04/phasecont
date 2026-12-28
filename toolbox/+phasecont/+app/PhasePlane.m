@@ -1734,6 +1734,11 @@ classdef PhasePlane < handle
             app.updateEquilibria(false);
             app.updateColorLine();
         end
+
+        function tf = listsPoints(app)
+            % True when this view fills the Points list by a search.
+            tf = app.autoApplicable();
+        end
     end
 
     methods (Access = private)
