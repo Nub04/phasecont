@@ -203,6 +203,7 @@ pub fn continue_cycle(
         Some(Spectrum::Cycle),
         cancel,
         &mut seen,
+        &mut Vec::new(),
     )
     .map_err(explain)?;
     for pt in branch.points.iter_mut() {

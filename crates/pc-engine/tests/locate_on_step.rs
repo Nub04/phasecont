@@ -179,3 +179,102 @@ fn a_far_point_is_refused_also_in_large_parameter_units() {
         labels(&b)
     );
 }
+
+/// The number of unstable eigenvalues changes at a pole with no special point. The step has the
+/// warning on the pole, and no second one that says a smaller Hmax finds a point.
+#[test]
+fn a_pole_is_not_also_told_as_a_missing_point() {
+    for (text, u0) in [
+        (
+            "x'=a/(x-1)-x/2\npar a=0.2\ninit x=1.30623\ndone\n",
+            vec![1.3062257748],
+        ),
+        // The sum of the two eigenvalues passes the pole too.
+        (
+            "x'=a/(x-1)-x/2\ny'=-y\npar a=0.2\ninit x=1.30623\ndone\n",
+            vec![1.3062257748, 0.0],
+        ),
+    ] {
+        let mut m = model(text);
+        // The bound is above the neutral saddle of the second model at a = -0.09375.
+        let b = one_run(m.as_mut(), u0, 0.2, (-0.05, 0.4), &Options::default(), -1.0);
+        no_point_at_the_pole(&b, -0.05, &["BP"]);
+        assert!(!says_missing(&b), "{:?}", b.warnings);
+    }
+}
+
+fn one_run(
+    m: &mut dyn ModelEval,
+    u0: Vec<f64>,
+    a: f64,
+    bounds: (f64, f64),
+    opts: &Options,
+    direction: f64,
+) -> Branch {
+    let setup = EpSetup::new(0, vec![a], u0);
+    let opts = Options {
+        direction,
+        bounds,
+        ..opts.clone()
+    };
+    continue_ep(m, &setup, &opts, &AtomicBool::new(false), &mut |_| {}).unwrap()
+}
+
+fn says_missing(b: &Branch) -> bool {
+    b.warnings.iter().any(|w| w.contains("may be missing"))
+}
+
+/// A pair crosses at a = 0.5, inside a stretch where the right-hand side has no value, which
+/// one long step passes. The search for the Hopf point fails there, and not at a pole.
+#[test]
+fn a_search_that_fails_without_a_pole_keeps_the_warning_on_a_missing_point() {
+    let mut m = model(
+        "x'=(a-0.5)*x-y+1e-300*sqrt((a-0.55)^2-0.01)\ny'=x+(a-0.5)*y\npar a=0.2\ninit x=0, y=0\n\
+         done\n",
+    );
+    let opts = Options {
+        h0: 0.8,
+        hmax: 0.8,
+        max_steps: 1,
+        ..Options::default()
+    };
+    let b = one_run(m.as_mut(), vec![0.0, 0.0], 0.2, (0.0, 2.0), &opts, 1.0);
+    assert!(
+        b.warnings
+            .iter()
+            .any(|w| w == "could not locate H between points 0 and 1"),
+        "{:?}",
+        b.warnings
+    );
+    assert!(says_missing(&b), "{:?}", b.warnings);
+}
+
+/// One step passes the pole of x and the crossing of the pair of u and v at a = -0.005, whose
+/// search finds no value of the right-hand side and fails. The pole tells nothing of the pair.
+#[test]
+fn a_failed_search_beside_a_pole_keeps_the_warning_on_a_missing_point() {
+    let mut m = model(
+        "x'=a/(x-1)-x/2\n\
+         u'=(a+0.005)*u-v+1e-300*sqrt((a+0.026)^2-0.0015^2)+1e-300*sqrt((a+0.0084)^2-0.0015^2)\n\
+         v'=u+(a+0.005)*v\npar a=1\ninit x=2\ndone\n",
+    );
+    let opts = Options {
+        h0: 0.1,
+        hmax: 0.1,
+        max_steps: 200,
+        ..Options::default()
+    };
+    let b = one_run(
+        m.as_mut(),
+        vec![2.0, 0.0, 0.0],
+        1.0,
+        (-0.1, 2.0),
+        &opts,
+        -1.0,
+    );
+    for name in ["BP", "H"] {
+        let w = format!("could not locate {name} between points 14 and 15");
+        assert!(b.warnings.contains(&w), "{:?}", b.warnings);
+    }
+    assert!(says_missing(&b), "{:?}", b.warnings);
+}

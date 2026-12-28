@@ -39,6 +39,10 @@ pub(crate) const POLE_TOL: f64 = 1e-2;
 /// two finite values stays near the values beside it.
 const POLE_GROWTH: f64 = 10.0;
 
+/// The bits of what `detect_tests` returns (see there).
+pub(crate) const BP_POLE: u8 = 1 << BP;
+pub(crate) const OTHER_FAILURE: u8 = 1 << 3;
+
 /// A codim-2 value at an end of a step of at most this times the other values around it is
 /// zero up to rounding. Landings measured at 1e-17 to 1e-15 against values of 1e-4 and more.
 const ROUND_END: f64 = 1e-10;
@@ -99,8 +103,9 @@ pub(crate) fn on_step(x: &[f64], xk: &[f64], v: &[f64], reach: f64, tol_x: f64) 
 
 /// Whether a state of `pt` is far from its value at `from`, the start of the step, by the rule
 /// for a jump (`state_jump`, SPEC section 5) on an equilibrium or fixed point branch. That
-/// rule holds in any units; `on_step` does not where the parameter's units are far larger
-/// than a state's.
+/// rule is the same in any scale, which `on_step` is not where the parameter's units are far
+/// larger than a state's; it does depend on the origin of a state, against whose size it
+/// measures the change.
 pub(crate) fn jumps_off(p: &dyn Problem, from: &Point, pt: &Point, tol_x: f64) -> bool {
     p.checks_other_branch() && crate::ep::state_jump(&[from.clone(), pt.clone()], tol_x).is_some()
 }
@@ -705,8 +710,9 @@ pub(crate) fn detect_step(
 /// that reached point k+1: the start, its tangent and the length of the step. Only a cancel
 /// or a recursion cap error is returned as an `Err`; a failed search pushes a warning. A run
 /// that starts at a special point looks at fewer tests on its first step, and gives the
-/// start point no label there. The result is true when psi_BP changed its sign on the step by
-/// passing a pole (`locate_one`), which says nothing about another branch.
+/// start point no label there. The result has bit t set when the sign change of test t, BP or
+/// H, is a pass through a pole (`locate_one`), and `OTHER_FAILURE` when a test has no point
+/// for another reason. A pole of psi_BP says nothing about another branch (`BP_POLE`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn detect_tests(
     p: &mut dyn Problem,
@@ -719,7 +725,7 @@ pub(crate) fn detect_tests(
     warnings: &mut Vec<String>,
     specials: &mut Vec<SpecialPoint>,
     only: u64,
-) -> Result<bool, StopReason> {
+) -> Result<u8, StopReason> {
     // Trials write to a scratch vector; its entries are merged without repeats.
     let mut scratch = Vec::new();
     let r = detect_inner(
@@ -756,10 +762,10 @@ fn detect_inner(
     warnings: &mut Vec<String>,
     specials: &mut Vec<SpecialPoint>,
     only: u64,
-) -> Result<bool, StopReason> {
+) -> Result<u8, StopReason> {
     let k = match points.len().checked_sub(2) {
         Some(k) => k,
-        None => return Ok(false),
+        None => return Ok(0),
     };
     let (pk, pk1) = (&points[k], &points[k + 1]);
     let reach = distance(xk, pk1.u.iter().copied().chain([pk1.alpha]));
@@ -770,8 +776,8 @@ fn detect_inner(
         reach,
         from: pk,
     };
-    // Whether the sign change of psi_BP on this step is a pass through a pole.
-    let mut bp_pole = false;
+    // What the result tells.
+    let mut flags = 0_u8;
     let mut found: Vec<(f64, SpecialPoint)> = Vec::new();
     let n_tests = 3 + pk.codim2.len().min(pk1.codim2.len());
     for t in 0..n_tests {
@@ -789,6 +795,7 @@ fn detect_inner(
         // Any other test whose value overflowed has no sign change to locate. NaN is the
         // quiet "not defined here", so an infinite value gets a warning instead.
         if ends.is_none() && (a.is_infinite() || b.is_infinite()) {
+            flags |= OTHER_FAILURE;
             let name = slot_name(&*p, t);
             warnings.push(format!(
                 "{name} is not finite between points {k} and {}; the test was skipped there",
@@ -869,6 +876,7 @@ fn detect_inner(
                 .branch_point_on([pk, pk1], opts, cancel)
                 .map_err(classify)?
         {
+            flags |= OTHER_FAILURE;
             scratch.push(
                 "the Jacobian stays singular to rounding on part of the branch, so no BP point \
                  is reported there; look for an equation that does not depend on one of the \
@@ -945,7 +953,10 @@ fn detect_inner(
             let located = locate_one(
                 p, &st, t, ends, how, opts, cancel, scratch, &mut left, &mut pole,
             )?;
-            bp_pole |= pole && t == BP;
+            // `pole` is set for BP and H only.
+            if pole {
+                flags |= 1 << t;
+            }
             // The bisection may have gone to another zero of the step than the one that the
             // earlier trials closed in on. A Hopf point that the defining system reaches
             // from the trial it left is one more point of this step. It is not sought where
@@ -999,9 +1010,12 @@ fn detect_inner(
                     // A codim-2 zero that its problem drops is no bifurcation, and the
                     // search did not fail.
                     Zero::Nameless if t >= 3 => {}
-                    Zero::Nameless => warn(warnings, &*p, t, &pt.eigenvalues, k, without),
+                    Zero::Nameless => {
+                        flags |= OTHER_FAILURE;
+                        warn(warnings, &*p, t, &pt.eigenvalues, k, without);
+                    }
                     // The warning is given.
-                    Zero::TwoZeros => {}
+                    Zero::TwoZeros => flags |= OTHER_FAILURE,
                 },
                 // A step that lands on a zero, or starts on one, leaves a value at rounding
                 // level there, and no trial can pass the pole guard against it. That end of
@@ -1035,13 +1049,18 @@ fn detect_inner(
                 }
                 // No point was located, so the end of the step is the nearest guide to
                 // which kind of zero (H or NSA) was being looked for.
-                None => warn(warnings, &*p, t, &pk1.eigenvalues, k, without),
+                None => {
+                    if !pole {
+                        flags |= OTHER_FAILURE;
+                    }
+                    warn(warnings, &*p, t, &pk1.eigenvalues, k, without);
+                }
             }
         }
     }
     found.sort_by(|x, y| x.0.total_cmp(&y.0));
     specials.extend(found.into_iter().map(|(_, sp)| sp));
-    Ok(bp_pole)
+    Ok(flags)
 }
 
 /// Two points of a step within this of each other, relative to `1 + |x|`, are one zero.
