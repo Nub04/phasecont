@@ -2888,7 +2888,10 @@ classdef RunPanel < handle
                 return
             end
             label = reshape(string({sp.Label}), [], 1);
-            p = arrayfun(@(s) s.P(br.FreeIndex), sp(:));
+            % Read at once: a property read per point through arrayfun takes
+            % most of the time on a closed loop with hundreds of points.
+            p = [sp.P];
+            p = reshape(p(br.FreeIndex, :), [], 1);
             U = reshape([sp.U], [], numel(sp)).';
             long = 1;
             plane = obj.Studio.Plane;
@@ -5881,7 +5884,7 @@ classdef RunPanel < handle
                 if lap > 0
                     twin = obj.loopDrawn(br, lap);
                     rows = (1:lap).';
-                    at = find(arrayfun(@(s) s.Index, sp(:)) <= lap);
+                    at = find(reshape([sp.Index], [], 1) <= lap);
                     drawnSp = sp(at);
                 end
             end
