@@ -444,6 +444,35 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
                 "r = 0 is a bifurcation value: the branch was started at r = 4e-11.");
         end
 
+        function theMarkStaysWhenItCannotBePutUnderTheCurves(testCase)
+            % A timer callback can change the children of the axes while
+            % uistack reorders them; MATLAB then raises this error.
+            st = testCase.open("par a=0, b=1" + newline + "x'=a+b*x-x^3" + newline ...
+                + "y'=-y" + newline + "init x=1,y=0" + newline + "done" + newline);
+            testCase.press(st);
+            r = st.Runner;
+            hit = [];
+            for k = 1:numel(r.Branches)
+                j = find(string({r.Branches{k}.Specials.Label}) == "LP", 1);
+                if ~isempty(j)
+                    hit = [k j];
+                end
+            end
+            testCase.assertNotEmpty(hit);
+            r.pickSpecial(hit(1), hit(2));
+            r.setFree2("b");
+            testCase.start(st);
+            view = testCase.one(st, "pc-diagram-view");
+            testCase.assertNotEqual(string(view.Value), "branches");
+            folder = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            writelines(["function uistack(varargin)"
+                "error(""MATLAB:hg:BadChildrenPermutation"", ""changed meanwhile"");"
+                "end"], fullfile(folder.Folder, "uistack.m"));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(folder.Folder));
+            r.markNow();
+            testCase.verifyNumElements(findobj(st.Figure, "Tag", "pc-diagram-now"), 1);
+        end
+
         function aLoopFollowedBothWaysIsDrawnOnce(testCase)
             st = testCase.open(testCase.Circle);
             st.Plane.setWindow([-2 2 -1 1]);

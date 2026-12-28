@@ -1708,7 +1708,15 @@ classdef RunPanel < handle
                 h = line(ax, plane.Params(k), plane.Params(j), LineStyle = "none", ...
                     Marker = "d", MarkerSize = 11, Color = color, MarkerFaceColor = color, ...
                     Tag = "pc-diagram-now", PickableParts = "none", HitTest = "off");
-                uistack(h, "bottom");
+                try
+                    uistack(h, "bottom");
+                catch err
+                    % The timer of a run changed the axes while uistack reordered
+                    % them: the mark stays on top of the curves.
+                    if err.identifier ~= "MATLAB:hg:BadChildrenPermutation"
+                        rethrow(err);
+                    end
+                end
                 return
             end
             xline(ax, plane.Params(k), ":", Color = color, LineWidth = 1.5, ...
