@@ -1472,3 +1472,50 @@ mod other_branch_tests {
         assert!(matches!(broken, Ok(false)), "{:?}", broken.err());
     }
 }
+
+#[cfg(test)]
+mod far_landing_tests {
+    use super::*;
+
+    /// The curve `alpha = x0`, `x1 = 0`, except near `x0 = 0.05`, where the corrector reaches
+    /// `x1 = 100`: another part of the curve on the same hyperplanes, on the bound 0.05 there.
+    struct Sheets;
+    impl Problem for Sheets {
+        fn dim(&self) -> usize {
+            3
+        }
+        fn residual(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            let far = (x[0] - 0.05).abs() < 0.01;
+            out[0] = x[1] - if far { 100.0 } else { 0.0 };
+            out[1] = x[2] - x[0];
+            Ok(())
+        }
+        fn jacobian(&mut self, _x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            // Column-major: d/dx0, d/dx1, d/dalpha.
+            out.copy_from_slice(&[0.0, -1.0, 1.0, 0.0, 0.0, 1.0]);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_far_point_on_the_bound_is_not_landed_on() {
+        let landed = land_on_bound(
+            &mut Sheets,
+            &[0.0, 0.0, 0.0],
+            &[1.0, 0.0, 0.0],
+            0.1,
+            &[0.1, 0.0, 0.1],
+            0.05,
+            1.0,
+            &Options::default(),
+            &AtomicBool::new(false),
+        );
+        match landed {
+            Ok(l) => panic!("landed on {:?}", l.x),
+            Err(e) => assert!(
+                matches!(e, StopReason::Error(EngineError::NewtonFailed { .. })),
+                "{e:?}"
+            ),
+        }
+    }
+}
