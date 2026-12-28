@@ -242,6 +242,18 @@ classdef StudioDiagramLeftTest < matlab.unittest.TestCase
                 + "a drawn branch, so one side of the new branch may be missing.");
         end
 
+        function aClosedNewBranchIsNotSaidToMissASide(testCase)
+            % The branch from each branch point goes once round the circle,
+            % so the run back lies on it and nothing is missing.
+            st = testCase.open("par r=-1.5" + newline + "x'=x*(x^2+r^2-1)" + newline ...
+                + "init x=0.1" + newline + "done" + newline);
+            testCase.range(st, -2, 2);
+            testCase.press(st);
+            testCase.verifySubstring(st.Status, "1 branch is a closed loop and is complete.");
+            testCase.verifyFalse(contains(st.Status, "may be missing"), st.Status);
+            testCase.verifyNumElements(st.Runner.Branches, 3, st.Status);
+        end
+
         function aSwitchWithSmallStatesDrawsOneSideAndWarns(testCase)
             st = testCase.open("par r=-1" + newline + "x'=r*x-x^3*1e18" + newline ...
                 + "init x=3e-10" + newline + "@ xlo=-2e-9,xhi=2e-9" + newline + "done" + newline);

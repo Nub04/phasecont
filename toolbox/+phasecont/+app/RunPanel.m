@@ -4013,11 +4013,14 @@ classdef RunPanel < handle
             if kind == "back" && state ~= "cancelled" && ~obj.Pressing.Stopped && obj.repeats(br)
                 other = obj.Pressing.Other;
                 obj.Pressing.Other = cell(1, 0);
-                if ~isempty(other) && obj.backAgain(other)
+                % The switched half can be the whole of a closed loop. No side
+                % is missing then, and another try would lie on it as well.
+                whole = obj.closedLoop(obj.Branches{end});
+                if ~whole && ~isempty(other) && obj.backAgain(other)
                     return
                 end
                 br = br([]);
-                obj.Pressing.Count.Half = obj.Pressing.Count.Half + 1;
+                obj.Pressing.Count.Half = obj.Pressing.Count.Half + ~whole;
             end
             if again ~= ""
                 obj.Pressing.Count.Again = obj.Pressing.Count.Again + 1;
