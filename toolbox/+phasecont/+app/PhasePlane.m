@@ -3774,13 +3774,14 @@ classdef PhasePlane < handle
             slope = arrayfun(@(q) app.slopeSign(q), pts);
             [u, order] = sort(u(:).');
             slope = slope(order);
-            found = pts(1, []);
+            apart = false(size(slope(2:end)));
             for k = find(slope(1:end-1) .* slope(2:end) > 0)
-                if app.simpleZero(pts(order(k))) && app.simpleZero(pts(order(k + 1)))
-                    found = [found, app.zeroBetween(u(k), u(k + 1), slope(k))]; %#ok<AGROW>
-                end
+                apart(k) = app.simpleZero(pts(order(k))) && app.simpleZero(pts(order(k + 1)));
             end
-            pts = [reshape(pts, 1, []), found];
+            k = find(apart);
+            if ~isempty(k)
+                pts = [reshape(pts, 1, []), app.zerosBetween(u(k), u(k + 1), slope(k))];
+            end
         end
 
         function s = slopeSign(app, pt)
@@ -3803,45 +3804,54 @@ classdef PhasePlane < handle
             end
         end
 
-        function pt = zeroBetween(app, a, b, s)
-            % The zero between the zeros A and B, at both of which F' has the
-            % sign S: F has the sign S just right of A and the other one just
-            % left of B. Halve until the interval is as small as the rule for
-            % equal points (MergeTol of phasecont.equilibria), then solve.
-            % Empty when F does not take both signs there (a double zero at
-            % an end), when F is not finite (a pole) or when the solve gives
-            % no third point of the other slope (a jump).
-            pt = phasecont.Point.empty(1, 0);
+        function found = zerosBetween(app, a, b, s)
+            % Between the zeros A(i) and B(i), at both of which F' has the
+            % sign S(i), F has the sign S(i) just right of A(i) and the
+            % other one just left of B(i). Halve every interval until it is
+            % as small as the rule for equal points (MergeTol of
+            % phasecont.equilibria), then solve; all intervals go to the
+            % engine together. Nothing is added for one where F does not
+            % take both signs (a double zero at an end), where F is not
+            % finite (a pole) or where the solve gives no third point of the
+            % other slope (a jump).
+            found = phasecont.Point.empty(1, 0);
             near = @(x, y) abs(x - y) <= 1e-6 * max(1, abs(y));
             lo = a;
             hi = b;
             % Bit 1: a value of the sign S was met; bit 2: the other sign.
-            met = uint8(0);
+            met = zeros(size(a), "uint8");
+            live = true(size(a));
             p = app.Params(:);
-            while ~near(lo, hi)
-                x = lo + (hi - lo) / 2;
-                F = phasecont.internal.rhsGaps(app.Model, x, p) - double(app.Model.IsMap) * x;
-                if ~isfinite(F)
-                    return
-                elseif F == 0
-                    lo = x;
-                    hi = x;
-                    met = uint8(3);
-                elseif sign(F) == s
-                    lo = x;
-                    met = bitor(met, uint8(1));
-                else
-                    hi = x;
-                    met = bitor(met, uint8(2));
+            while true
+                k = find(live & ~near(lo, hi));
+                if isempty(k)
+                    break
                 end
+                x = lo(k) + (hi(k) - lo(k)) / 2;
+                F = phasecont.internal.rhsGaps(app.Model, x, p) - double(app.Model.IsMap) * x;
+                live(k(~isfinite(F))) = false;
+                zero = F == 0;
+                same = sign(F) == s(k);
+                other = isfinite(F) & ~zero & ~same;
+                lo(k(zero | same)) = x(zero | same);
+                hi(k(zero | other)) = x(zero | other);
+                met(k(zero)) = 3;
+                met(k(same)) = bitor(met(k(same)), 1);
+                met(k(other)) = bitor(met(k(other)), 2);
             end
-            if met ~= 3
+            k = find(live & met == 3);
+            if isempty(k)
                 return
             end
-            q = phasecont.equilibria(app.Model, lo + (hi - lo) / 2, Params = app.Params);
-            if isscalar(q) && app.slopeSign(q) == -s && q.U > a && q.U < b ...
-                    && ~near(q.U, a) && ~near(q.U, b)
-                pt = q;
+            [q, raw] = phasecont.equilibria(app.Model, lo(k) + (hi(k) - lo(k)) / 2, ...
+                Params = app.Params);
+            for i = find(raw.Group > 0)
+                pt = q(raw.Group(i));
+                j = k(i);
+                if app.slopeSign(pt) == -s(j) && pt.U > a(j) && pt.U < b(j) ...
+                        && ~near(pt.U, a(j)) && ~near(pt.U, b(j))
+                    found(end+1) = pt; %#ok<AGROW>
+                end
             end
         end
 
