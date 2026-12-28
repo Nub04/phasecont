@@ -1232,7 +1232,9 @@ classdef EnsemblePanel < handle
             end
             text = sprintf(" Basins: %d of %d starts ended within 1 percent of the window of a stable equilibrium (%d in the list); the others are grey.", ...
                 nnz(cls), numel(cls), size(E, 2));
-            if nnz(cls) < numel(cls)
+            % A start that left (diverged or stopped early) is not helped by a
+            % longer time, so only grey starts that ran to the end count.
+            if any(cls(:) == 0 & obj.Result.Status(:) == "ok")
                 name = "t";
                 longer = "T";
                 if obj.Model.IsMap

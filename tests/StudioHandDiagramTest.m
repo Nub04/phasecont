@@ -473,6 +473,21 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
             testCase.verifyNumElements(findobj(st.Figure, "Tag", "pc-diagram-now"), 1);
         end
 
+        function startsThatLeftDoNotAskForALargerT(testCase)
+            st = testCase.open("par a=1" + newline + "x'=x^3-x" + newline + "y'=-a*y" ...
+                + newline + "init x=0.5,y=0.5" + newline ...
+                + "@ xlo=-2,xhi=2,ylo=-2,yhi=2" + newline + "done" + newline);
+            % Four starts per axis: none at the unstable points x = -1 and 1.
+            e = st.Ensembler;
+            e.setShow("Basins");
+            e.setGrid(4);
+            e.setT(30);
+            e.start();
+            testCase.assertTrue(e.waitRun(120));
+            testCase.verifySubstring(st.Status, "the others are grey");
+            testCase.verifyFalse(contains(st.Status, "larger T"), st.Status);
+        end
+
         function aLoopFollowedBothWaysIsDrawnOnce(testCase)
             st = testCase.open(testCase.Circle);
             st.Plane.setWindow([-2 2 -1 1]);
