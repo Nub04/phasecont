@@ -2601,15 +2601,7 @@ classdef RunPanel < handle
             said = whole;
             if any(obj.Pressing.Kind == ["switch" "back"])
                 obj.Pressing.Whole(end+1) = what + ": " + whole;
-                why = "the run stopped with an error";
-                if contains(whole, "singular matrix")
-                    why = "singular matrix";
-                elseif contains(whole, "not refined")
-                    why = "the point was not located well enough";
-                elseif contains(whole, "did not converge") || contains(whole, "Newton failed")
-                    why = "Newton's method did not converge";
-                end
-                said = why + " (hold the pointer on this line for more)";
+                said = shortReason(whole);
             end
             obj.Pressing.Failed(end+1) = what + ": " + said;
         end
@@ -3140,13 +3132,18 @@ classdef RunPanel < handle
             end
             obj.Progress = points;
             obj.setStatus(strip(press.Said + " " + text));
-            if ~isempty(press.Whole)
-                % The status line's tooltip is its text; a failed switch
-                % adds what the line leaves out.
-                line = findall(obj.Studio.Figure, "Tag", "pc-status");
-                if isscalar(line)
-                    line.Tooltip = char(strjoin([obj.Studio.Status, press.Whole], newline));
-                end
+            obj.addToTooltip(press.Whole);
+        end
+
+        function addToTooltip(obj, whole)
+            % The status line's tooltip is its text; a failed switch adds
+            % WHOLE, what the line leaves out.
+            if isempty(whole)
+                return
+            end
+            line = findall(obj.Studio.Figure, "Tag", "pc-status");
+            if isscalar(line)
+                line.Tooltip = char(strjoin([obj.Studio.Status, whole], newline));
             end
         end
 
@@ -4507,11 +4504,21 @@ classdef RunPanel < handle
                 if err.identifier == "phasecont:app:bifurcationValue"
                     text = string(err.message);
                 end
+                % A switch that a click on a BP asked for is said short, as
+                % a failed switch of a press is.
+                whole = strings(1, 0);
+                if startsWith(err.identifier, "phasecont:engine:") ...
+                        && any(strcmpi(string(obj.LastCall(3:2:end)), "Switch"))
+                    whole = text;
+                    text = "The run failed: " + shortReason(extractAfter(text, ...
+                        "The run failed: ")) + ".";
+                end
                 if ~isempty(obj.Reach)
                     % In front: the line is cut where the window ends.
                     text = unreached(obj.Reach) + " " + text;
                 end
                 obj.setStatus(text);
+                obj.addToTooltip(whole);
             end
             obj.Reach = [];
             obj.Before = [];
@@ -7067,6 +7074,20 @@ k = find(labels == label, 1);
 if ~isempty(k)
     text = label + " is " + words(k) + ".";
 end
+end
+
+function said = shortReason(whole)
+% Why a switch at a branch point failed, in a few words; WHOLE is the text
+% of the error, which the tooltip of the status line keeps.
+why = "the run stopped with an error";
+if contains(whole, "singular matrix")
+    why = "singular matrix";
+elseif contains(whole, "not refined")
+    why = "the point was not located well enough";
+elseif contains(whole, "did not converge") || contains(whole, "Newton failed")
+    why = "Newton's method did not converge";
+end
+said = why + " (hold the pointer on this line for more)";
 end
 
 function tol = lastTolX(call)

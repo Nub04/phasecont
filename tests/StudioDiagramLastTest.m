@@ -212,6 +212,26 @@ classdef StudioDiagramLastTest < matlab.unittest.TestCase
             testCase.verifyNumElements(r.Branches, 4);
         end
 
+        % ---- a Start from a branch point that fails ----
+
+        function aFailedSwitchOfAClickIsOneShortSentence(testCase)
+            st = testCase.open(StudioDiagramLastTest.Flat);
+            testCase.press(st);
+            r = st.Runner;
+            [b, k] = testCase.special(r, "BP");
+            r.pickSpecial(b, k);
+            start = testCase.one(st, "pc-run-start");
+            start.ButtonPushedFcn(start, struct());
+            testCase.assertTrue(r.waitRun(90));
+            testCase.verifySubstring(st.Status, "The run failed: the point was not located " ...
+                + "well enough (hold the pointer on this line for more).");
+            testCase.verifyFalse(contains(st.Status, "switching needs"), st.Status);
+            line = findall(st.Figure, "Tag", "pc-status");
+            testCase.verifySubstring(string(line.Tooltip), ...
+                "bad problem: the BP is not refined; switching needs the refined point");
+            testCase.verifySubstring(string(line.Tooltip), st.Status);
+        end
+
     end
 
     methods
