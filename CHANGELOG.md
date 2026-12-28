@@ -46,7 +46,7 @@
 - MATLAB shows a `Model`, `Point`, `Branch` or `Trajectory` in a few lines with its names, values, special points and stop reason instead of a list of properties. A branch keeps the names of its variables after its model is deleted.
 - An unknown option of `phasecont.continuation` raises `phasecont:model:badOption` instead of MATLAB's own error, and `continuation(m, eq, "b")` says to write `Free="b"`.
 - `pc-cli`, the language server, the C interface and saved sessions report version 1.1.1.
-- Speed: branches of limit cycles, curves of their bifurcations and curves of homoclinic orbits are computed faster, with the same numbers. Curves of fold, period-doubling and torus points of cycles also keep the solvers of their coefficients from point to point.
+- Speed: branches of limit cycles, curves of their bifurcations and curves of homoclinic orbits are computed faster, with the same numbers. Curves of fold, period-doubling and torus points of cycles also keep the solvers of their coefficients from point to point. Branches of periodic orbits of delay equations are computed faster too.
 
 Results that can differ from 1.1.0, and why the new ones are right:
 

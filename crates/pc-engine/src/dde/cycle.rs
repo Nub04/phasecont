@@ -492,19 +492,22 @@ impl<'a> DdeCycleProblem<'a> {
                         locate(mesh, sp)
                     };
                     basis.values(zeta, &mut lv);
-                    basis.derivatives(zeta, &mut dv);
                     let base = jp_k * mm * n;
-                    let mut y = 0.0;
-                    let mut dy = 0.0;
-                    for l in 0..=mm {
-                        let v = x[base + l * n + states[k]];
-                        y += lv[l] * v;
-                        dy += dv[l] * v;
+                    let lagged = |weights: &[f64]| {
+                        let mut sum = 0.0;
+                        for (l, w) in weights.iter().enumerate() {
+                            sum += w * x[base + l * n + states[k]];
+                        }
+                        sum
+                    };
+                    full[n_user + k] = lagged(&lv);
+                    // Only the Jacobian reads the slope of the lag value and where it came from.
+                    if jac.is_some() {
+                        basis.derivatives(zeta, &mut dv);
+                        lag_j[k] = jp_k;
+                        lag_l[k].copy_from_slice(&lv);
+                        lag_du[k] = scale(jp_k) * lagged(&dv);
                     }
-                    lag_j[k] = jp_k;
-                    lag_l[k].copy_from_slice(&lv);
-                    lag_du[k] = scale(jp_k) * dy;
-                    full[n_user + k] = y;
                 }
                 m.eval.eval(&EntryKind::F, &u, &full, &[], &mut f)?;
                 let r0 = (j * mm + i) * n;
