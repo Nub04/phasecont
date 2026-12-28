@@ -10,6 +10,7 @@ use super::continuation::{Scaled, unscale_point};
 use super::interpolate;
 use super::problem::{CycleProblem, FAR, PLANAR_TOL, far_side};
 use crate::branch::{Branch, Extras, Options, Point, SpecialPoint};
+use crate::locate::on_step;
 use crate::palc::{Corrected, correct, tangent_or_kernel};
 use crate::problem::Problem;
 use crate::tests_fn;
@@ -120,8 +121,7 @@ fn zero_of_log_d(
         if !(at > lo && at < hi) {
             at = 0.5 * (lo + hi);
         }
-        let guess = xa.iter().zip(&v).map(|(x, d)| x + at * d).collect();
-        let Corrected::Done { x, iters } = correct(p, &xa, &v, at, guess, opts, cancel) else {
+        let Some((x, iters)) = correct_across(p, &xa, &v, (at, h), opts, cancel) else {
             break;
         };
         let g = log_d(p, &x)?;
@@ -168,6 +168,24 @@ fn zero_of_log_d(
     };
     unscale_point(&mut point, k, s);
     Some(point)
+}
+
+/// The solution on the hyperplane `v^T (x - xa) = at` that the corrector finds from the point
+/// at `at` on the chord from `xa`, of length `h` with the unit direction `v`. A solution
+/// farther across the chord than it is long is another part of the curve (SPEC section 5).
+fn correct_across(
+    p: &mut dyn Problem,
+    xa: &[f64],
+    v: &[f64],
+    (at, h): (f64, f64),
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Option<(Vec<f64>, usize)> {
+    let guess = xa.iter().zip(v).map(|(x, d)| x + at * d).collect();
+    let Corrected::Done { x, iters } = correct(p, xa, v, at, guess, opts, cancel) else {
+        return None;
+    };
+    on_step(&x, xa, v, h, opts.tol_x).then_some((x, iters))
 }
 
 /// Takes the normal form coefficient from each LPC point of `branch`, a planar model without
@@ -311,5 +329,49 @@ pub(super) fn vertical_fold_warnings(branch: &mut Branch, tol_x: f64) {
                 fold.point.alpha
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::EngineError;
+
+    /// The line x0 = `at`, in the two unknowns (x0, x1).
+    struct Line {
+        at: f64,
+    }
+    impl Problem for Line {
+        fn dim(&self) -> usize {
+            2
+        }
+        fn residual(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            out[0] = x[0] - self.at;
+            Ok(())
+        }
+        fn jacobian(&mut self, _x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            out.copy_from_slice(&[1.0, 0.0]);
+            Ok(())
+        }
+    }
+
+    // A chord along x1 of length 1 from the origin. A curve beside it is on the step, and one
+    // farther across than the chord is long is another part that the hyperplane also meets.
+    #[test]
+    fn a_solution_far_across_the_chord_is_not_on_the_step() {
+        let (opts, go) = (Options::default(), AtomicBool::new(false));
+        let found = |at| {
+            correct_across(
+                &mut Line { at },
+                &[0.0, 0.0],
+                &[0.0, 1.0],
+                (0.5, 1.0),
+                &opts,
+                &go,
+            )
+            .map(|(x, _)| x)
+        };
+        assert_eq!(found(0.25), Some(vec![0.25, 0.5]));
+        assert_eq!(found(100.0), None);
     }
 }
