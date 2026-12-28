@@ -362,6 +362,10 @@ classdef RunPanel < handle
         StallRatio = 0.5
         % The first step of a run without H0 (phasecont.continuation).
         FirstStep = 0.01
+        % A branch runs off to a finite value of the parameter when its slope
+        % da/ds falls faster than 1/s^PoleExponent, with s the distance of the
+        % state from the start: 1/k gives 2, a^3 gives 2/3 and exp(a) gives 1.
+        PoleExponent = 1.1
     end
 
     methods
@@ -4063,18 +4067,35 @@ classdef RunPanel < handle
                 value = compose("%.6g", obj.oneValue(br, call));
                 return
             end
-            % The parameter goes one way over the last half, and the state
-            % grows until it is outside the window.
+            % The parameter goes one way over the last half and nears a value,
+            % while the state grows until it is outside the window.
             a = br.Alpha;
             half = ceil(n / 2);
             k = min(10, n - 1);
             size_ = vecnorm(br.U([half, n - k, n], :), 2, 2);
             if turnsBack(a(half:n)) == 0 && size_(3) > size_(2) && size_(2) > size_(1) ...
                     && obj.outsideWindow(br.U(n, :)) && obj.stalledAtEnd(br, a) ...
-                    && ~obj.closedLoop(br)
+                    && obj.nearsAValue(br) && ~obj.closedLoop(br)
                 kind = "runs";
                 value = compose("%.3g", a(n));
             end
+        end
+
+        function tf = nearsAValue(obj, br)
+            % Whether the parameter of BR, whose state grows, tends to a finite
+            % value: its slope da/ds over the state, taken halfway and at the end,
+            % falls faster than 1/s^PoleExponent, so that its integral over all s
+            % is finite. A branch that reaches every value of the parameter if
+            % followed for long enough, such as u = a^3, has a smaller exponent.
+            % s is the distance of the state from the start of the branch.
+            n = size(br.Alpha, 1);
+            half = ceil(n / 2);
+            k = min(10, n - half);
+            at = [half, half + k; n - k, n];
+            slope = abs(br.Alpha(at(:, 2)) - br.Alpha(at(:, 1))) ...
+                ./ vecnorm(br.U(at(:, 2), :) - br.U(at(:, 1), :), 2, 2);
+            s = vecnorm((br.U(at(:, 1), :) + br.U(at(:, 2), :)) / 2 - br.U(1, :), 2, 2);
+            tf = s(2) > s(1) && log(slope(1) / slope(2)) > obj.PoleExponent * log(s(2) / s(1));
         end
 
         function tf = outsideWindow(obj, u)

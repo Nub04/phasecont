@@ -406,6 +406,23 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
             testCase.verifyLessThan(long, 1.1 * 2 * pi);
         end
 
+        function aBranchThatOnlyGrowsIsNotSaidToRunOff(testCase)
+            % x = a^3 goes to infinity only as a does: more Steps reach the
+            % end of the range, and the whole branch stays in the y limits.
+            for f = ["a^3-x", "a^3+100-x"; "1", "101"; "-1 1", "90 120"]
+                st = testCase.open("par a=1" + newline + "x'=" + f(1) + newline ...
+                    + "y'=-y" + newline + "init x=" + f(2) + ",y=0" + newline + "done" + newline);
+                st.Plane.setWindow([str2double(split(f(3))).' -1 1]);
+                testCase.range(st, 0, 10);
+                testCase.press(st);
+                testCase.verifyFalse(contains(st.Status, "runs off"), st.Status);
+                testCase.verifySubstring(st.Status, "raise Steps");
+                ax = testCase.axesOf(st);
+                top = max(cellfun(@(b) max(b.U(:, 1)), st.Runner.Branches));
+                testCase.verifyGreaterThan(ax.YLim(2), 0.9 * top);
+            end
+        end
+
         function aLoopFollowedBothWaysIsDrawnOnce(testCase)
             st = testCase.open(testCase.Circle);
             st.Plane.setWindow([-2 2 -1 1]);
