@@ -1921,3 +1921,45 @@ fn chained_ifs_of_a_recursive_model_compile_to_linear_code() {
     let (short, long) = (ladder_code(7), ladder_code(14));
     assert!(long < 3 * short, "{short} bytes at 7 levels, {long} at 14");
 }
+
+/// A model keeps each directional kind that it has compiled and finds it again by its slots,
+/// among kinds that differ in one slot, in the order of the slots or in their number.
+#[test]
+fn a_model_finds_each_directional_entry_again() {
+    let src = "par a=1.5\ninit x=0, y=0\nx'=a*x*y+sin(y)\ny'=x*x-a*y\ndone\n";
+    let mut ir = build_model(src);
+    let (n, n_p) = (ir.n(), ir.n_p());
+    let mut kinds = Vec::new();
+    for first in [Slot::U, Slot::P, Slot::Full] {
+        kinds.push(EntryKind::Dir(vec![first]));
+        for second in [Slot::U, Slot::P, Slot::Full] {
+            kinds.push(EntryKind::Dir(vec![first, second]));
+        }
+    }
+    let es: Vec<Entry> = kinds.iter().map(|k| ir.entry(k).expect("entry")).collect();
+    let mut model = crate::CompiledModel::new(build_model(src));
+    let first: Vec<crate::EntryFn> = kinds
+        .iter()
+        .map(|k| model.entry(k).expect("compile"))
+        .collect();
+    for (i, a) in first.iter().enumerate() {
+        for b in &first[i + 1..] {
+            assert_ne!(a, b);
+        }
+    }
+    let (x, p) = ([0.3, -1.2], [1.5, 0.0]);
+    // Last to first, so that the order of the search is not the order of the requests.
+    for ((kind, e), f) in kinds.iter().zip(&es).zip(&first).rev() {
+        assert_eq!(model.entry(kind).expect("kept"), *f, "{kind:?}");
+        let EntryKind::Dir(slots) = kind else {
+            unreachable!("only directional kinds were listed");
+        };
+        let len: usize = slots.iter().map(|s| s.len(n, n_p)).sum();
+        let v: Vec<f64> = (0..len).map(|i| 0.25 * i as f64 - 1.0).collect();
+        let mut want = vec![f64::NAN; n];
+        eval_entry(&ir.dag, e, &x, &p, &v, &mut want);
+        let mut got = vec![f64::NAN; n];
+        model.call(kind, &x, &p, &v, &mut got).expect("call");
+        assert_eq!(bits_list(&got), bits_list(&want), "{kind:?}");
+    }
+}
