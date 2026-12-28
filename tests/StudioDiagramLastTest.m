@@ -254,9 +254,39 @@ classdef StudioDiagramLastTest < matlab.unittest.TestCase
             testCase.verifyLessThan(max(diff([angle; angle(1) + 2 * pi])), 0.2);
         end
 
+        % ---- a way back from the far end ----
+
+        function aWayBackFromTheFarEndDrawsTheSwitchedHalfOnce(testCase)
+            % The pitchfork with states around 1e6: the run back from the far
+            % end of the upper half follows that half again, through the
+            % branch point to the lower one.
+            st = testCase.open("par r=-1" + newline + "x'=r*x-x^3*1e-12" + newline ...
+                + "init x=3e5" + newline + "@ xlo=-2e6,xhi=2e6" + newline + "done" + newline);
+            testCase.range(st, -2, 1);
+            testCase.press(st);
+            for side = [1 -1]
+                testCase.verifyEqual(testCase.drawnAt(st, 0.5, side * sqrt(0.5) * 1e6), 1, ...
+                    "lines through x = " + side * sqrt(0.5) + "e6 at r = 0.5");
+            end
+        end
+
     end
 
     methods
+        function n = drawnAt(~, st, x, y)
+            % How many lines of the diagram go through (X, Y): within a fifth
+            % of Y at the parameter value X, as a few long chords are.
+            lines = findobj(st.Figure, "-regexp", "Tag", "^pc-diagram-(stable|unstable)$");
+            n = 0;
+            for h = lines.'
+                a = h.XData(:);
+                v = h.YData(:);
+                i = find((a(1:end-1) - x) .* (a(2:end) - x) <= 0 & a(2:end) ~= a(1:end-1));
+                w = v(i) + (x - a(i)) ./ (a(i+1) - a(i)) .* (v(i+1) - v(i));
+                n = n + any(abs(w - y) <= 0.2 * abs(y));
+            end
+        end
+
         function [b, j] = special(testCase, r, label)
             for b = 1:numel(r.Branches)
                 j = find(string({r.Branches{b}.Specials.Label}) == label, 1);

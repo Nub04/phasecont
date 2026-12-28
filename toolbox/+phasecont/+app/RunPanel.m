@@ -5921,6 +5921,19 @@ classdef RunPanel < handle
                     drawnSp = sp(at);
                 end
             end
+            % The way back from near the far end of a new branch follows that
+            % branch again down to its branch point. Those rows are drawn
+            % already: a second set of lines over them would fill the gaps of
+            % the dashes, and its points would be marked twice.
+            [from, other] = obj.retraced(br);
+            if from > 1
+                rows = rows(rows >= from);
+                index = reshape([sp.Index], [], 1);
+                at = at(index(at) >= from);
+                % The lines count their rows from FROM on.
+                drawnSp = struct("Label", {sp(at).Label}, "Index", ...
+                    num2cell(reshape([sp(at).Index], 1, []) - from + 1));
+            end
             if ~twin
                 stabilityRuns(ax, x(rows), hi(rows), stable(rows), color, drawnSp, ...
                     px(at), py(at), unknown);
@@ -5932,6 +5945,11 @@ classdef RunPanel < handle
             ry = max([hi; lo(~isnan(lo))]) - min([hi; lo(~isnan(lo))]);
             % A point that a closed loop passes again has one ring.
             once = obj.firstVisits(br) == (1:numel(sp)).';
+            if from > 1
+                for j = find(once & reshape([sp.Index], [], 1) < from - 1).'
+                    once(j) = ~obj.hasPoint(other, sp(j));
+                end
+            end
             obj.drawSpecials(sp(once), px(once), py(once), rx, ry);
             if ~isempty(obj.Marks)
                 obj.drawMarks(k, br, color);
@@ -5951,6 +5969,84 @@ classdef RunPanel < handle
                 end
                 obj.Drawn(end+1) = struct("Index", k, "X", x, "Y", oh, ...
                     "Lo", nan(size(oh)), "SX", none, "SY", none, "SK", none);
+            end
+        end
+
+        function [row, other] = retraced(obj, br)
+            % ROW is the row of the equilibrium branch BR down to which it
+            % follows again the rows of the earlier drawn branch OTHER, or 1
+            % when it does not. OTHER starts at a branch point, and BR starts
+            % at a row in the far half of OTHER and goes back to that point.
+            row = 1;
+            other = [];
+            if br.Type ~= "EP" || size(br.U, 1) < 3
+                return
+            end
+            for k = reshape(unique([obj.Drawn.Index]), 1, [])
+                drawn = obj.Branches{k};
+                if drawn.Type ~= "EP" || ~isequal(drawn.FreeIndex, br.FreeIndex) ...
+                        || ~isequal(drawn.P([1:drawn.FreeIndex-1, drawn.FreeIndex+1:end]), ...
+                        br.P([1:br.FreeIndex-1, br.FreeIndex+1:end]))
+                    continue
+                end
+                % A run that starts at a row of a branch has that row first.
+                [found, i] = ismember(br.U(1, :), drawn.U, "rows");
+                if ~found || i <= size(drawn.U, 1) / 2 || drawn.Alpha(i, 1) ~= br.Alpha(1, 1) ...
+                        || ~obj.startsAtPoint(drawn)
+                    continue
+                end
+                X = [br.U, br.Alpha(:, 1)];
+                Z = [drawn.U(1:i, :), drawn.Alpha(1:i, 1)];
+                long = max(Z, [], 1) - min(Z, [], 1);
+                long(~(long > 0)) = 1;
+                X = X ./ long;
+                Z = Z ./ long;
+                [far, last] = min(vecnorm(X - Z(1, :), 2, 2));
+                near = diff(X(max(last - 1, 1):min(last + 1, size(X, 1)), :), 1, 1);
+                if last < 2 || far > max(vecnorm(near, 2, 2))
+                    continue
+                end
+                along = diff(Z, 1, 1);
+                chord = vecnorm(along, 2, 2);
+                on = true;
+                for j = max(2, round(last * [1 2 3] / 4))
+                    t = min(max(sum((X(j, :) - Z(1:end-1, :)) .* along, 2) ...
+                        ./ max(chord.^2, realmin), 0), 1);
+                    off = vecnorm(X(j, :) - Z(1:end-1, :) - t .* along, 2, 2);
+                    % A chord misses its curve by less than its length.
+                    on = on && any(off <= chord);
+                end
+                if on
+                    row = last;
+                    other = drawn;
+                    return
+                end
+            end
+        end
+
+        function tf = startsAtPoint(obj, br)
+            % Whether BR starts at a branch point of a drawn branch.
+            tf = false;
+            point = struct("Label", "BP", "U", br.U(1, :).', "P", br.P);
+            point.P(br.FreeIndex) = br.Alpha(1, 1);
+            for k = reshape(unique([obj.Drawn.Index]), 1, [])
+                tf = tf || obj.hasPoint(obj.Branches{k}, point);
+            end
+        end
+
+        function tf = hasPoint(obj, br, point)
+            % Whether BR has a special point with the label of POINT at its
+            % place, within SameBranch.
+            tf = false;
+            sp = br.Specials;
+            for j = 1:numel(sp)
+                if sp(j).Label == point.Label ...
+                        && abs(sp(j).P(br.FreeIndex) - point.P(br.FreeIndex)) ...
+                        <= obj.SameBranch * max(1, abs(point.P(br.FreeIndex))) ...
+                        && obj.sameState(sp(j).U(:), point.U(:))
+                    tf = true;
+                    return
+                end
             end
         end
 
