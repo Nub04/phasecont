@@ -626,6 +626,19 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             testCase.verifyEqual(st.Status, "nothing.ode is empty.");
         end
 
+        function anEmptyFileReplacesTheProblemsOfTheLast(testCase)
+            st = testCase.open(testCase.OneRun);
+            broken = fullfile(testCase.Temp, "broken.ode");
+            writelines(["u'=-u+"; "done"], broken);
+            st.openAsked(broken);
+            list = findobj(st.Panels.Model, "Type", "uilistbox");
+            testCase.assertNotEmpty(list.Items);
+            empty = fullfile(testCase.Temp, "empty.ode");
+            fclose(fopen(empty, "w"));
+            testCase.verifyFalse(st.openAsked(empty));
+            testCase.verifyEqual(string(list.Items), "empty.ode is empty.");
+        end
+
         function aFileThatCannotBeReadIsNamed(testCase)
             st = testCase.open(testCase.OneRun);
             file = fullfile(testCase.Temp, "bad.xml");

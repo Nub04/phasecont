@@ -1565,6 +1565,11 @@ classdef ModelEditor < handle
                 % Nothing is replaced, so nothing is asked.
                 [~, name, ext] = fileparts(string(file));
                 said = name + ext + " is empty.";
+                % The list holds what is wrong with this file, not the
+                % problems of the file before.
+                app.Diagnostics = struct("Line", NaN, "Column", NaN, ...
+                    "Message", char(said), "Id", "phasecont:app:empty");
+                app.showDiagnostics();
                 app.report(struct("message", char(said)));
                 if ~isempty(app.Studio) && isvalid(app.Studio)
                     app.Studio.setStatus(said);
