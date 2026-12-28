@@ -545,6 +545,17 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             testCase.verifyFalse(phasecont.app.Studio.pressedByEnter([]));
         end
 
+        function onlyABoxWithTypedTextIsLeftForAKey(testCase)
+            st = testCase.open(testCase.OneRun);
+            for tag = ["pc-editor-par" "pc-t-start" "pc-slider-value-1" "pc-editor-params" "pc-auto-table"]
+                testCase.verifyTrue(phasecont.app.Studio.holdsTypedText(testCase.one(st, tag)), tag);
+            end
+            for tag = ["pc-btn-arrows" "pc-btn-clear" "pc-theme" "pc-slider-target-1" "pc-slider-1"]
+                testCase.verifyFalse(phasecont.app.Studio.holdsTypedText(testCase.one(st, tag)), tag);
+            end
+            testCase.verifyFalse(phasecont.app.Studio.holdsTypedText([]));
+        end
+
     end
 
     methods
