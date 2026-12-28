@@ -6097,15 +6097,17 @@ classdef PhasePlane < handle
             place(ui.ModeDrop, 5, 2);
             % One row for each range (from, to), so the z axis list and
             % the z range fit above the slice table, which stays in row 13.
+            % A range row spans both columns, its label as wide as its words,
+            % so that the boxes hold a number such as -0.0001235.
             ranges = {"x", 6, "XLo", "XHi", "pc-x-range"; ...
                 "y", 7, "YLo", "YHi", "pc-y-range"};
             for k = 1:2
-                row = uigridlayout(left, [1 3]);
-                row.ColumnWidth = {"1x", 14, "1x"};
+                row = uigridlayout(left, [1 4]);
+                row.ColumnWidth = {"fit", "1x", 14, "1x"};
                 row.Padding = [0 0 0 0];
                 row.ColumnSpacing = 1;
-                place(row, ranges{k, 2}, 2);
-                place(uilabel(left, Text = ranges{k, 1} + " from"), ranges{k, 2}, 1);
+                place(row, ranges{k, 2}, [1 2]);
+                uilabel(row, Text = ranges{k, 1} + " from");
                 ui.(ranges{k, 3}) = uieditfield(row, "numeric", ...
                     ValueChangedFcn = @(~, ~) app.onWindowChanged());
                 uilabel(row, Text = "to", HorizontalAlignment = "center");
@@ -6117,12 +6119,12 @@ classdef PhasePlane < handle
             ui.ZLab = uilabel(left, Text = "z axis");
             place(ui.ZLab, 8, 1);
             place(ui.ZDrop, 8, 2);
-            zrow = uigridlayout(left, [1 3]);
-            zrow.ColumnWidth = {"1x", 14, "1x"};
+            zrow = uigridlayout(left, [1 4]);
+            zrow.ColumnWidth = {"fit", "1x", 14, "1x"};
             zrow.Padding = [0 0 0 0];
             zrow.ColumnSpacing = 1;
-            place(zrow, 9, 2);
-            place(uilabel(left, Text = "z from"), 9, 1);
+            place(zrow, 9, [1 2]);
+            uilabel(zrow, Text = "z from");
             ui.ZLo = uieditfield(zrow, "numeric", Tag = "pc-z-from", ...
                 ValueChangedFcn = @(~, ~) app.onZWindowChanged());
             uilabel(zrow, Text = "to", HorizontalAlignment = "center");

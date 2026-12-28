@@ -186,6 +186,38 @@ classdef StudioHandLastPlaneTest < matlab.unittest.TestCase
             testCase.verifySubstring(testCase.noSeed(st), "A cobweb has no Points list");
         end
 
+        % ---- the range boxes ----
+
+        function theRangeBoxesHoldALongNumber(testCase)
+            [st, p] = testCase.open(testCase.Turns);
+            st.Figure.Position = [50 50 1100 700];
+            st.applyLayout();
+            more = testCase.one(st, "pc-more");
+            more.Value = true;
+            more.ValueChangedFcn(more, struct());
+            p.setWindow([-0.0001235 0.0001235 -0.0001235 0.0001235]);
+            % The boxes of the orbit panel have tags, those of the ranges none.
+            fields = findobj(st.Figure, "Type", "uinumericeditfield", "Value", -0.0001235, "Tag", "");
+            testCase.assertNumElements(fields, 2);
+            testCase.waitForLayout(fields(1).Parent);
+            for k = 1:2
+                row = getpixelposition(fields(k).Parent, true);
+                place = getpixelposition(fields(k), true);
+                % -0.0001235 was cut in a box of 58 pixels.
+                testCase.verifyGreaterThanOrEqual(place(3), 75);
+                testCase.verifyLessThanOrEqual(place(1) + place(3), row(1) + row(3) + 1);
+            end
+            % The label of a row stands in the row, in front of its boxes.
+            for k = 1:2
+                words = findobj(fields(k).Parent, "Type", "uilabel");
+                label = words(arrayfun(@(h) endsWith(string(h.Text), " from"), words));
+                testCase.assertNumElements(label, 1);
+                place = getpixelposition(fields(k), true);
+                left = getpixelposition(label, true);
+                testCase.verifyLessThanOrEqual(left(1) + left(3), place(1) + 1);
+            end
+        end
+
         % ---- an empty model file ----
 
         function anEmptyFileSaysOnceWhatIsWrongAndWhatToDo(testCase)

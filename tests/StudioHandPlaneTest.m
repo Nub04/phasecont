@@ -305,11 +305,24 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             % The field in the row of a label "x from" that holds the value.
             field = gobjects(0, 1);
             for label = reshape(findobj(st.Figure, "Type", "uilabel", "Text", "x from"), 1, [])
-                row = findobj(label.Parent.Children, "flat", "Type", "uigridlayout");
-                row = row(arrayfun(@(g) isequal(g.Layout.Row, label.Layout.Row), row));
-                field = [field; findobj(row, "Type", "uinumericeditfield", "Value", -0.047423)]; %#ok<AGROW>
+                field = [field; findobj(label.Parent, "Type", "uinumericeditfield", "Value", -0.047423, "Tag", "")]; %#ok<AGROW>
             end
             testCase.assertNumElements(field, 1);
+            % A hidden window lays out in steps, some seconds after the
+            % call. A row reports 100 pixels, its width when it was made,
+            % until the first one. Wait until it has then stood still for
+            % 2 s.
+            t = tic;
+            last = [];
+            same = 0;
+            while same < 8 && toc(t) < 90
+                pause(0.25);
+                drawnow;
+                row = getpixelposition(field.Parent, true);
+                same = (same + 1) * (row(3) ~= 100 && isequal(row, last));
+                last = row;
+            end
+            testCase.assertEqual(same, 8, "the window did not lay out");
             place = getpixelposition(field, true);
             % -0.04742 was cut in a box of 52.5 pixels.
             testCase.verifyGreaterThanOrEqual(place(3), 57);
