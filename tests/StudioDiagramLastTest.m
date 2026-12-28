@@ -232,6 +232,28 @@ classdef StudioDiagramLastTest < matlab.unittest.TestCase
             testCase.verifySubstring(string(line.Tooltip), st.Status);
         end
 
+        % ---- the loop of a branch from a branch point ----
+
+        function aLoopBackThroughItsBranchPointIsNotSaidToMissASide(testCase)
+            % The circle r^2 + x^2 = 1 crosses the line x = r/2. The branch
+            % from a crossing goes once round and then leaves along the line.
+            st = testCase.open("par r=-1.5" + newline + "x'=(x-r/2)*(x^2+r^2-1)" ...
+                + newline + "init x=-0.75" + newline + "done" + newline);
+            testCase.range(st, -2, 2);
+            testCase.press(st);
+            testCase.verifySubstring(st.Status, "branch point");
+            testCase.verifyFalse(contains(st.Status, "may be missing"), st.Status);
+            % The whole circle is drawn.
+            angle = zeros(0, 1);
+            for k = 1:numel(st.Runner.Branches)
+                br = st.Runner.Branches{k};
+                on = abs(br.U(:, 1).^2 + br.Alpha(:, 1).^2 - 1) < 1e-6;
+                angle = [angle; atan2(br.U(on, 1), br.Alpha(on, 1))]; %#ok<AGROW>
+            end
+            angle = sort(angle);
+            testCase.verifyLessThan(max(diff([angle; angle(1) + 2 * pi])), 0.2);
+        end
+
     end
 
     methods

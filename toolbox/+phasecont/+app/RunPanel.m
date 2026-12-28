@@ -2694,6 +2694,30 @@ classdef RunPanel < handle
             end
         end
 
+        function tf = comesBack(~, br)
+            % Whether the switched branch BR, which starts at its branch
+            % point, passes that point once more, running the same way, after
+            % its parameter turned back twice or more. It has then drawn what
+            % lies before the point, which a run back would follow, even when
+            % it leaves along the other branch from there.
+            tf = false;
+            if br.Type ~= "EP" || size(br.U, 1) < 4
+                return
+            end
+            X = [br.U, br.Alpha(:, 1)];
+            long = max(X, [], 1) - min(X, [], 1);
+            long(~(long > 0)) = 1;
+            far = vecnorm((X - X(1, :)) ./ long, 2, 2);
+            step = [0; vecnorm(diff(X) ./ long, 2, 2)];
+            % The rows that are within one step of the start.
+            for i = reshape(find(far(3:end) <= step(3:end)), 1, []) + 2
+                if turnsBack(br.Alpha(1:i, 1)) >= 2 && sameWay(br, 1, i)
+                    tf = true;
+                    return
+                end
+            end
+        end
+
         function tf = backAgain(obj, call)
             % Start the run back with CALL; TF is false when it cannot start.
             obj.Busy = false;
@@ -4021,9 +4045,11 @@ classdef RunPanel < handle
             if kind == "back" && state ~= "cancelled" && ~obj.Pressing.Stopped && obj.repeats(br)
                 other = obj.Pressing.Other;
                 obj.Pressing.Other = cell(1, 0);
-                % The switched half can be the whole of a closed loop. No side
-                % is missing then, and another try would lie on it as well.
-                whole = obj.closedLoop(obj.Branches{end});
+                % The switched half can be the whole of a closed loop, or go
+                % once round one and come to the branch point from the other
+                % side. No side is missing then, and another try would lie on
+                % it as well.
+                whole = obj.closedLoop(obj.Branches{end}) || obj.comesBack(obj.Branches{end});
                 if ~whole && ~isempty(other) && obj.backAgain(other)
                     return
                 end
