@@ -6,7 +6,7 @@
 //! `out[i + n*j] = df_i/du_j`, `JacP` gives n*n_p values in the same layout, and
 //! `Dir(slots)` gives n values of `D^k f[(dirs)]` with `k = slots.len()`.
 
-use crate::dag::{Checkpoint, NoDerivative, NodeId, Op};
+use crate::dag::{Checkpoint, Fn1, Fn2, NoDerivative, NodeId, Op};
 use crate::diff::{Wrt, d};
 use crate::error::{IrError, IrErrorKind};
 use crate::lower::IrModel;
@@ -203,18 +203,39 @@ impl IrModel {
         Reads { words, bits }
     }
 
+    /// Whether the DAG holds a node whose rule, or the rule of whose derivative, asks for the
+    /// derivative of a child that [`d`] does not walk (a step function, the order of a Bessel
+    /// or polygamma function). Such a rule makes a NaN node unless an earlier request left
+    /// the derivative of that child in the memo, so leaving a pair out could move the ids of
+    /// the nodes built after it.
+    fn may_skip_a_child(&self) -> bool {
+        (0..self.dag.len() as u32).any(|i| {
+            matches!(
+                *self.dag.op(NodeId(i)),
+                Op::Call1(
+                    Fn1::Floor | Fn1::Ceil | Fn1::Heav | Fn1::Sign | Fn1::Abs | Fn1::Lgamma,
+                    _
+                ) | Op::Call2(
+                    Fn2::BesselJ | Fn2::BesselY | Fn2::BesselI | Fn2::BesselIs | Fn2::Polygamma,
+                    ..
+                )
+            )
+        })
+    }
+
     /// `n` rows by `cols` columns, column major: `out[i + n*j] = df_i/dw_j`.
     ///
     /// Above [`SPARSE_ABOVE`] entries, a variable that the equation does not read gives the
     /// constant 0. Below it, such a pair is differentiated, but once for each row: a rule
     /// reads the variable only to say whether a leaf is that variable, so in a row without
     /// calls every unread variable makes the same requests of the DAG and gets the same node,
-    /// and no node that the first of them had not made.
+    /// and no node that the first of them had not made. A model with a step function is the
+    /// exception: see [`IrModel::may_skip_a_child`].
     fn jacobian(&mut self, cols: usize, wrt_u: bool) -> Vec<NodeId> {
         let n = self.n();
         let mut out = Vec::with_capacity(n * cols);
-        let reads = self.reads(cols, wrt_u);
         let sparse = n.saturating_mul(cols) > SPARSE_ABOVE;
+        let reads = (sparse || !self.may_skip_a_child()).then(|| self.reads(cols, wrt_u));
         // The derivative of each row by a variable that it does not read, once it is built.
         // A row with a call reads every variable, so it has none.
         let mut unread: Vec<Option<NodeId>> = vec![None; n];
@@ -226,7 +247,9 @@ impl IrModel {
             };
             for (i, seen) in unread.iter_mut().enumerate() {
                 let di = match self.f.get(i).copied() {
-                    Some(fi) if reads.get(i, j) => d(&mut self.dag, &mut self.diff_memo, fi, w),
+                    Some(fi) if reads.as_ref().is_none_or(|r| r.get(i, j)) => {
+                        d(&mut self.dag, &mut self.diff_memo, fi, w)
+                    }
                     Some(_) if sparse => self.dag.konst(0.0),
                     Some(fi) => match *seen {
                         Some(id) => id,
@@ -310,6 +333,12 @@ mod jacobian_tests {
             // Calls: those rows read every variable.
             "par a=1, b=2\nf(s)=s*s+a\nx'=f(y)\ny'=-x\nz'=f(f(z))*b\nw'=-w\ndone\n".into(),
             "x'=-x\ny'=-y\ndone\n".into(),
+            // A step function of a term that another pair differentiates: a skipped pair would
+            // leave the NaN that stands for the derivative of its argument to a later request.
+            "x'=z*z+flr(z*z)\ny'=flr(z*z)+y\nz'=z\ndone\n".into(),
+            "x'=z*z+abs(z*z)\ny'=abs(z*z)+y\nz'=z\ndone\n".into(),
+            "x'=sin(z*z)+besselj(z*z,z)\ny'=besselj(z*z,z)+y\nz'=z\ndone\n".into(),
+            "x'=z*z+heav(z*z)+sign(2*w)\ny'=heav(z*z)+y+2*w\nz'=ceil(2*w)\nw'=w\ndone\n".into(),
         ];
         for src in &sources {
             let (mut new, mut old) = (model(src), model(src));
