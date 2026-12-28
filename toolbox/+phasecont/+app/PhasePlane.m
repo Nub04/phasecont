@@ -10436,18 +10436,33 @@ classdef PhasePlane < handle
         end
 
         function onRunInitial(app)
-            % Put the cursor where the first missing value goes.
+            % With a start value missing, the status line says so and the
+            % cursor stands where the first one goes. No dialog is shown
+            % for that: it would take the keyboard from the box.
             missing = find(isnan(app.Slice), 1);
-            if ~isempty(missing) && logical(app.Figure.Visible)
-                f = app.Ui.StartField(arrayfun(@(h) string(h.UserData) ...
-                    == app.Model.Variables(missing), app.Ui.StartField));
-                if isempty(f)
-                    focus(app.Ui.SliceTable);
-                else
-                    focus(f(1));
+            if isempty(missing) || app.modelGone()
+                app.guard(@() app.runInitial());
+                return
+            end
+            try
+                app.runInitial();
+            catch err
+                app.refreshControls();
+                if err.identifier ~= "phasecont:app:missingInitial"
+                    app.report(err);
+                    return
+                end
+                app.setStatus(phasecont.app.RunPanel.plainError(err));
+                if logical(app.Figure.Visible)
+                    f = app.Ui.StartField(arrayfun(@(h) string(h.UserData) ...
+                        == app.Model.Variables(missing), app.Ui.StartField));
+                    if isempty(f)
+                        focus(app.Ui.SliceTable);
+                    else
+                        focus(f(1));
+                    end
                 end
             end
-            app.guard(@() app.runInitial());
         end
 
         function idx = parameterIndex(app, name)
