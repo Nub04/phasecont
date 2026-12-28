@@ -219,6 +219,29 @@ classdef StudioDiagramLeftTest < matlab.unittest.TestCase
             testCase.verifyEqual(max(cellfun(@(b) max(b.U(:, 1)), br)), 2, AbsTol = 1e-3);
         end
 
+        function aWayBackThatTurnsOffRunsAgainFromTheFarEnd(testCase)
+            % x = r + 0.5 leaves x = 0 at r = -0.5. The run back from the
+            % first rows of that branch turns onto x = 0 again.
+            st = testCase.open("par r=0" + newline + "x'=r*x*(x-r-0.5)" + newline ...
+                + "init x=0.3" + newline + "done" + newline);
+            testCase.range(st, -2, 2);
+            testCase.press(st);
+            br = testCase.switched(st);
+            top = cellfun(@(b) max(b.U(b.Alpha > 1.9, 1), [], 1), br, "UniformOutput", false);
+            testCase.verifyTrue(any(abs([top{:}] - 2.5) < 1e-3), st.Status);
+        end
+
+        function aRunBackOntoADrawnBranchIsDroppedAndSaid(testCase)
+            % With states near 1e-6 the run back ends on x = 0, which is drawn.
+            st = testCase.open("par r=-1" + newline + "x'=r*x-x^3*1e12" + newline ...
+                + "init x=3e-7" + newline + "@ xlo=-2e-6,xhi=2e-6" + newline + "done" + newline);
+            testCase.range(st, -2, 1);
+            testCase.press(st);
+            testCase.verifyNumElements(st.Runner.Branches, 3, st.Status);
+            testCase.verifySubstring(st.Status, "The run back from 1 branch point turned onto " ...
+                + "a drawn branch, so one side of the new branch may be missing.");
+        end
+
         function aSwitchWithSmallStatesDrawsOneSideAndWarns(testCase)
             st = testCase.open("par r=-1" + newline + "x'=r*x-x^3*1e18" + newline ...
                 + "init x=3e-10" + newline + "@ xlo=-2e-9,xhi=2e-9" + newline + "done" + newline);

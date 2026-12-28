@@ -1576,12 +1576,14 @@ classdef RunPanel < handle
             obj.Pressing.Note = "";
             obj.Pressing.Reach = [];
             obj.Pressing.Back = [];
+            obj.Pressing.Other = cell(1, 0);
             obj.Pressing.Points = cell(1, 0);
             obj.Pressing.Listed = false;
-            % Followed, Same and Over count equilibria; Switched, Alone and
-            % OverPoints count branch points.
+            % Followed, Same and Over count equilibria; Switched, Alone, Half
+            % and OverPoints count branch points.
             obj.Pressing.Count = struct("Followed", 1, "Same", 0, "Over", 0, ...
                 "Switched", 0, "Alone", 0, "OverPoints", 0, "Again", 0, "Drawn", 0, "Skipped", 0, ...
+                "Half", 0, ...
                 "Unswitched", false);
             obj.Pressing.First = pt;
             obj.Pressing.Point = pt;
@@ -2671,6 +2673,39 @@ classdef RunPanel < handle
             call = obj.pointCall(br, obj.Pressing.Prior, i, [{"Direction", sign(way)}, extra]);
             obj.Pressing.Back = struct("Kind", "back", "Note", obj.Pressing.Note, ...
                 "Point", [], "Call", {call}, "Reach", []);
+            % From the first rows of the switched branch the way back can turn
+            % onto the branch it came from; it then runs once more from one
+            % row before the far end.
+            obj.Pressing.Other = cell(1, 0);
+            if i < n - 1 && br.Alpha(n - 2) ~= br.Alpha(n - 1)
+                obj.Pressing.Other = obj.pointCall(br, obj.Pressing.Prior, n - 1, ...
+                    {"Direction", sign(br.Alpha(n - 2) - br.Alpha(n - 1))});
+            end
+        end
+
+        function tf = repeats(obj, br)
+            % Whether the run back BR lies on branches of this press: a third,
+            % two thirds and nearly all the way along it.
+            tf = isscalar(br) && size(br.Alpha, 1) >= 3;
+            if tf
+                n = size(br.Alpha, 1);
+                for i = max(2, [round(n * [1 2] / 3), n - 1])
+                    tf = tf && obj.onDrawn(br.U(i, :).', br.Alpha(i));
+                end
+            end
+        end
+
+        function tf = backAgain(obj, call)
+            % Start the run back with CALL; TF is false when it cannot start.
+            obj.Busy = false;
+            obj.Studio.setBusy(false);
+            try
+                obj.launch(struct("Kind", "back", "Note", obj.Pressing.Note, ...
+                    "Point", [], "Call", {call}, "Reach", []));
+                tf = true;
+            catch
+                tf = false;
+            end
         end
 
         function call = pointCall(obj, br, call, i, extra)
@@ -3047,6 +3082,11 @@ classdef RunPanel < handle
             if c.Drawn > 0
                 text = text + " The other branch of " + counted(c.Drawn, "branch point", "branch points") ...
                     + " is drawn already.";
+            end
+            if c.Half > 0
+                text = text + " The run back from " ...
+                    + counted(c.Half, "branch point", "branch points") + " turned onto a drawn " ...
+                    + "branch, so one side of the new branch may be missing.";
             end
             if c.Over > 0
                 text = text + sprintf(" At most %d %s are followed in one press, and %s left " ...
@@ -3969,6 +4009,15 @@ classdef RunPanel < handle
                         && obj.runAgain(br, call)
                     return
                 end
+            end
+            if kind == "back" && state ~= "cancelled" && ~obj.Pressing.Stopped && obj.repeats(br)
+                other = obj.Pressing.Other;
+                obj.Pressing.Other = cell(1, 0);
+                if ~isempty(other) && obj.backAgain(other)
+                    return
+                end
+                br = br([]);
+                obj.Pressing.Count.Half = obj.Pressing.Count.Half + 1;
             end
             if again ~= ""
                 obj.Pressing.Count.Again = obj.Pressing.Count.Again + 1;
