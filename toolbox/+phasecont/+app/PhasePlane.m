@@ -7444,11 +7444,7 @@ classdef PhasePlane < handle
             app.fillMapN();
             said = strings(1, 0);
             if app.View == "line"
-                flow = "";
-                if m.Autonomous
-                    flow = " The arrows on the line show the flow.";
-                end
-                said(end+1) = "One variable: no nullclines." + flow + " The Time tab draws the slope field.";
+                said(end+1) = "One variable: no nullclines. The Time tab draws the slope field.";
             elseif app.View == "cobweb"
                 said(end+1) = "Cobweb view: no arrows or nullclines.";
                 app.searchCobweb();
