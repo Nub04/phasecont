@@ -279,7 +279,7 @@ impl Search<'_> {
         );
         // A part whose tests fail has no points: the step then keeps what it had.
         match searched {
-            Ok(()) => {}
+            Ok(_) => {}
             Err(r @ (StopReason::Cancelled | StopReason::Error(EngineError::CallLimit(_)))) => {
                 return Err(r);
             }

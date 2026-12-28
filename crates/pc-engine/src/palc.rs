@@ -1208,7 +1208,12 @@ pub(crate) fn run_branch_with(
                     only,
                 );
                 if guarded && found.is_ok() && !(start_is_special && points.len() == 2) {
-                    match broken_step(p, &points, &specials[kept.1..], h, opts, cancel) {
+                    // A sign change of psi_BP through a pole is no sign of another branch.
+                    let broken = match found {
+                        Ok(true) => Ok(false),
+                        _ => broken_step(p, &points, &specials[kept.1..], h, opts, cancel),
+                    };
+                    match broken {
                         Ok(false) => {}
                         Ok(true) if !last_try => {
                             points.pop();
@@ -1225,8 +1230,7 @@ pub(crate) fn run_branch_with(
                 if let Some(kind) = spectrum
                     && found.is_ok()
                     && !(start_is_special && points.len() == 2)
-                {
-                    found = lost::search_again(
+                    && let Err(r) = lost::search_again(
                         kind,
                         p,
                         (&x, &v, l.s * h),
@@ -1236,7 +1240,9 @@ pub(crate) fn run_branch_with(
                         &mut warnings,
                         &mut specials,
                         kept,
-                    );
+                    )
+                {
+                    found = Err(r);
                 }
                 if doubt {
                     warn_doubt(&mut warnings, &mut doubted, points.len() - 1, opts);
@@ -1291,9 +1297,11 @@ pub(crate) fn run_branch_with(
             );
             if guarded && found.is_ok() && !(start_is_special && points.len() == 2) {
                 let jump = !take_jumps && !last_try && jumped(p, &points, opts);
-                let broken = match jump {
-                    true => Ok(true),
-                    false => broken_step(p, &points, &specials[kept.1..], h, opts, cancel),
+                // A sign change of psi_BP through a pole is no sign of another branch.
+                let broken = match (jump, &found) {
+                    (true, _) => Ok(true),
+                    (false, Ok(true)) => Ok(false),
+                    (false, _) => broken_step(p, &points, &specials[kept.1..], h, opts, cancel),
                 };
                 match broken {
                     Ok(false) => {}
@@ -1323,8 +1331,7 @@ pub(crate) fn run_branch_with(
             if let Some(kind) = spectrum
                 && found.is_ok()
                 && !(start_is_special && points.len() == 2)
-            {
-                found = lost::search_again(
+                && let Err(r) = lost::search_again(
                     kind,
                     p,
                     (&x, &v, h),
@@ -1334,7 +1341,9 @@ pub(crate) fn run_branch_with(
                     &mut warnings,
                     &mut specials,
                     kept,
-                );
+                )
+            {
+                found = Err(r);
             }
             if doubt {
                 warn_doubt(&mut warnings, &mut doubted, points.len() - 1, opts);
