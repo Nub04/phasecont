@@ -2995,7 +2995,7 @@ classdef RunPanel < handle
                         % Short, so that the line still shows it at 1100
                         % pixels.
                         text = text + " " + press.Free + " = " + part(2) + " is a line of " ...
-                            + many + ": it has no end, and its branch points are not followed.";
+                            + many + ": it has no end, and Diagram starts nothing more from it.";
                     else
                         text = text + " " + obj.lineSentence(press.Free, part(2)) + ".";
                     end

@@ -159,9 +159,9 @@ classdef StudioDiagramLeftTest < matlab.unittest.TestCase
                 st = testCase.open(text);
                 testCase.press(st);
                 testCase.verifySubstring(st.Status, "is a line of equilibria");
-                testCase.verifySubstring(st.Status, "its branch points are not followed.");
+                testCase.verifySubstring(st.Status, "Diagram starts nothing more from it.");
                 % The window 1100 pixels wide cuts the line after about 190.
-                testCase.verifyLessThan(strfind(st.Status, "not followed"), 180);
+                testCase.verifyLessThan(strfind(st.Status, "starts nothing"), 180);
                 testCase.verifyFalse(contains(st.Status, "singular matrix"), st.Status);
                 testCase.verifyFalse(contains(st.Status, "A run failed"), st.Status);
             end
