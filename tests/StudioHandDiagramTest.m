@@ -155,7 +155,9 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
                 + "y'=-y+b*x*y" + newline + "init x=1,y=0.5" + newline + "done" + newline);
             testCase.press(st);
             testCase.assertSubstring(st.Status, "A run failed, ");
-            testCase.verifySubstring(st.Status, ". a = 0 is a line of equilibria");
+            testCase.verifySubstring(st.Status, "a fold or a branch point.");
+            % The line of equilibria is said where the window still shows it.
+            testCase.verifyLessThan(strfind(st.Status, ". a = 0 is a line of equilibria"), 180);
         end
 
         function onePressStartsBesideABifurcationValue(testCase)

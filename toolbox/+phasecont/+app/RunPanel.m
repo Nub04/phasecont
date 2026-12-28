@@ -2916,6 +2916,21 @@ classdef RunPanel < handle
             if state == "cancelled" || press.Stopped
                 text = "Cancelled. " + text;
             end
+            % In front: the line is cut where the window ends.
+            for said = unique(away, "stable")
+                part = split(said, " ");
+                if part(1) == "line"
+                    text = text + " " + obj.lineSentence(press.Free, part(2)) + ".";
+                else
+                    n = nnz(away == said);
+                    text = text + " " + counted(n, "branch runs", "branches run") ...
+                        + " off without bound as " + press.Free + " nears " + part(2) ...
+                        + ", so more Steps would not end " + pronoun(n) + ".";
+                end
+            end
+            if ~isempty(away)
+                text = text + " Double click the diagram to see all of it.";
+            end
             if c.Skipped > 0
                 text = text + " " + counted(c.Skipped, one + " was", many + " were") + " not followed.";
             end
@@ -2963,20 +2978,6 @@ classdef RunPanel < handle
             if limit > 0
                 text = text + " " + counted(limit, "branch", "branches") ...
                     + " stopped at the step limit: raise Steps and press Diagram again.";
-            end
-            for said = unique(away, "stable")
-                part = split(said, " ");
-                if part(1) == "line"
-                    text = text + " " + obj.lineSentence(press.Free, part(2)) + ".";
-                else
-                    n = nnz(away == said);
-                    text = text + " " + counted(n, "branch runs", "branches run") ...
-                        + " off without bound as " + press.Free + " nears " + part(2) ...
-                        + ", so more Steps would not end " + pronoun(n) + ".";
-                end
-            end
-            if ~isempty(away)
-                text = text + " Double click the diagram to see all of it.";
             end
             if c.Again > 0
                 text = text + " A run that stayed near its start ran again with a larger Hmax.";
