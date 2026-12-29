@@ -165,7 +165,6 @@ classdef SessionScanTest < matlab.unittest.TestCase
 
         function oldCheck(text, what)
             % The first version of checkJsonText, copied as it was.
-            import phasecont.internal.sessionCodec
             c = char(text);
             first = find(~isspace(c), 1);
             if isempty(first) || c(first) ~= '{'
@@ -181,9 +180,9 @@ classdef SessionScanTest < matlab.unittest.TestCase
             open = (c == '[' | c == '{') & ~inString;
             close = (c == ']' | c == '}') & ~inString;
             depth = cumsum(int32(open) - int32(close));
-            if max(depth) > sessionCodec.MaxDepth
+            if max(depth) > phasecont.internal.sessionCodec.MaxDepth
                 phasecont.internal.displayError("phasecont:session:badFile", "%s is nested deeper than %d levels.", ...
-                    what, sessionCodec.MaxDepth);
+                    what, phasecont.internal.sessionCodec.MaxDepth);
             end
         end
     end

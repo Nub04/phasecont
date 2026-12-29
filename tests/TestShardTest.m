@@ -53,6 +53,17 @@ classdef TestShardTest < matlab.unittest.TestCase
             end
         end
 
+        function everySuiteLoadsWithoutTheToolboxOnThePath(testCase)
+            % MATLAB resolves an import when it loads the class, before the
+            % suite puts the toolbox on the path. A run of the folder leaves
+            % such a suite out with a warning, and nobody sees it.
+            for f = testCase.suites()
+                text = string(fileread(fullfile(testCase.Repo, "tests", f)));
+                testCase.verifyEmpty(regexp(text, ...
+                    "^\s*import\s+phasecont\.", "match", "lineanchors"), f);
+            end
+        end
+
         function everyTestClassEndsWithTest(testCase)
             % The parts are made from the files tests/*Test.m.
             d = dir(fullfile(testCase.Repo, "tests", "**", "*.m"));
