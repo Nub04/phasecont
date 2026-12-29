@@ -93,6 +93,12 @@ fn a_state_in_small_units_leaves_the_multipliers_beside_a_large_one() {
 /// matrix are small, but its product is lost on the way, and the trivial multiplier of the
 /// product is off by up to 1. The values from the intervals keep it, which this run gets
 /// because the unit lifts an entry over 2^26.
+/// The multipliers of the intervals are off by the error of the mesh alone, and where that
+/// lands depends on the last bits of the math library, which move the points of the branch:
+/// on 100 intervals the worst distance from 1 went from 0.006 to 0.040 over 8 runs whose
+/// starts were a few units in the last place and first steps a few parts in 1000 apart. The
+/// run is on 150, where it stayed below 0.006 in 24 such
+/// runs, and the product alone lost the multipliers of 25 points or more.
 #[test]
 fn a_product_that_is_lost_on_the_way_comes_from_the_intervals() {
     let src = "par I=1.3120278739074616\n\
@@ -111,7 +117,7 @@ fn a_product_that_is_lost_on_the_way_comes_from_the_intervals() {
             -7.687_930_815_507_469,
             1.127_298_736_925_834_7,
         ],
-        ntst: 100,
+        ntst: 150,
         ncol: 4,
     });
     let opts = Options {
@@ -134,7 +140,7 @@ fn a_product_that_is_lost_on_the_way_comes_from_the_intervals() {
         let off = |m: &(f64, f64)| (m.0 - 1.0).hypot(m.1);
         let trivial = p.eigenvalues.iter().map(off).fold(f64::INFINITY, f64::min);
         assert!(
-            p.eigenvalues.is_empty() || trivial < 0.02,
+            !p.eigenvalues.is_empty() && trivial < 0.02,
             "point {i}: {:?}",
             p.eigenvalues
         );
