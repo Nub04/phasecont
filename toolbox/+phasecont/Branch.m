@@ -490,7 +490,9 @@ classdef Branch < handle & matlab.mixin.CustomDisplay
                 if ~isempty(c.Rotation)
                     rot(i) = c.Rotation;
                 end
-                border(i) = strjoin(c.Borderline, " ");
+                if ~isempty(c.Borderline)   % border starts as ""
+                    border(i) = strjoin(c.Borderline, " ");
+                end
                 ns(i) = c.NStable;
                 nu(i) = c.NUnstable;
                 nc(i) = c.NCenter;

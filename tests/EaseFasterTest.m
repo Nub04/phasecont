@@ -289,5 +289,19 @@ classdef EaseFasterTest < matlab.unittest.TestCase
             testCase.verifyError(@() phasecont.internal.sessionCodec.decode( ...
                 struct("shape", [1 1], "f64le", "AAAAAAAAAAB="), 2), "phasecont:session:badFile");
         end
+
+        function aSecondClassificationKeepsNothingOfTheFirst(testCase)
+            first = phasecont.internal.classifyJacobian([0 1; -1 0], false, 1e-3);
+            second = phasecont.internal.classifyJacobian([-1 0; 0 -2], false, []);
+            testCase.verifyEqual(first.Jacobian, [0 1; -1 0]);
+            testCase.verifyEqual(first.Tol, 1e-3);
+            testCase.verifyEqual(second.Jacobian, [-1 0; 0 -2]);
+            testCase.verifyEqual(second.Tol, 200*eps);
+            testCase.verifyNotEmpty(first.Borderline);
+            testCase.verifyEqual(second.Borderline, strings(1, 0));
+            testCase.verifyEqual(fieldnames(second), {'Type'; 'Stable'; 'Hyperbolic'; ...
+                'T'; 'D'; 'Disc'; 'Rotation'; 'NStable'; 'NUnstable'; 'NCenter'; ...
+                'Borderline'; 'Tol'; 'Jacobian'});
+        end
     end
 end
