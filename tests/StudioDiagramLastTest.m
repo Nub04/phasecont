@@ -274,6 +274,11 @@ classdef StudioDiagramLastTest < matlab.unittest.TestCase
                 testCase.verifyEqual(testCase.drawnAt(st, 0.5, side * sqrt(0.5) * 1e6), 1, ...
                     "lines through x = " + side * sqrt(0.5) + "e6 at r = 0.5");
             end
+            % The lower half is drawn from the branch point on, with no gap.
+            lines = findobj(st.Figure, "Tag", "pc-diagram-stable");
+            lower = lines(arrayfun(@(h) min(h.YData) < -5e5, lines));
+            testCase.assertNumElements(lower, 1);
+            testCase.verifyLessThan(min(hypot(lower.XData, lower.YData / 1e6)), 1e-6);
         end
 
         % ---- a click right after the diagram is drawn again ----

@@ -5950,7 +5950,15 @@ classdef RunPanel < handle
                     num2cell(reshape([sp(at).Index], 1, []) - from + 1));
             end
             if ~twin
-                stabilityRuns(ax, x(rows), hi(rows), stable(rows), color, drawnSp, ...
+                alpha = x;
+                value = hi;
+                if from > 1
+                    % Row FROM is drawn at the branch point itself, so that
+                    % the lines leave no gap there.
+                    alpha(from) = other.Alpha(1, 1);
+                    value(from) = obj.reduce(br, other.U(1, :));
+                end
+                stabilityRuns(ax, alpha(rows), value(rows), stable(rows), color, drawnSp, ...
                     px(at), py(at), unknown);
             end
             if br.Type == "LC" && way == ""
@@ -6032,7 +6040,8 @@ classdef RunPanel < handle
                     on = on && any(off <= chord);
                 end
                 if on
-                    row = last;
+                    % The row beside the point on the side of the drawn rows.
+                    row = last - (sum((X(last, :) - Z(1, :)) .* along(1, :)) < 0);
                     other = drawn;
                     return
                 end
