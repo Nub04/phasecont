@@ -126,6 +126,44 @@ classdef StudioDiagramLastTest < matlab.unittest.TestCase
             st.Runner.setMore("Hmax = 2e-4, H0 = 2e-4");
         end
 
+        function [st, r, curve] = cancelledRunBesideACurve(testCase)
+            % A diagram with a curve of folds, and a run of equilibria that
+            % was cancelled and has stopped in the engine, but whose last
+            % step of the timer has not come.
+            st = testCase.open(StudioDiagramLastTest.Cusp);
+            st.Plane.setWindow([-2 2 -1 1]);
+            testCase.range(st, -1, 2);
+            testCase.press(st);
+            r = st.Runner;
+            [b, k] = testCase.special(r, "LP");
+            r.pickSpecial(b, k);
+            r.setType("LP");
+            r.setFree("r");
+            r.setFree2("h");
+            r.setSteps(30);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            curve = r.views();
+            curve = curve(end);
+            r.setView("branches");
+            st.Plane.selectPoint(1);
+            r.setType("EP");
+            r.setFree("r");
+            testCase.longRuns(r);
+            r.start();
+            testCase.stopClock();
+            testCase.assertTrue(r.Busy);
+            r.cancel();
+            pause(2);
+        end
+
+        function verifyStepHeld(testCase, st, r)
+            testCase.verifyEqual(getappdata(0, "pcStepped"), true, "no step was made");
+            testCase.verifyTrue(r.Busy, "the run ended inside the draw");
+            testCase.assertTrue(r.waitRun(90));
+            testCase.verifyNotEmpty(findobj(st.Figure, "Tag", "pc-diagram-now"));
+        end
+
         function ticks(testCase, r, n)
             % Steps of the timer until the diagram has more than N branches.
             % The test drives them: a timer of its own would end runs
@@ -316,41 +354,21 @@ classdef StudioDiagramLastTest < matlab.unittest.TestCase
         % ---- a step of the timer that lands in a draw ----
 
         function aTimerStepDuringADrawWaitsForIt(testCase)
-            st = testCase.open(StudioDiagramLastTest.Cusp);
-            st.Plane.setWindow([-2 2 -1 1]);
-            testCase.range(st, -1, 2);
-            testCase.press(st);
-            r = st.Runner;
-            [b, k] = testCase.special(r, "LP");
-            r.pickSpecial(b, k);
-            r.setType("LP");
-            r.setFree("r");
-            r.setFree2("h");
-            r.setSteps(30);
-            r.start();
-            testCase.assertTrue(r.waitRun(90));
-            curve = r.views();
-            curve = curve(end);
-            r.setView("branches");
-            st.Plane.selectPoint(1);
-            r.setType("EP");
-            r.setFree("r");
-            testCase.longRuns(r);
-            r.start();
-            testCase.stopClock();
-            testCase.assertTrue(r.Busy);
-            % The cancelled run has stopped in the engine, and its last step
-            % of the timer has not come.
-            r.cancel();
-            pause(2);
+            [st, r, curve] = testCase.cancelledRunBesideACurve();
             % The step that would end the run comes while the mark of the
             % parameter plane is put under the curves.
             testCase.stepInUistack(r);
             r.setView(curve);
-            testCase.verifyEqual(getappdata(0, "pcStepped"), true, "no step was made");
-            testCase.verifyTrue(r.Busy, "the run ended inside the draw");
-            testCase.assertTrue(r.waitRun(90));
-            testCase.verifyNotEmpty(findobj(st.Figure, "Tag", "pc-diagram-now"));
+            testCase.verifyStepHeld(st, r);
+        end
+
+        function aTimerStepWhileTheMarkAloneIsMovedWaitsForIt(testCase)
+            % A zoom or a drag of the diagram moves the mark by itself.
+            [st, r, curve] = testCase.cancelledRunBesideACurve();
+            r.setView(curve);
+            testCase.stepInUistack(r);
+            r.markNow();
+            testCase.verifyStepHeld(st, r);
         end
     end
 

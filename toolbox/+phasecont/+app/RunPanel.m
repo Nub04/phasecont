@@ -1703,7 +1703,8 @@ classdef RunPanel < handle
                 return
             end
             ax = obj.Ui.Axes;
-            drawn = obj.holdTicks(); %#ok<NASGU>
+            % In a name of its own: the hold ends when the name is used again.
+            held = obj.holdTicks(); %#ok<NASGU>
             delete(findobj(ax, "Tag", "pc-diagram-now"));
             plane = obj.Studio.Plane;
             % While a session opens, this panel is still the one of the old
