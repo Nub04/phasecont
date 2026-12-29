@@ -354,6 +354,12 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
 
         function theOrbitPanelFollowsAParameter(testCase)
             [st, p] = testCase.open(testCase.Damped);
+            % A parameter change makes a quick check again and marks a slow one
+            % out of date. How long the check takes is the machine's, so it counts
+            % as quick here.
+            b = testCase.one(st, "pc-orbit-check");
+            made = functions(b.ButtonPushedFcn).workspace{1};
+            made.obj.FastSeconds = Inf;
             testCase.push(st, "pc-orbit-check");
             box = testCase.one(st, "pc-orbit-result");
             p.setParameter("c", 0.5);
