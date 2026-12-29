@@ -465,6 +465,10 @@ const FINE: f64 = 1e-7;
 /// the default `tol_x`.
 const SMALL_STATE: f64 = 1e-10 / FINE;
 
+/// In the test of the Newton step an unknown up to this part of the largest one is zero. The
+/// linear algebra of a model with mixed equations leaves a few units of rounding there, not one.
+const ROUNDING: f64 = 64.0 * f64::EPSILON;
+
 /// Looks at the points of a curve run for one that misses an equation by more than `COARSE`
 /// of the size of its terms: `tol_x` and `tol_f` are absolute, and can be far too coarse for
 /// equations of small terms (SPEC section 6, "Start tangent in any units"). It keeps the
@@ -606,7 +610,7 @@ impl Watch {
         // A state that is rounding beside the others has no size of its own. Kappa is judged
         // whatever its size, and a parameter against at least 1.
         let largest = self.reach.iter().take(self.states);
-        let floor = f64::EPSILON * largest.fold(1.0_f64, |big, reach| big.max(reach.0));
+        let floor = ROUNDING * largest.fold(1.0_f64, |big, reach| big.max(reach.0));
         let step = self
             .reach
             .iter()
@@ -667,13 +671,11 @@ pub(crate) fn balanced(a: &[f64], unit: &[f64], n: usize) -> Vec<f64> {
 fn sized(unit: &[f64], x: &[f64], big: f64) -> Vec<f64> {
     let units = unit.iter().zip(x);
     units
-        .map(|(&unit, v)| {
-            if v.abs() <= f64::EPSILON * big {
-                1.0
-            } else {
-                unit
-            }
-        })
+        .map(
+            |(&unit, v)| {
+                if v.abs() <= ROUNDING * big { 1.0 } else { unit }
+            },
+        )
         .collect()
 }
 

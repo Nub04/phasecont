@@ -3,8 +3,9 @@
 //! start was refused (SPEC section 6, "Start tangent in any units").
 
 use pc_engine::{
-    Branch, CurveSetup, EngineError, Evaluator, ModelEval, Options, build, continue_hopf_curve,
-    continue_lp_curve, continue_map_ns_curve, continue_map_pd_curve,
+    Branch, CurveSetup, EngineError, Evaluator, ModelEval, Options, StopReason, build,
+    continue_hopf_curve, continue_lp_curve, continue_map_lp_curve, continue_map_ns_curve,
+    continue_map_pd_curve,
 };
 use pc_ode::{MapLoader, SourceMap, load as load_source};
 use std::sync::atomic::AtomicBool;
@@ -391,6 +392,69 @@ fn states_that_are_zero_to_rounding_give_no_warning_about_units() {
         "{:?}",
         br.warnings
     );
+}
+
+/// A parameter or a state that is zero along the whole curve is computed as a few units of
+/// rounding of the others when the equations are mixed. It has no size of its own then, and
+/// gives no warning about units.
+#[test]
+fn unknowns_that_are_zero_along_a_mixed_map_curve_give_no_warning_about_units() {
+    let opts = Options {
+        bounds: (-1.0, 1.0),
+        hmax: 0.05,
+        max_steps: 400,
+        ..Options::default()
+    };
+    let cancel = AtomicBool::new(false);
+    // PD: the curve is a = 0 for every b, with the fixed point in the origin.
+    let src = "par a=0, b=0\n\
+               z1=0+(1.1410008355420118)*y1+(0.47066780233668115)*y2+(-0.44699671225491)*y3+(-0.05061479059628811)*y4\n\
+               z2=0+(-0.06459783404068556)*y1+(0.9179555784564385)*y2+(-0.17427948617679773)*y3+(-0.13196741819695762)*y4\n\
+               z3=0+(-0.305724826041484)*y1+(-0.19760555288239837)*y2+(0.8920070616692205)*y3+(-0.19337693310963594)*y4\n\
+               z4=0+(-0.42724972659006116)*y1+(0.11872104913017384)*y2+(0.4727063601323427)*y3+(1.3888586710589785)*y4\n\
+               g1=-z1+z2\n\
+               g2=a*z1+(-1+b)*z2+z1^3-z1^2*z2\n\
+               g3=0.5*z3\n\
+               g4=-0.3*z4\n\
+               y1(t+1)=0+(0.972)*g1+(-0.423)*g2+(0.379)*g3+(0.048)*g4\n\
+               y2(t+1)=0+(0.166)*g1+(1.033)*g2+(0.214)*g3+(0.134)*g4\n\
+               y3(t+1)=0+(0.402)*g1+(0.034)*g2+(1.229)*g3+(0.189)*g4\n\
+               y4(t+1)=0+(0.148)*g1+(-0.23)*g2+(-0.32)*g3+(0.659)*g4\n\
+               init y1=0\n\
+               done\n";
+    let setup = CurveSetup::new([0, 1], vec![0.0, -0.8], vec![0.0; 4]);
+    let pd = continue_map_pd_curve(&mut *model(src), &setup, &opts, &cancel, &mut |_| {})
+        .unwrap_or_else(|e| panic!("PD: {e}"));
+    // LP: a = 0 for every b, and here the states come out as rounding.
+    let src = "par a=0, b=0\n\
+               z1=0+(0.7869984537423557)*y1+(-0.38845418005880733)*y2+(-0.04946832037396751)*y3+(0.09742238945232297)*y4\n\
+               z2=0+(0.03090200549795751)*y1+(0.9870483265487215)*y2+(-0.029898770025023787)*y3+(0.12096881704867211)*y4\n\
+               z3=0+(-0.3750541527633686)*y1+(0.9472558065157503)*y2+(2.0571966115069222)*y3+(-0.6115722283588442)*y4\n\
+               z4=0+(0.6968577533193516)*y1+(-1.073380715108066)*y2+(-1.2396691976364156)*y3+(1.790747070367339)*y4\n\
+               g1=z1+a*(1+b)+z1^2\n\
+               g2=0.4*z2\n\
+               g3=0.5*z3\n\
+               g4=-0.3*z4\n\
+               y1(t+1)=0+(1.339)*g1+(0.433)*g2+(-0.029)*g3+(-0.112)*g4\n\
+               y2(t+1)=0+(0.015)*g1+(0.966)*g2+(-0.032)*g3+(-0.077)*g4\n\
+               y3(t+1)=0+(0.107)*g1+(-0.307)*g2+(0.621)*g3+(0.227)*g4\n\
+               y4(t+1)=0+(-0.438)*g1+(0.198)*g2+(0.422)*g3+(0.7130000000000001)*g4\n\
+               init y1=0\n\
+               done\n";
+    let setup = CurveSetup::new([0, 1], vec![0.0, 0.5], vec![0.0; 4]);
+    let lp = continue_map_lp_curve(&mut *model(src), &setup, &opts, &cancel, &mut |_| {})
+        .unwrap_or_else(|e| panic!("LP: {e}"));
+    for (name, br) in [("PD", &pd), ("LP", &lp)] {
+        assert_eq!(br.stop, StopReason::Bounds, "{name}");
+        for p in &br.points {
+            assert!(
+                p.u[..5].iter().all(|v| v.abs() < 1e-14),
+                "{name}: {:?}",
+                p.u
+            );
+        }
+        assert_eq!(units_warnings(br), 0, "{name}: {:?}", br.warnings);
+    }
 }
 
 /// A curve that stops at its first point says so in the singular.
