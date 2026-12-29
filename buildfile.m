@@ -9,10 +9,13 @@ function plan = buildfile
 % build/PhaseCont-<version>-<arch>.mltbx from those binaries for this
 % platform, or packages from the folder PHASECONT_BINROOT names, by default
 % all four platforms as build/PhaseCont-<version>.mltbx (see packageTask).
+%
+% PC_TEST_SHARD set to "k/n" makes the test task run part k of n of the suites,
+% so that n CI jobs share them (see testFiles).
 
 plan = buildplan(localfunctions);
 
-plan("test") = matlab.buildtool.tasks.TestTask("tests", ...
+plan("test") = matlab.buildtool.tasks.TestTask(testFiles(plan.RootFolder), ...
     Description = "Run the matlab.unittest suites in tests/", ...
     TestResults = fullfile("build", "test-results", "junit.xml"));
 plan("test").Actions = [@requireEngine, plan("test").Actions];
@@ -20,6 +23,38 @@ plan("test").Actions = [@requireEngine, plan("test").Actions];
 plan("mex").Dependencies = "cargo";
 plan("package").Dependencies = ["mex", "test"];
 plan.DefaultTasks = "test";
+end
+
+function files = testFiles(root)
+% What the test task runs: the tests folder or, with PC_TEST_SHARD "k/n", the
+% files of part k. The largest file goes first, each to the part that holds the
+% fewest bytes so far, which gives parts of about the same length. A folder with
+% fewer than n suites is run whole, so that no part is empty.
+files = "tests";
+shard = string(getenv("PC_TEST_SHARD"));
+if strlength(shard) == 0
+    return
+end
+kn = regexp(shard, "^([1-9]\d*)/([1-9]\d*)$", "tokens", "once");
+if isempty(kn) || double(kn(1)) > double(kn(2))
+    error("phasecont:build:shard", ...
+        "PC_TEST_SHARD is ""%s"". Use k/n with k from 1 to n, for example 2/4.", shard);
+end
+k = double(kn(1));
+n = double(kn(2));
+d = dir(fullfile(root, "tests", "*Test.m"));
+if numel(d) < n
+    return
+end
+[~, order] = sortrows([-[d.bytes]', (1:numel(d))']);
+total = zeros(1, n);
+part = zeros(1, numel(d));
+for i = order'
+    [~, j] = min(total);
+    total(j) = total(j) + d(i).bytes;
+    part(i) = j;
+end
+files = fullfile("tests", string({d(part == k).name}));
 end
 
 function requireEngine(context, varargin)

@@ -538,6 +538,10 @@ jobs:
   # Every package starts at R2025b, so R2025b runs on all three runners next to
   # R2026b. The Intel Mac entry (macos-15-intel) runs R2025b only, the last
   # release for Intel Macs; its package holds the maci64 binaries.
+  # The suites take up to six hours on one runner, so the jobs of a platform
+  # share them: PC_TEST_SHARD gives each its part (testFiles in buildfile.m).
+  # The first job of each platform and release also makes and installs the
+  # package.
   matlab:
     if: github.event_name != 'schedule'
     needs: pckern-win
@@ -546,11 +550,25 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest, macos-latest]
         release: [R2025b, R2026b]
+        shard: [1, 2, 3, 4, 5]
+        exclude:
+          - { os: windows-latest, shard: 5 }
+          - { os: ubuntu-latest, shard: 4 }
+          - { os: ubuntu-latest, shard: 5 }
         include:
-          - os: macos-15-intel
-            release: R2025b
+          - { os: windows-latest, shards: 4 }
+          - { os: ubuntu-latest, shards: 3 }
+          - { os: macos-latest, shards: 5 }
+          - { os: macos-15-intel, release: R2025b, shard: 1, shards: 5 }
+          - { os: macos-15-intel, release: R2025b, shard: 2, shards: 5 }
+          - { os: macos-15-intel, release: R2025b, shard: 3, shards: 5 }
+          - { os: macos-15-intel, release: R2025b, shard: 4, shards: 5 }
+          - { os: macos-15-intel, release: R2025b, shard: 5, shards: 5 }
+    name: matlab (${{ matrix.os }}, ${{ matrix.release }}, ${{ matrix.shard }} of ${{ matrix.shards }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 150
+    env:
+      PC_TEST_SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -584,7 +602,19 @@ jobs:
       - name: Set the deployment target of the Intel Mac library
         if: runner.os == 'macOS' && runner.arch == 'X64'
         run: echo "MACOSX_DEPLOYMENT_TARGET=14.0" >> "$GITHUB_ENV"
-      - name: Run buildtool cargo mex test package
+      # MATLAB gives a session without a display a small screen, on which the
+      # windows of the tests do not have the size that they have on a desktop.
+      - name: Start a virtual display
+        if: runner.os == 'Linux'
+        run: |
+          command -v Xvfb || sudo apt-get install -y --no-install-recommends xvfb
+          Xvfb :99 -screen 0 1920x1200x24 > /dev/null 2>&1 &
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+      - name: Print the screen size
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5 # v3.3.0
+        with:
+          command: disp(get(groot, "ScreenSize"))
+      - name: Build, test and package
         uses: matlab-actions/run-build@cf54c2229a74d57eb4e6ba1bbebd45793d37797e # v3.4.0
         env:
           # On macOS, a missing Metal device fails the Metal cases of
@@ -594,12 +624,18 @@ jobs:
           # MATLAB writer. The step below reads that file with the Rust reader.
           PC_REENCODED_SESSION: ${{ runner.os == 'Linux' && format('{0}/reencoded.pcsession.json', runner.temp) || '' }}
         with:
-          tasks: cargo mex test package
+          tasks: cargo mex test ${{ matrix.shard == 1 && 'package' || '' }}
       - name: Read the session file that MATLAB wrote with the Rust reader
         if: runner.os == 'Linux'
         env:
           PC_REENCODED_SESSION: ${{ runner.temp }}/reencoded.pcsession.json
-        run: cargo test --locked -p pc-cli --test session_ml -- --ignored the_matlab_writer_matches_the_fixture
+        run: |
+          # One job of the platform has SessionFormatTest in its part.
+          if grep -q SessionFormatTest build/test-results/junit.xml; then
+            cargo test --locked -p pc-cli --test session_ml -- --ignored the_matlab_writer_matches_the_fixture
+          else
+            echo "SessionFormatTest is not in part $PC_TEST_SHARD"
+          fi
       - name: List the symbols that the AOT libraries export
         if: failure() && runner.os != 'Windows'
         shell: bash
@@ -616,24 +652,28 @@ jobs:
         if: runner.os == 'macOS' && runner.arch == 'ARM64'
         run: scripts/check-adhoc-signature toolbox/bin/maca64/libpckern.dylib toolbox/bin/maca64/pckern.mexmaca64
       - name: Find the package
+        if: matrix.shard == 1
         shell: bash
         run: echo "PHASECONT_MLTBX=$(ls "$GITHUB_WORKSPACE"/build/PhaseCont-*.mltbx)" >> "$GITHUB_ENV"
       # Each step runs in its own MATLAB, since only the MATLAB that the action
       # starts is licensed. The example runs in a MATLAB that did not install
       # the toolbox, so the uninstall can delete pckern on Windows.
       - name: Install the package from a folder outside the checkout
+        if: matrix.shard == 1
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5 # v3.3.0
         env:
           PHASECONT_INSTALL_STEP: install
         with:
           command: cd(getenv("RUNNER_TEMP")); run(fullfile(getenv("GITHUB_WORKSPACE"), "scripts", "cleanInstallCheck.m"))
       - name: Run the example from the installed package
+        if: matrix.shard == 1
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5 # v3.3.0
         env:
           PHASECONT_INSTALL_STEP: example
         with:
           command: cd(getenv("RUNNER_TEMP")); run(fullfile(getenv("GITHUB_WORKSPACE"), "scripts", "cleanInstallCheck.m"))
       - name: Uninstall the package
+        if: matrix.shard == 1
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5 # v3.3.0
         env:
           PHASECONT_INSTALL_STEP: remove
@@ -642,7 +682,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: matlab-${{ matrix.os }}-${{ matrix.release }}-junit
+          name: matlab-${{ matrix.os }}-${{ matrix.release }}-${{ matrix.shard }}-junit
           path: build/test-results/junit.xml
           if-no-files-found: warn
 
@@ -680,7 +720,8 @@ jobs:
   # the history that is not a pre-release such as v1.0.0-preview) next to
   # this commit on each runner, runs the same pin tests in
   # both and diffs every printed hash (scripts/bit-diff), so a change in the
-  # last bit of a result fails on any CPU and OS. Before the first release tag
+  # last bit of a result fails on any CPU and OS, unless the owner approved it
+  # for that release (scripts/bit-diff-approved.txt). Before the first release tag
   # it has nothing to compare and says so.
   bits:
     if: github.event_name != 'schedule'
