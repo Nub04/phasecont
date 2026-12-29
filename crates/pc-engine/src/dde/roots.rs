@@ -532,6 +532,12 @@ fn refine_marked(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Refined {
     }
 }
 
+/// The start beside the axis of the real value `re`, for a system with the tolerance floor
+/// `floor`.
+fn beside(re: f64, floor: f64) -> C {
+    C::new(re, re.abs().max(f64::EPSILON.sqrt() * (floor + re.abs())))
+}
+
 /// The result of [`refine`] by the last iterates alone; `best` and `second` take the best
 /// iterate of the first and of the second run.
 fn last_iterate(
@@ -543,11 +549,8 @@ fn last_iterate(
 ) -> Option<(C, f64)> {
     let (lam, rho, settled) = newton(p, norms, start, best)?;
     if start.im == 0.0 && !settled {
-        let off = start
-            .re
-            .abs()
-            .max(f64::EPSILON.sqrt() * (tolerance_floor(norms) + start.abs()));
-        if let Some((other, r, _)) = newton(p, norms, C::new(start.re, off), second)
+        let from = beside(start.re, tolerance_floor(norms));
+        if let Some((other, r, _)) = newton(p, norms, from, second)
             && (r < rho || !rho.is_finite())
         {
             return Some((other, r));
@@ -1649,6 +1652,31 @@ fn keep(kept: &mut Vec<Kept>, from: usize, lam: C, rho: f64, start: C, weight: u
     }
 }
 
+/// Adds the roots of `more` that are none of `kept[..listed]`, each with the copies that the
+/// count of the zeros about it gives, and changes none of those.
+fn add_new(
+    p: &LinearDde,
+    kept: &mut Vec<Kept>,
+    listed: usize,
+    more: &mut [(C, f64, C, usize, bool)],
+    n: usize,
+    floor: f64,
+    tau_max: f64,
+) {
+    more.sort_by(|x, y| x.4.cmp(&y.4).then(x.1.total_cmp(&y.1)));
+    for &mut (lam, rho, start, weight, _) in more {
+        let tol = DEDUPE_TOL * (floor + lam.abs());
+        if !kept[..listed].iter().any(|k| (lam - k.root).abs() <= tol) {
+            keep(kept, listed, lam, rho, start, weight, floor);
+        }
+    }
+    for k in &mut kept[listed..] {
+        k.times = k.times.clamp(1, p.dim * (n + 1));
+        k.landed = k.landed.min(p.dim * (n + 1));
+    }
+    count_multiple(p, kept, listed, floor, tau_max);
+}
+
 /// Finds the characteristic roots of `p` with `Re lambda >= o.re_min` (SPEC section 8c).
 pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, EngineError> {
     let read = validate(p, o)?;
@@ -1735,11 +1763,18 @@ fn search_roots(
     // Whether every eigenvalue of `B_n` right of `re_min` led to a root beside itself: the degree
     // `n` is then large enough, and no further start is asked for.
     let mut resolved = true;
+    // The real eigenvalues in the strip whose run gave no root beside them.
+    let mut astray: Vec<(f64, usize)> = Vec::new();
     for (i, ((re, im), weight)) in ones.chain(rest.iter().map(|&e| (e, copies))).enumerate() {
         if im < 0.0 || re < o.re_min - slack {
             continue;
         }
-        match accepted(p, &norms, C::new(re, im), o.re_min, floor, tau_max) {
+        let end = accepted(p, &norms, C::new(re, im), o.re_min, floor, tau_max);
+        let beside_it = |lam: C| (lam - C::new(re, im)).abs() <= MULTIPLE_TOL * (floor + lam.abs());
+        if im == 0.0 && !end.is_some_and(|(lam, ..)| beside_it(lam)) {
+            astray.push((re, weight));
+        }
+        match end {
             Some((lam, rho, earlier)) => {
                 let start = C::new(re, im);
                 let away = (lam - start).abs().min((lam.conj() - start).abs());
@@ -1812,19 +1847,24 @@ fn search_roots(
                 more.push((lam, rho, start, weight, earlier));
             }
         }
-        more.sort_by(|x, y| x.4.cmp(&y.4).then(x.1.total_cmp(&y.1)));
-        for (lam, rho, start, weight, _) in more {
-            let tol = DEDUPE_TOL * (floor + lam.abs());
-            if !kept[..listed].iter().any(|k| (lam - k.root).abs() <= tol) {
-                keep(&mut kept, listed, lam, rho, start, weight, floor);
-            }
-        }
-        for k in &mut kept[listed..] {
-            k.times = k.times.clamp(1, p.dim * (o.n + 1));
-            k.landed = k.landed.min(p.dim * (o.n + 1));
-        }
-        count_multiple(p, &mut kept, listed, floor, tau_max);
+        add_new(p, &mut kept, listed, &mut more, o.n, floor, tau_max);
     }
+    // A real start whose run gives no root beside it can still lead to one from beside the
+    // axis. On the real axis the run ends at a real value, left of `re_min` for one, or at
+    // none, as the last bits of the start choose, while the run from beside the axis does not
+    // depend on them. A root that it finds is added where it is none of those listed, and
+    // nothing that is listed changes.
+    let listed = kept.len();
+    let mut more: Vec<(C, f64, C, usize, bool)> = astray
+        .into_iter()
+        .filter_map(|(re, weight)| {
+            let end = accepted(p, &norms, beside(re, floor), o.re_min, floor, tau_max)?;
+            let (lam, rho, earlier) = end;
+            let lam = if lam.im < 0.0 { lam.conj() } else { lam };
+            (lam.re >= o.re_min).then_some((lam, rho, C::new(re, 0.0), weight, earlier))
+        })
+        .collect();
+    add_new(p, &mut kept, listed, &mut more, o.n, floor, tau_max);
     let mut roots = Vec::with_capacity(2 * kept.len());
     for k in kept {
         let root = CharRoot {
@@ -2389,6 +2429,39 @@ mod tests {
                 let full: f64 = (0..d).fold(0.0, |s, c| s + p.a0[f * d + c] * v[c]);
                 let block = u.block[i * u.free.len() + j];
                 assert_eq!(block.to_bits(), full.to_bits(), "{i} {j}");
+            }
+        }
+    }
+
+    // `Delta = l + e^(1 - l)`, whose derivative is 0 at `l = 1`. From a real start beside 1 the
+    // first Newton step goes to about -2e14, where `Delta` overflows and every later step is
+    // small against `l`, so the step test passes. That run has not settled: the start is run
+    // again from beside the axis and finds a root. The same holds with the start and the
+    // matrix moved by a few units in the last place, so on every platform.
+    #[test]
+    fn a_real_start_that_leaves_for_where_delta_overflows_is_run_a_second_time() {
+        for m in [-3.0, 0.0, 3.0] {
+            let b = -std::f64::consts::E * (1.0 + m * f64::EPSILON);
+            let p = LinearDde {
+                dim: 1,
+                a0: vec![0.0],
+                delays: vec![(1.0, vec![b])],
+            };
+            let norms = frobenius_norms(&p);
+            for beside in [1e-14, 2e-14, 4e-14] {
+                for k in [-4.0, 0.0, 4.0] {
+                    let start = C::new((1.0 + beside) * (1.0 + k * f64::EPSILON), 0.0);
+                    let what = format!("{m} {beside:e} {k}");
+                    let (far, _, settled) =
+                        newton(&p, &norms, start, &mut None).expect("a last iterate");
+                    assert!(far.re < -1e13 && !settled, "{what}: {} {settled}", far.re);
+                    assert!(!delta_rows(&p, &norms, far).2.is_empty(), "{what}");
+                    let (root, rho) = refine(&p, &norms, start).expect("a root");
+                    assert!(rho <= RESIDUAL_BOUND, "{what}: {rho:e}");
+                    let off = (root.re - 0.394_979_082_707_293)
+                        .hypot(root.im.abs() - 1.788_188_041_383_629);
+                    assert!(off <= 1e-12, "{what}: {} {}", root.re, root.im);
+                }
             }
         }
     }

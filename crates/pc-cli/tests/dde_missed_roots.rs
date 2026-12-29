@@ -106,7 +106,8 @@ fn a_fast_rate_is_not_called_a_long_delay() {
 }
 
 // At n = 2 one of the two starts with a positive real part ran to 1.6e33, where the matrices
-// have no root, and that value was counted among the roots that were found.
+// have no root, and that value was counted among the roots that were found. The pair at
+// 0.0036 +- 0.17i, also listed at n = 40, is reached by a real start from beside the axis.
 #[test]
 fn the_second_count_counts_only_roots_as_found() {
     let v = answer(
@@ -117,7 +118,7 @@ fn the_second_count_counts_only_roots_as_found() {
                       {"tau":2.57532,"a":[0.318283,0,0,-0.588339,0,0,0.359731,0,0]}],
             "n":2,"re_min":-1.5}"#,
     );
-    assert_eq!(unstable(&v), 1, "{v}");
+    assert_eq!(unstable(&v), 3, "{v}");
     let warning = v["warnings"][0].as_str().unwrap_or_default();
-    assert!(warning.contains("(1 of 126 found)"), "{v}");
+    assert!(warning.contains("(3 of 126 found)"), "{v}");
 }
