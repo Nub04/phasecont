@@ -155,16 +155,42 @@ pub(crate) fn new_mesh(
     equidistribute(mesh, &eqf, &deqf)
 }
 
+/// Adds to the monitor of interval j its mean slope over the same interval shifted back
+/// by each delay (in units of the period). The rows at t read the orbit at t - d, so a
+/// sharp part of the orbit asks for points where it is and, one delay later, where it is
+/// read.
+fn add_delayed(mesh: &[f64], eqf: &mut [f64], deqf: &mut [f64], delays: &[f64]) {
+    let ntst = mesh.len() - 1;
+    let (old, slope) = (eqf.to_vec(), deqf.to_vec());
+    // The equidistribution function of the orbit alone at s, continued periodically.
+    let at = |s: f64| {
+        let turn = s.floor();
+        let r = s - turn;
+        let j = mesh.partition_point(|&m| m <= r).clamp(1, ntst) - 1;
+        turn * old[ntst] + old[j] + slope[j] * (r - mesh[j])
+    };
+    for j in 0..ntst {
+        let h = mesh[j + 1] - mesh[j];
+        for d in delays {
+            let back = d.rem_euclid(1.0);
+            deqf[j] += ((at(mesh[j + 1] - back) - at(mesh[j] - back)) / h).max(0.0);
+        }
+        eqf[j + 1] = eqf[j] + h * deqf[j];
+    }
+}
+
 /// [`new_mesh`] for a periodic orbit of a delay equation. The rows of such an orbit read it
 /// at the delayed points too, so an interval can matter where the orbit itself is flat, and
 /// the monitor, which reads only the orbit there, may give it no points. Where the mesh of
-/// [`new_mesh`] has an interval longer than [`LONG_INTERVAL`] / N, the mean value of the
-/// monitor is added to it everywhere, so no interval of the result is longer than 2 / N.
+/// [`new_mesh`] has an interval longer than [`LONG_INTERVAL`] / N, the monitor of the places
+/// where the orbit is read one delay later is added ([`add_delayed`]) and then the mean value
+/// of the monitor everywhere, so no interval of the result is longer than 2 / N.
 pub(crate) fn new_mesh_floored(
     basis: &CollocationBasis,
     n: usize,
     mesh: &[f64],
     u: &[f64],
+    delays: &[f64],
 ) -> Option<Vec<f64>> {
     if mesh.len() < 3 {
         return None;
@@ -176,6 +202,7 @@ pub(crate) fn new_mesh_floored(
     if new.windows(2).all(|w| w[1] - w[0] <= long) {
         return Some(new);
     }
+    add_delayed(mesh, &mut eqf, &mut deqf, delays);
     // The mesh runs from 0 to 1, so the total of the monitor is its mean value.
     let floor = eqf[ntst];
     for d in &mut deqf {
@@ -374,13 +401,13 @@ mod tests {
         let longest = |m: &[f64]| m.windows(2).map(|w| w[1] - w[0]).fold(0.0, f64::max) * 20.0;
         let u = sample(&basis, &mesh, |t| ((t - 0.5) / 0.02).tanh());
         let plain = new_mesh(&basis, 1, &mesh, &u, true).unwrap();
-        let floored = new_mesh_floored(&basis, 1, &mesh, &u).unwrap();
+        let floored = new_mesh_floored(&basis, 1, &mesh, &u, &[]).unwrap();
         assert!(longest(&plain) > LONG_INTERVAL, "{:?}", longest(&plain));
         assert!(longest(&floored) <= 2.0 + 1e-12, "{:?}", longest(&floored));
         let u = sample(&basis, &mesh, |t| (2.0 * std::f64::consts::PI * t).sin());
         let plain = new_mesh(&basis, 1, &mesh, &u, true).unwrap();
         assert!(longest(&plain) <= LONG_INTERVAL);
-        assert_eq!(new_mesh_floored(&basis, 1, &mesh, &u), Some(plain));
+        assert_eq!(new_mesh_floored(&basis, 1, &mesh, &u, &[]), Some(plain));
     }
 
     /// The periodic rule sees a jump across tau = 1 that an orbit with different ends does

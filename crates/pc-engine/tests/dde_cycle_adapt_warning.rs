@@ -68,8 +68,8 @@ fn said(b: &DdeCycleBranch) -> usize {
 
 #[test]
 fn an_adapted_run_says_that_the_period_may_be_wrong() {
-    // At the end of this run the period is 7.14, about 1 % above the right one.
-    let b = run(24, Some(3));
+    // At the end of this run the period is 7.81, about 11 % above the right one.
+    let b = run(12, Some(3));
     let p = b.points.last().unwrap();
     assert!((p.period - 7.0668).abs() > 0.05, "T = {}", p.period);
     assert_eq!(said(&b), 1, "{:?}", b.warnings);
