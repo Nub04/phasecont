@@ -11,6 +11,9 @@ classdef StudioFirstPressTest < matlab.unittest.TestCase
             here = fileparts(mfilename("fullpath"));
             testCase.applyFixture(matlab.unittest.fixtures.PathFixture( ...
                 fullfile(here, "..", "toolbox")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture( ...
+                fileparts(mfilename("fullpath"))));
+            testCase.applyFixture(fixtures.BinFixture);
         end
     end
 
