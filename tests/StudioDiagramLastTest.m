@@ -393,6 +393,37 @@ classdef StudioDiagramLastTest < matlab.unittest.TestCase
             testCase.verifyEqual(st.Plane.Params(1), br.Alpha(k), st.Status);
         end
 
+        function aLabelBoxOfTheUnitSquareDoesNotTakeAClick(testCase)
+            % Until a label is drawn its extent can read [0 0 1 1] in the
+            % units of the axes, as after a redraw of a window that has not
+            % been rendered yet. On wide ranges that box is small enough in
+            % pixels to pass for a label. MATLAB does not always leave a
+            % label in that state, so a few windows are tried.
+            seen = false;
+            for attempt = 1:6
+                st = testCase.open("par r=1" + newline + "x'=r*x-0.01*x^3" ...
+                    + newline + "y'=-y" + newline + "init x=5, y=0" + newline ...
+                    + "done" + newline);
+                testCase.range(st, -50, 100);
+                testCase.press(st);
+                st.Runner.refreshTheme();
+                line = findobj(st.Figure, "Tag", "pc-diagram-stable");
+                ax = line(1).Parent;
+                labels = findobj(ax, "Tag", "pc-diagram-label");
+                seen = any(arrayfun(@(t) isequal(t.Extent, [0 0 1 1]), labels));
+                if seen
+                    break
+                end
+                delete(st);
+            end
+            testCase.assumeTrue(seen, "the labels were laid out at once");
+            st.Figure.SelectionType = "normal";
+            % The start of the line x = 0, inside that box.
+            ax.ButtonDownFcn(ax, struct("IntersectionPoint", [1 0 0]));
+            st.Figure.WindowButtonUpFcn(st.Figure, struct());
+            testCase.verifyEqual(st.Plane.Params(1), 1, st.Status);
+        end
+
         % ---- a step of the timer that lands in a draw ----
 
         function aTimerStepDuringADrawWaitsForIt(testCase)
