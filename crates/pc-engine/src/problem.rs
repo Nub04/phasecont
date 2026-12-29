@@ -194,6 +194,14 @@ pub trait Problem {
         Ok(())
     }
 
+    /// Whether the last accepted orbit of a curve is so close to zero amplitude, after a trial
+    /// has passed through it, that a turn of the free parameter is rounding: the parameter
+    /// moves one way there, as the square of the amplitude does, and only the LPC and NS
+    /// curves say so (SPEC section 7). The default is false.
+    fn in_zero_tail(&self) -> bool {
+        false
+    }
+
     /// Whether a step on which `psi_BP` changes sign has gone from one branch to another,
     /// so that the PALC loop takes a shorter step. `at` is the branch point located on the
     /// step, or `None` when none could be located, which a branch point never gives rise to.

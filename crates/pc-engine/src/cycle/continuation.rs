@@ -1369,6 +1369,10 @@ impl<P: Problem> Problem for Scaled<P> {
         self.inner.accept(&self.xp)
     }
 
+    fn in_zero_tail(&self) -> bool {
+        self.inner.in_zero_tail()
+    }
+
     fn mesh(&self) -> Vec<f64> {
         self.inner.mesh()
     }

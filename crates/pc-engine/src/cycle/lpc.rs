@@ -247,6 +247,10 @@ impl Problem for LpcProblem<'_> {
         lpc_curve_scaled(i, eigs)
     }
 
+    fn in_zero_tail(&self) -> bool {
+        self.outer.in_zero_tail()
+    }
+
     /// Moves the phase reference to x and refreshes the borders there. When N cannot be
     /// solved at x the old borders stay.
     fn accept(&mut self, x: &[f64]) -> Result<(), EngineError> {

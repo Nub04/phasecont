@@ -1128,6 +1128,14 @@ pub(crate) fn run_branch_with(
                 }
                 Corrected::Stop(r) => break 'run r,
             };
+            // Next to zero amplitude a turn of the parameter is rounding, and nothing further
+            // can be computed: the curve ends at the point before.
+            if p.in_zero_tail()
+                && let Some(before) = points.len().checked_sub(2)
+                && (x1[n - 1] - x[n - 1]) * (x[n - 1] - points[before].alpha) <= 0.0
+            {
+                break 'run StopReason::StepTooSmall;
+            }
             // A converged point farther from the predictor than the step is long may lie on
             // another part of the curve.
             let mut doubt = guarded && off_predictor(&x, &v, h, &x1) > h;

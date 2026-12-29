@@ -240,3 +240,67 @@ fn a_branch_that_stops_at_a_large_amplitude_has_not_reached_zero() {
         b.warnings
     );
 }
+
+/// Next to the generalized Hopf point the curve is known only to the tolerance of the corrector,
+/// and which steps converge there depends on the last bits: from a start radius a few units in
+/// the last place higher, and with the math library of other platforms, the run went on in
+/// rounding and `a` rose again. Every such start must end as the one above does.
+#[test]
+fn an_lpc_curve_ends_the_same_way_from_starts_that_differ_in_rounding() {
+    let mut m = model("gh");
+    let (ntst, ncol) = (20, 4);
+    for k in 0..24_i32 {
+        let r = 0.5_f64.sqrt() * (1.0 + f64::from(k) * f64::EPSILON);
+        let orbit: Vec<f64> = (0..=ntst * ncol)
+            .flat_map(|j| {
+                let a = 2.0 * PI * j as f64 / (ntst * ncol) as f64;
+                [r * a.cos(), r * a.sin()]
+            })
+            .collect();
+        let start = CycleCurveStart {
+            free: [0, 1],
+            params: vec![-0.25, 1.0, 0.25],
+            orbit,
+            period: 2.0 * PI / (1.0 + 0.25 * 0.5),
+            mesh: (0..=ntst).map(|j| j as f64 / ntst as f64).collect(),
+            ntst,
+            ncol,
+        };
+        let opts = Options {
+            direction: -1.0,
+            max_steps: 100,
+            bounds: (-1.0, 2.0),
+            ..Options::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let b = continue_lpc_curve(m.as_mut(), &start, &opts, &cancel, &mut |_| ()).unwrap();
+        for w in b.points.windows(2) {
+            assert!(
+                w[1].alpha < w[0].alpha,
+                "start {k}: a rises again: {} {}",
+                w[0].alpha,
+                w[1].alpha
+            );
+        }
+        // Every point lies on the curve a = 2 r^2 (the orbit, then T and mu, in `u`).
+        for p in &b.points {
+            let r = p.u[..2 * (ntst * ncol + 1)]
+                .chunks(2)
+                .map(|u| u[0].hypot(u[1]))
+                .fold(0.0, f64::max);
+            assert!(
+                (p.alpha - 2.0 * r * r).abs() < 1e-8,
+                "start {k}: a = {} at r = {r}",
+                p.alpha
+            );
+        }
+        let last = b.points.last().unwrap().alpha;
+        assert!(last.abs() < 0.02, "start {k}: ends at a = {last}");
+        assert!(
+            b.warnings.iter().any(|w| w.contains("zero amplitude")),
+            "start {k}: {:?} {:?}",
+            b.warnings,
+            b.stop
+        );
+    }
+}

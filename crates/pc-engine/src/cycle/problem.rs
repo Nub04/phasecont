@@ -204,6 +204,9 @@ pub(crate) const SHRUNK: u8 = 8;
 /// `CycleProblem::modes`: the right-hand side has a jump or a kink, where the determinant of
 /// a planar cycle by Liouville's formula is not accurate.
 pub(super) const ROUGH: u8 = 16;
+/// Below this part of the largest `mean_free_product`, a squared amplitude, an accepted orbit
+/// is in the tail of `CycleProblem::in_zero_tail`: 1/100 of the largest amplitude.
+const ZERO_TAIL: f64 = 1e-4;
 /// The multipliers of a point are used when one of them is within this of 1, the one
 /// multiplier whose value is known. A planar cycle needs it within `PLANAR_TOL`, and the
 /// other one this close, relative to max(1, D), to D, the determinant by Liouville's
@@ -1045,6 +1048,12 @@ impl<'a> CycleProblem<'a> {
             self.last.clear();
             self.last.extend_from_slice(u);
         }
+    }
+
+    /// [`Problem::in_zero_tail`] for the curves on this problem.
+    pub(super) fn in_zero_tail(&self) -> bool {
+        self.modes & (CROSSED | SHRUNK) == CROSSED | SHRUNK
+            && self.mean_free_product(&self.last, &self.last) < ZERO_TAIL * self.largest
     }
 
     fn mean_free_product(&self, a: &[f64], b: &[f64]) -> f64 {
