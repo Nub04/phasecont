@@ -43,6 +43,12 @@ classdef EaseFasterTest < matlab.unittest.TestCase
                 b.ButtonPushedFcn(b, struct());
             end
         end
+
+        function tab(~, tabs, title)
+            old = tabs.SelectedTab;
+            tabs.SelectedTab = tabs.Children(string({tabs.Children.Title}) == title);
+            tabs.SelectionChangedFcn(tabs, struct("NewValue", tabs.SelectedTab, "OldValue", old));
+        end
     end
 
     methods (Test)
@@ -58,6 +64,24 @@ classdef EaseFasterTest < matlab.unittest.TestCase
             want = [repmat("pc-grid", n, 1); "pc-nullcline"; "pc-nullcline"; ...
                 "pc-field"; "pc-field-head"];
             testCase.verifyEqual(tags(end-numel(want)+1:end), want);
+        end
+
+        function theWheelCallbackIsKeptAndFollowsTheTabs(testCase)
+            [st, p] = testCase.open(testCase.Pendulum);
+            first = st.Figure.WindowScrollWheelFcn;
+            testCase.assertNotEmpty(first);
+            p.editParameter("c", 0.5);
+            testCase.verifyTrue(isequal(st.Figure.WindowScrollWheelFcn, first), ...
+                "a redraw wrote a new callback into the figure");
+            tabs = testCase.tagged(st, "pc-plane-tabs");
+            testCase.tab(tabs, "Time");
+            testCase.verifyEmpty(st.Figure.WindowScrollWheelFcn);
+            testCase.tab(tabs, "2D");
+            testCase.verifyNotEmpty(st.Figure.WindowScrollWheelFcn);
+            st.show("LaTeX");
+            testCase.verifyEmpty(st.Figure.WindowScrollWheelFcn);
+            st.show("Plane");
+            testCase.verifyNotEmpty(st.Figure.WindowScrollWheelFcn);
         end
     end
 end

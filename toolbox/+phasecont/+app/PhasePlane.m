@@ -381,6 +381,8 @@ classdef PhasePlane < handle
         % drawing ends: one new order of the children costs less than one per line.
         BottomList = []
         BottomWait (1,1) logical = false
+        % The wheel callback of the figure (updateColorLine).
+        WheelFcn = []
         % True while the axes are set up for the 3D view.
         Shown3D (1,1) logical = false
         % The z variable and the range of the first 3D view (firstThreeD),
@@ -2292,7 +2294,14 @@ classdef PhasePlane < handle
             % MATLAB to lose, and the diagram of the model needs the callback.
             if app.wheelZooms() || app.turnShows() || app.diagramAlone() ...
                     || (app.View == "delay" && app.Ui.Tabs.SelectedTab ~= app.Ui.TimeTab)
-                app.Figure.WindowScrollWheelFcn = @(~, ev) app.onWheel(ev);
+                % Writing the property of the figure costs a few milliseconds, so it
+                % is written only when it changes.
+                if isempty(app.WheelFcn)
+                    app.WheelFcn = @(~, ev) app.onWheel(ev);
+                end
+                if ~isequal(app.Figure.WindowScrollWheelFcn, app.WheelFcn)
+                    app.Figure.WindowScrollWheelFcn = app.WheelFcn;
+                end
             else
                 % A figure callback stops the wheel zoom that MATLAB gives every
                 % axes of the window, so onWheel zooms the plane and the diagram
@@ -2300,7 +2309,9 @@ classdef PhasePlane < handle
                 % while the diagram shows without the plane, since MATLAB gives
                 % an axes with a ButtonDownFcn no zoom: the Time tab keeps the
                 % zoom of MATLAB.
-                app.Figure.WindowScrollWheelFcn = '';
+                if ~isempty(app.Figure.WindowScrollWheelFcn)
+                    app.Figure.WindowScrollWheelFcn = '';
+                end
             end
             app.Ui.ColorLine.Tooltip = char(tip);
             % Every change of the selected tab comes through here. The 3D tab
