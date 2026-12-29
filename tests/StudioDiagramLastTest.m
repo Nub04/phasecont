@@ -309,6 +309,38 @@ classdef StudioDiagramLastTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "check From"), st.Status);
         end
 
+        % ---- a failure between two runs of a press ----
+
+        function aFailureBetweenTwoRunsOfALongPressGivesTheControlsBack(testCase)
+            % The draw between two runs fails: the press goes on, and its end
+            % gives the controls back.
+            st = testCase.pitchfork();
+            [h, ~] = testCase.enabled(st);
+            % The pitchfork runs end inside the press, so these are long.
+            testCase.longRuns(st.Runner);
+            testCase.push(st);
+            testCase.assertTrue(st.Runner.Busy);
+            testCase.failNext("xline");
+            testCase.assertTrue(st.Runner.waitRun(120));
+            testCase.verifySubstring(st.Status, "The test stopped this start.");
+            testCase.givenBack(st, h);
+        end
+
+        function aFailureBetweenTheHalvesOfAPressGivesTheControlsBack(testCase)
+            % One equilibrium: the press ends at the failure.
+            st = testCase.open("par r=1" + newline + "x'=r-x" + newline ...
+                + "init x=0.5" + newline + "done" + newline);
+            [h, ~] = testCase.enabled(st);
+            % A press on this model ends inside the button, so the runs are long.
+            testCase.longRuns(st.Runner);
+            testCase.push(st);
+            testCase.assertTrue(st.Runner.Busy);
+            testCase.failNext("xline");
+            testCase.assertTrue(st.Runner.waitRun(120));
+            testCase.verifySubstring(st.Status, "The test stopped this start.");
+            testCase.givenBack(st, h);
+        end
+
         % ---- the loop of a branch from a branch point ----
 
         function aLoopBackThroughItsBranchPointIsNotSaidToMissASide(testCase)
