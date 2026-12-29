@@ -6008,7 +6008,7 @@ classdef RunPanel < handle
             if br.Type ~= "EP" || size(br.U, 1) < 3
                 return
             end
-            for k = reshape(unique([obj.Drawn.Index]), 1, [])
+            for k = [obj.Drawn.Index]
                 drawn = obj.Branches{k};
                 if drawn.Type ~= "EP" || ~isequal(drawn.FreeIndex, br.FreeIndex) ...
                         || ~isequal(drawn.P([1:drawn.FreeIndex-1, drawn.FreeIndex+1:end]), ...
@@ -6016,8 +6016,8 @@ classdef RunPanel < handle
                     continue
                 end
                 % A run that starts at a row of a branch has that row first.
-                [found, i] = ismember(br.U(1, :), drawn.U, "rows");
-                if ~found || i <= size(drawn.U, 1) / 2 || drawn.Alpha(i, 1) ~= br.Alpha(1, 1) ...
+                i = find(all(drawn.U == br.U(1, :), 2), 1);
+                if isempty(i) || i <= size(drawn.U, 1) / 2 || drawn.Alpha(i, 1) ~= br.Alpha(1, 1) ...
                         || ~obj.startsAtPoint(drawn)
                     continue
                 end
