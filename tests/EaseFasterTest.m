@@ -254,5 +254,25 @@ classdef EaseFasterTest < matlab.unittest.TestCase
                 struct("Columns", "a", "Rows", row(sparse([1; 2]))), opts), ...
                 "MATLAB:printf:invalidInputAttribute");
         end
+
+        function aSessionWithTheNamesOfTheBlocksInItsSourceComesBack(testCase)
+            % The source holds the very text that stands for an array in the
+            % file; a save must leave it alone.
+            text = "# ""f64le"": """" and ""xor1"": """"" + newline + testCase.Pendulum;
+            m = phasecont.Model.fromSource(text);
+            testCase.addTeardown(@() delete(m));
+            tr = phasecont.simulate(m, [1 0], [0 5]);
+            folder = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture).Folder;
+            for compress = [false true]
+                file = fullfile(folder, "s" + compress + ".pcsession.json");
+                save(phasecont.Session(m, {tr}), file, Compress = compress);
+                written = jsondecode(fileread(file));
+                testCase.verifyEqual(string(written.model.source), m.Source);
+                back = phasecont.Session.load(file);
+                testCase.verifyEqual(back.Model.Source, m.Source);
+                testCase.verifyEqual(back.Items{1}.T, tr.T);
+                testCase.verifyEqual(back.Items{1}.X, tr.X);
+            end
+        end
     end
 end

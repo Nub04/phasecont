@@ -187,6 +187,9 @@ classdef sessionCodec
             for k = 1:size(items, 1)
                 list{k} = struct("run", items(k, 1), "branch", items(k, 2));
             end
+            % jsonencode takes most of the time of a save to escape the base64
+            % texts, which need no escaping: they go in after it.
+            [runs, blobs] = emptyBlocks(runs);
             s = struct("format", "phasecont-session", "version", version, ...
                 "created", header.Created, ...
                 "engine", struct("name", header.EngineName, "version", header.EngineVersion), ...
@@ -195,7 +198,7 @@ classdef sessionCodec
                 "model", struct("name", model.Name, "source", model.Source, ...
                     "sha256", model.Sha256, "evaluator", model.Evaluator), ...
                 "runs", {runs}, "items", {list});
-            text = [jsonencode(s, PrettyPrint = true), newline];
+            text = [fillBlocks(jsonencode(s, PrettyPrint = true), blobs, file), newline];
             if ~isempty(fieldnames(app))
                 text = phasecont.internal.sessionCodec.withApp(text, app);
             end
@@ -1213,6 +1216,49 @@ if ispc && isfile(target)
     end
 end
 [done, why] = movefile(part, target);
+end
+
+function [v, blobs] = emptyBlocks(v)
+% V with "" for the text of every array block in it, and BLOBS, those texts
+% in the order in which jsonencode writes their fields.
+blobs = strings(1, 0);
+if iscell(v)
+    for k = 1:numel(v)
+        [v{k}, found] = emptyBlocks(v{k});
+        blobs = [blobs, found]; %#ok<AGROW>
+    end
+elseif isstruct(v)
+    for name = string(fieldnames(v)).'
+        if any(name == ["f64le" "xor1"])
+            blobs(end+1) = string(v.(name)); %#ok<AGROW>
+            v.(name) = "";
+        else
+            [v.(name), found] = emptyBlocks(v.(name));
+            blobs = [blobs, found]; %#ok<AGROW>
+        end
+    end
+end
+end
+
+function text = fillBlocks(text, blobs, file)
+% The JSON TEXT of emptyBlocks, for FILE, with BLOBS in their places. A
+% quote inside a JSON string follows a backslash, so these matches are the
+% fields only.
+at = regexp(text, '"(f64le|xor1)":\s*""', "end");
+if numel(at) ~= numel(blobs)
+    phasecont.internal.displayError("phasecont:session:badFile", ...
+        "Cannot write '%s': the arrays do not fit the text. The file is as it was. " ...
+        + "Please report this fault of PhaseCont.", file);
+end
+pieces = cell(1, 2*numel(at) + 1);
+from = 1;
+for k = 1:numel(at)
+    pieces{2*k-1} = text(from:at(k)-1);
+    pieces{2*k} = char(blobs(k));
+    from = at(k);
+end
+pieces{end} = text(from:end);
+text = [pieces{:}];
 end
 
 function text = base64Text(bytes)
