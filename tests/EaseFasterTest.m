@@ -90,6 +90,22 @@ classdef EaseFasterTest < matlab.unittest.TestCase
             want = sort(real(x(abs(imag(x)) < 1e-9)));
             testCase.verifyEqual(testCase.timeEquilibria(st), want, "h = " + h, AbsTol = 1e-8);
         end
+
+        function c = entries(~, st)
+            % The values of the fields, sliders and tables of the window.
+            h = findall(st.Figure);
+            c = {};
+            for k = 1:numel(h)
+                o = h(k);
+                if isa(o, "matlab.ui.control.Table")
+                    c{end+1, 1} = o.Data; %#ok<AGROW>
+                elseif isa(o, "matlab.ui.control.Slider") ...
+                        || isa(o, "matlab.ui.control.NumericEditField") ...
+                        || isa(o, "matlab.ui.control.EditField")
+                    c{end+1, 1} = o.Value; %#ok<AGROW>
+                end
+            end
+        end
     end
 
     methods (Test)
@@ -178,6 +194,42 @@ classdef EaseFasterTest < matlab.unittest.TestCase
             p.editParameter("h", 0.1);
             testCase.verifyEqual(testCase.made("pc-time-series"), 2);
             testCase.verifyTimeEquilibria(st, 0.1);
+        end
+
+        function aSetButtonLeavesWhatSetStartLeaves(testCase)
+            % Four variables, so that two are off the axes, and three, with
+            % one. A set of start values alone, and one with a parameter.
+            nl = newline;
+            four = "par a=1" + nl + "x'=a*y-x" + nl + "y'=z-y" + nl + "z'=w-z" + nl ...
+                + "w'=-w+x" + nl + "init x=0,y=0,z=0,w=0" + nl;
+            three = "par a=1" + nl + "x'=a*y-x" + nl + "y'=z-y" + nl + "z'=x*y-z" + nl ...
+                + "init x=0,y=0,z=0" + nl;
+            cases = {four, ["x" "y" "z" "w"], [2 0.5 -1 3], []
+                four, ["w" "z" "y" "x"], [1 2 3 4], 2
+                three, ["x" "y" "z"], [2 0.5 -1], []
+                three, ["z" "x" "y"], [1 2 3], 3};
+            for k = 1:size(cases, 1)
+                [text, names, values, a] = deal(cases{k, :});
+                line = strjoin(compose("%s=%g", names(:), values(:)), ", ");
+                if ~isempty(a)
+                    line = "a=" + a + ", " + line;
+                end
+                [st1, p1] = testCase.open(text + "set s {" + line + "}" + nl + "done");
+                [st2, p2] = testCase.open(text + "set s {" + line + "}" + nl + "done");
+                b = testCase.tagged(st1, "pc-set");
+                b.ButtonPushedFcn(b, struct());
+                for name = sort(names)
+                    p2.setStart(name, values(names == name));
+                end
+                if ~isempty(a)
+                    p2.editParameters("a", a);
+                end
+                what = "case " + k;
+                testCase.verifyEqual(p1.Slice, p2.Slice, what);
+                testCase.verifyEqual(p1.Params, p2.Params, what);
+                testCase.verifyEqual(testCase.entries(st1), testCase.entries(st2), what);
+                testCase.verifySubstring(st1.Status, "start values", what);
+            end
         end
     end
 end

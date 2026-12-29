@@ -1661,6 +1661,38 @@ classdef PhasePlane < handle
     end
 
     methods (Hidden)
+        function setStarts(app, names, values, more)
+            % setStart for several variables at once (a set button of the
+            % file): the controls are written once. With MORE true a change
+            % of parameters follows, which writes them. The variables that
+            % are off the axes are searched one by one, as setStart does.
+            owed = false;
+            for j = 1:numel(names)
+                app.requireStudioIdle();
+                idx = app.variableIndex(names(j));
+                app.Slice(idx) = double(values(j));
+                off = any(app.offAxes() == idx);
+                owed = ~off;
+                if off
+                    app.refreshControls();
+                end
+                if off || j == numel(names)
+                    app.setStatus(sprintf("Start value %s = %.6g.", names(j), values(j)));
+                end
+                if off
+                    app.redrawBackground();
+                    app.tellPanels("slice");
+                    app.updateEquilibria(false);
+                end
+            end
+            if owed
+                if ~more
+                    app.refreshControls();
+                end
+                app.tellPanels("values");
+            end
+        end
+
         function removeLastRun(app)
             % Remove the last run; with the run goes the one of the other
             % time direction from the same start. restoreRemovedRuns brings
