@@ -355,8 +355,17 @@ classdef StudioDiagramLastTest < matlab.unittest.TestCase
             branchPoint = labels(contains(string(get(labels, "String")), "BP"));
             testCase.assertNumElements(branchPoint, 1);
             st.Figure.SelectionType = "normal";
-            % A click on a label is a click on its point.
+            % A click on a label is a click on its point. The label has to be
+            % laid out: until then it reads an extent of [0 0 1 1], which one
+            % drawnow may leave.
+            drawnow;
+            waited = tic;
+            while isequal(branchPoint.Extent, [0 0 1 1]) && toc(waited) < 20
+                pause(0.05);
+                drawnow;
+            end
             e = branchPoint.Extent;
+            testCase.assertNotEqual(e, [0 0 1 1], "the label is not laid out");
             onLabel = branchPoint.UserData(1);
             ax.ButtonDownFcn(ax, struct("IntersectionPoint", [e(1:2) + e(3:4) / 2, 0]));
             st.Figure.WindowButtonUpFcn(st.Figure, struct());
