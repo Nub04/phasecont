@@ -1,0 +1,29 @@
+# Printed pins that may differ from a release, one per line: the release tag,
+# then the line that the pin test prints, with # for every hash. bit-diff
+# accepts a new hash on these lines when it compares with that tag, and on no
+# others. Remove the lines of a tag after the next release.
+#
+# v1.1.0: the repair of the coefficients on cycle curves moves the values below
+# by rounding. The same tests store the new hashes for the development machine.
+v1.1.0 cusp_pad: (39, 1, #)
+v1.1.0 PINS [#, #, #, #, #, #]
+v1.1.0 PIN cyc_lpc 20 # #
+v1.1.0 PIN cyc_lpc 40 # #
+v1.1.0 PIN cyc_lpc_lin 30 # #
+v1.1.0 PIN cyc_pd 20 # #
+v1.1.0 PIN cyc_pd 40 # #
+v1.1.0 PIN cyc_pd_shear 30 # #
+v1.1.0 PIN cyc_pd_phase 25 # #
+v1.1.0 PIN cyc_ns 20 # #
+v1.1.0 PIN cyc_ns 40 # #
+v1.1.0 PIN cyc_ns_shear 30 # #
+v1.1.0 PIN cyc_ns_radial 25 # #
+v1.1.0 PIN cyc_ns_phase 35 # #
+v1.1.0 bautin_lpc Jit #
+v1.1.0 bautin_lpc Fallback #
+v1.1.0 pd_twist Jit #
+v1.1.0 pd_twist Fallback #
+v1.1.0 ns4 Jit #
+v1.1.0 ns4 Fallback #
+v1.1.0 PIN lpc #
+v1.1.0 PIN lpc-inflight #

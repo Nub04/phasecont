@@ -9,10 +9,11 @@
 #   scripts/bit-diff BASE-REF [WORK-DIR]
 #
 # Each tree runs its own copy of the tests, so a change to a pin test since
-# BASE-REF shows in the diff too. Exit 0 when the outputs are equal, 1 when
-# they differ, 2 on a usage or setup error, or when a pin test does not build
-# or run in either tree, or a tree prints no hash, since then nothing was
-# compared.
+# BASE-REF shows in the diff too. scripts/bit-diff-approved.txt lists the lines
+# whose hash may differ from a release, by its tag. Exit 0 when no other line
+# differs, 1 when one does, 2 on a usage or setup error, or when a pin test does
+# not build or run in either tree, or a tree prints no hash, since then nothing
+# was compared.
 set -uo pipefail
 
 if [[ $# -lt 1 ]]; then
@@ -71,8 +72,8 @@ pins() {
 pins "$head" "$work/head.txt" || exit 2
 CARGO_TARGET_DIR="$work/base-target" pins "$work/base" "$work/base.txt" || exit 2
 cat "$work/head.txt"
-if diff "$work/base.txt" "$work/head.txt"; then
-  echo "bit-diff: the pins of $(git rev-parse --short HEAD) equal those of $base_ref ($(git rev-parse --short "$base_sha"))"
+if "$head/scripts/bit-diff-compare" "$base_ref" "$work/base.txt" "$work/head.txt"; then
+  echo "bit-diff: apart from approved lines, the pins of $(git rev-parse --short HEAD) equal those of $base_ref ($(git rev-parse --short "$base_sha"))"
   exit 0
 fi
 echo "bit-diff: the pins of $(git rev-parse --short HEAD) differ from those of $base_ref ($(git rev-parse --short "$base_sha"))" >&2

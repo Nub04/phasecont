@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Compare two outputs of the pin tests, as scripts/bit-diff writes them.
+#
+# Usage:
+#   scripts/bit-diff-compare TAG BASE-OUTPUT HEAD-OUTPUT [APPROVED-LIST]
+#
+# Lines may differ only in their hashes, and only when the list
+# (scripts/bit-diff-approved.txt) names the line for TAG. Exit 0 when no other
+# line differs, 1 when one does, 2 on a usage error.
+set -uo pipefail
+
+if [[ $# -lt 3 || $# -gt 4 ]]; then
+  echo "usage: scripts/bit-diff-compare TAG BASE-OUTPUT HEAD-OUTPUT [APPROVED-LIST]" >&2
+  exit 2
+fi
+tag=$1 base=$2 head=$3
+list=${4:-$(dirname -- "$0")/bit-diff-approved.txt}
+for f in "$base" "$head" "$list"; do
+  [[ -r $f ]] || { echo "bit-diff: cannot read $f" >&2; exit 2; }
+done
+
+# The line with # for every hash and without the dots that the test runner
+# prints for the tests before it.
+keys() {
+  tr -d '\r' < "$1" | sed -E -e 's/^\.+//' -e 's/0x[0-9a-f]{8,}/#/g' \
+    -e 's/(^|[^0-9a-zA-Z])[0-9a-f]{16}($|[^0-9a-zA-Z])/\1#\2/g' \
+    -e 's/(^|[^0-9a-zA-Z])[0-9a-f]{16}($|[^0-9a-zA-Z])/\1#\2/g' -e 's/[0-9]{12,}/#/g'
+}
+
+if cmp -s "$base" "$head"; then
+  exit 0
+fi
+diff "$base" "$head"
+if ! d=$(diff <(keys "$base") <(keys "$head")); then
+  echo "bit-diff: the outputs differ in more than hashes:" >&2
+  printf '%s\n' "$d" >&2
+  exit 1
+fi
+approved=$(tr -d '\r' < "$list")
+bad=0 ok=0
+while IFS= read -r a <&3 && IFS= read -r b <&4 && IFS= read -r key <&5; do
+  [[ $a == "$b" ]] && continue
+  if grep -qxF -- "$tag $key" <<< "$approved"; then
+    ok=$((ok + 1))
+  else
+    echo "bit-diff: not approved for $tag: $key" >&2
+    bad=$((bad + 1))
+  fi
+done 3< "$base" 4< "$head" 5< <(keys "$head")
+echo "bit-diff: $ok changed lines are on the approved list for $tag, $bad are not"
+[[ $bad -eq 0 && $ok -gt 0 ]]
