@@ -377,6 +377,10 @@ classdef PhasePlane < handle
         % with one variable, drawn as an empty plane), "map" or "cobweb", from
         % the model.
         View (1,1) string = "ode"
+        % The lines that drawBackground puts under the others, kept until the
+        % drawing ends: one new order of the children costs less than one per line.
+        BottomList = []
+        BottomWait (1,1) logical = false
         % True while the axes are set up for the 3D view.
         Shown3D (1,1) logical = false
         % The z variable and the range of the first 3D view (firstThreeD),
@@ -5808,6 +5812,8 @@ classdef PhasePlane < handle
         end
 
         function drawBackground(app)
+            app.BottomWait = true;
+            flush = onCleanup(@() app.sendNow());
             ax = app.Axes;
             app.syncView();
             ax.XLim = app.Window(1:2);
@@ -6048,7 +6054,30 @@ classdef PhasePlane < handle
             F = app.fieldAt(S);
         end
 
+        function sendNow(app)
+            % Put the lines that wait in BottomList under the others, in the
+            % order in which they were sent.
+            if ~isvalid(app)
+                return
+            end
+            app.BottomWait = false;
+            h = app.BottomList;
+            app.BottomList = [];
+            if isempty(h) || ~isvalid(app.Axes)
+                return
+            end
+            % Only live handles: a drawing inside this one deletes lines that
+            % wait.
+            h = h(isvalid(h));
+            kids = app.Axes.Children;
+            app.Axes.Children = [kids(~ismember(kids, h)); h];
+        end
+
         function sendToBottom(app, h)
+            if app.BottomWait
+                app.BottomList = [app.BottomList; h];
+                return
+            end
             ax = app.Axes;
             kids = ax.Children;
             ax.Children = [kids(kids ~= h); h];
