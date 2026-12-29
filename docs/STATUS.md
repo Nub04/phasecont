@@ -29,7 +29,7 @@ Tests (2026-12-29):
 
 - Rust on cc27d865: 4653 passed, 0 failed, 34 ignored. `cargo fmt --check`, clippy with `-D warnings` and `cargo deny check` are clean.
 - MATLAB R2026b on Windows, all 242 suites of `tests/` in 40 runs on cc85af2e: 3781 total, 3754 passed, 0 failed, 27 filtered. The filtered tests need Metal (5), a Unix system or another setup (10) or an AUTO reference file that is not on this machine (3), or are figure rows that would open a visible window (9). The CUDA and OpenCL tests ran on an RTX 5060.
-- After cc85af2e came one engine repair (cc27d865) and changes of documents. The 30 suites that they touch, and those that had run on the older engine build, ran again on cc27d865: 567 total, 551 passed, 15 filtered and 1 failed. The failure was a bold word in `docs/xppaut.md`, and `EaseXppautDocTest` passes on f2fb6dca.
+- After cc85af2e came one engine repair (cc27d865) and changes of documents. The 45 suites that cover them or name a changed document, or that had run on the older engine build, ran again: 945 total, 929 passed, 15 filtered and 1 failed. The failure was a bold word in `docs/xppaut.md`, and `EaseXppautDocTest` passes on f2fb6dca.
 - VS Code extension: 48 of 48.
 
 Not tested:
