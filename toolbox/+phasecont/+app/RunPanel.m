@@ -4544,10 +4544,12 @@ classdef RunPanel < handle
                     text = string(err.message);
                 end
                 % A switch that a click on a BP asked for is said short, as
-                % a failed switch of a press is.
+                % a failed switch of a press is. A typed Switch keeps the
+                % whole text, which can name the point that is not there.
                 whole = strings(1, 0);
-                if startsWith(err.identifier, "phasecont:engine:") ...
-                        && any(strcmpi(string(obj.LastCall(3:2:end)), "Switch"))
+                if startsWith(err.identifier, "phasecont:engine:") && ~isempty(obj.Pending) ...
+                        && isequal(string(lastValue(obj.LastCall(3:end), "Switch")), ...
+                        string(obj.Pending.Switch))
                     whole = text;
                     text = "The run failed: " + shortReason(extractAfter(text, ...
                         "The run failed: ")) + ".";
