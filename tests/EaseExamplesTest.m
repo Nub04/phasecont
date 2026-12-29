@@ -84,15 +84,18 @@ classdef EaseExamplesTest < matlab.unittest.TestCase
             st.applyLayout();
             label = findobj(st.Figure, "Tag", "pc-model-name");
             menu = findobj(st.Figure, "Tag", "pc-tool-examples");
-            % A hidden window places its controls a little later.
+            % A hidden window places its controls a little later, on a slow
+            % computer much later. Until then the label has its default width,
+            % 31 pixels.
             clock = tic;
             drawnow;
             name = getpixelposition(label, true);
-            while name(3) <= 31 && toc(clock) < 10
+            while name(3) <= 31 && toc(clock) < 90
                 pause(0.1);
                 drawnow;
                 name = getpixelposition(label, true);
             end
+            testCase.assertGreaterThan(name(3), 31, "the window did not lay out");
             box = getpixelposition(menu, true);
             % "Model: rabbits_and_sheep.ode" is about 170 pixels wide.
             testCase.verifyGreaterThanOrEqual(name(3), 200);

@@ -170,15 +170,18 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             st = testCase.open(EaseDiagramTest.Pitchfork);
             st.Plane.setWindow([-2 2 -1 1]);
             testCase.range(st, -1, 2);
-            % Runs long enough to still be going when Cancel is pressed.
+            % Runs long enough to still be going when Cancel is pressed. A fast
+            % computer can end the first ones while the press still goes.
             st.Runner.setSteps(100000);
             st.Runner.setMore("Hmax = 1e-5, H0 = 1e-5");
             b = testCase.one(st, "pc-slider-diagram-1");
             b.ButtonPushedFcn(b, struct());
             testCase.assertTrue(st.Runner.Busy, "the press ended before Cancel");
+            % Cancel adds at most the branch of the run that goes.
+            done = numel(st.Runner.Branches);
             st.Runner.cancel();
             testCase.assertTrue(st.Runner.waitRun(90));
-            testCase.verifyLessThanOrEqual(numel(st.Runner.Branches), 1);
+            testCase.verifyLessThanOrEqual(numel(st.Runner.Branches), done + 1);
             testCase.verifySubstring(st.Status, "Cancelled");
             testCase.verifySubstring(st.Status, "not followed");
         end
