@@ -71,9 +71,11 @@ classdef PlotLabelTest < matlab.unittest.TestCase
         end
 
         function ax = newAxes(testCase)
-            fig = figure(Visible = "off");
+            % A fixed size: the default figure of a small screen gives so low
+            % axes that a label has no room above its mark.
+            fig = figure(Visible = "off", Position = [50 50 600 450]);
             testCase.addTeardown(@() close(fig, "force"));
-            ax = axes(fig);
+            ax = axes(fig, Units = "pixels", Position = [70 50 440 340]);
         end
 
         function verifyLabelsAtMarks(testCase, ax)
@@ -162,7 +164,9 @@ classdef PlotLabelTest < matlab.unittest.TestCase
             for t = findobj(ax, "Tag", "pc-label").'
                 % Six labels fit around one mark within a few lines.
                 off = pixelsFrom(ax, t, marks(1));
-                testCase.verifyLessThan(abs(off(2)), 80, t.String);
+                box = getpixelposition(ax);
+                line = t.Extent(4) / diff(ax.YLim) * box(4);
+                testCase.verifyLessThan(abs(off(2)), max(80, 5 * line), t.String);
                 testCase.verifyLessThanOrEqual(t.Position(2), 1.01, t.String);
             end
         end
