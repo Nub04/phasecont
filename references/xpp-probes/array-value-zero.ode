@@ -1,6 +1,6 @@
 # array-value-zero: Which formulas does XPPAUT read as 0 on an array line? Measured on XPPAUT 8.5.2.
 # xpp: v1=0 v2=0 v3=0 v4=0 v5=0 v6=0 v7=0 v8=-0
-# pc: ODE0013,ODE0023,ODE0009
+# pc: ODE0013,ODE0023,ODE0009,ODE0089
 # states: 8
 # ruling: XPPAUT starts these elements at 0 without a message. PhaseCont refuses the lines (language.md, Values).
 x[1..8]'=0
