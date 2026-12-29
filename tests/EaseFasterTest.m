@@ -218,6 +218,20 @@ classdef EaseFasterTest < matlab.unittest.TestCase
             testCase.verifyGreaterThan(max(h.XData), 2 * pi);
         end
 
+        function anEditThatFailsLeavesTheRunsOverTheArrowsOfTheLine(testCase)
+            % On the phase line the arrows of the flow are drawn with the
+            % background, over what is there: the runs belong on top of them.
+            [~, p] = testCase.open(testCase.Cubic);
+            p.addTrajectory(0.2, 0);
+            p.RerunHook = @() error("test:stop", "stop");
+            testCase.verifyError(@() p.editParameter("h", 0.3), "test:stop");
+            tags = string(arrayfun(@(h) h.Tag, p.Axes.Children, "UniformOutput", false));
+            % The first child is drawn last.
+            testCase.assertTrue(any(tags == "pc-line-arrow") && any(tags == "pc-trajectory"));
+            testCase.verifyLessThan(max(find(tags == "pc-trajectory")), ...
+                min(find(tags == "pc-line-arrow")), strjoin(tags, " "));
+        end
+
         function aSetButtonWithTheAxesLastLeavesWhatSetStartLeaves(testCase)
             % The sets that end with a variable of the plane: two variables,
             % with and without a parameter, and four of which only x is named.

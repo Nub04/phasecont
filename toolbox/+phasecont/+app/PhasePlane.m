@@ -9012,8 +9012,10 @@ classdef PhasePlane < handle
             % The lines of the runs stay until the runs are computed again. With
             % another item they are drawn at once too: a point would change the
             % color that the next run takes. So are they with a variable drawn
-            % as an angle: the new value can end the wrapping (checkAngles).
-            keep = isempty(app.ManifoldRuns) && isempty(app.AngleNames) ...
+            % as an angle, since the new value can end the wrapping
+            % (checkAngles), and on the phase line, whose arrows are drawn over
+            % the runs that are there.
+            keep = isempty(app.ManifoldRuns) && isempty(app.AngleNames) && app.View ~= "line" ...
                 && all(cellfun(@(c) isa(c, "phasecont.Trajectory"), app.Items));
             app.dropManifoldRuns();
             from = app.Params;
