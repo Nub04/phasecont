@@ -418,6 +418,10 @@ classdef StudioDiagramLastTest < matlab.unittest.TestCase
             drawnow;
             line = findobj(st.Figure, "Tag", "pc-diagram-stable");
             ax = line(1).Parent;
+            % The axes of a slow machine are laid out late, and a label
+            % measured before that has a box for axes of another size.
+            fixtures.waitForPlaced(ax);
+            drawnow;
             labels = findobj(ax, "Tag", "pc-diagram-label");
             branchPoint = labels(contains(string(get(labels, "String")), "BP"));
             testCase.assertNumElements(branchPoint, 1);

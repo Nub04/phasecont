@@ -436,6 +436,7 @@ classdef OrbitPanelTest < matlab.unittest.TestCase
             % A hidden uiaxes computes automatic limits late.
             start = tic;
             while ~isequal([ax.XLim ax.YLim], [1 2 1 2]) && toc(start) < 30
+                drawnow;
                 pause(0.1);
             end
             testCase.assertEqual([ax.XLim ax.YLim], [1 2 1 2]);

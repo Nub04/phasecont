@@ -104,6 +104,7 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
             % Pixel width of the column of the plot tabs, read once it
             % stops changing: a hidden window lays out in passes.
             tabs = testCase.one(st, "pc-plane-tabs");
+            fixtures.waitForPlaced(tabs);
             w = NaN;
             for k = 1:20
                 drawnow;
@@ -550,6 +551,7 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
             testCase.resize(st, 1100, 700);
             testCase.verifyGreaterThanOrEqual(testCase.column(st), 550);
             ax = st.Plane.Axes;
+            fixtures.waitForPlaced(ax);
             for k = 1:20
                 drawnow;
                 if ax.InnerPosition(4) > 293
@@ -572,6 +574,8 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
                 edge = @(h) sum(getpixelposition(h, true) .* [1 0 1 0]);
                 strip = testCase.one(st, "pc-plane-strip");
                 last = testCase.one(st, "pc-t-start-double");
+                fixtures.waitForPlaced(strip, last, ...
+                    testCase.one(st, "pc-run-initial"), testCase.one(st, "pc-t-start"));
                 testCase.verifyLessThanOrEqual(edge(last), edge(strip) + 1);
                 run = getpixelposition(testCase.one(st, "pc-run-initial"), true);
                 box = getpixelposition(testCase.one(st, "pc-t-start"), true);
@@ -592,6 +596,8 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
                     drawnow;
                     testCase.column(st);
                     bar = testCase.one(st, "pc-buttons");
+                    buttons = arrayfun(@(tag) testCase.one(st, tag), tags, "UniformOutput", false);
+                    fixtures.waitForPlaced(bar, buttons{:});
                     for tag = tags
                         b = getpixelposition(testCase.one(st, tag), true);
                         testCase.verifyLessThanOrEqual(edge(testCase.one(st, tag)), ...
@@ -719,6 +725,7 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
             [st, p] = testCase.open("x'=x*(1-y)" + newline + "y'=y*(x-1)" + newline ...
                 + "init x=2,y=1" + newline + "done" + newline);
             testCase.resize(st, 1100, 700);
+            fixtures.waitForPlaced(p.Axes);
             p.setWindow([0 4 0 4]);
             drawnow;
             names = findobj(p.Axes, "Tag", "pc-point-name");

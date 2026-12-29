@@ -474,6 +474,7 @@ classdef EditorRepairsTest < matlab.unittest.TestCase
     methods
         function p = settled(~, control)
             % The pixel position once the layout has run.
+            fixtures.waitForPlaced(control);
             p = getpixelposition(control, true);
             for k = 1:50
                 pause(0.1);

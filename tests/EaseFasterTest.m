@@ -416,6 +416,11 @@ classdef EaseFasterTest < matlab.unittest.TestCase
             pause(1.5);
             drawnow;
             ax = st.Plane.Axes;
+            % The window of a slow machine lays out late: wait, and place the
+            % labels for the size that the axes then have.
+            fixtures.waitForPlaced(ax);
+            st.applyLayout();
+            drawnow;
             size_ = ax.InnerPosition(3:4);
             testCase.assertGreaterThan(size_(1), 500, mat2str(size_));
             name = findobj(ax, "Tag", "pc-point-name", "-and", "String", "P2");
