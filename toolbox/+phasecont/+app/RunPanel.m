@@ -276,7 +276,8 @@ classdef RunPanel < handle
         % Bits StaleBit (a step of a slider drag moved the parameters and
         % the seed waits), PickBit (a diagram click moves the plane),
         % UnsavedBit (the diagram has a branch that is in no session file),
-        % ShowAllBit and FramedBit (the view of the diagram).
+        % ShowAllBit and FramedBit (the view of the diagram), DrawBit (a
+        % draw is under way, so a step of the timer waits).
         Flags (1,1) uint8 = 0
         % What Start said it took by itself, in front of the status of its
         % run.
@@ -347,6 +348,10 @@ classdef RunPanel < handle
         % Branches that a run of a press of Diagram added are drawn, and their
         % labels have no places yet: the redraw at the end of the press does that.
         PartBit = uint8(64)
+        % The diagram is being drawn. MATLAB can run the timer inside a draw
+        % (uistack does); a step that ended a run there would draw the
+        % diagram anew under the draw that goes.
+        DrawBit = uint8(128)
         % MaxSteps of a run of the button Diagram while Steps is empty
         % (owner, 2026-12-23).
         DiagramSteps = 5000
@@ -1698,6 +1703,8 @@ classdef RunPanel < handle
                 return
             end
             ax = obj.Ui.Axes;
+            % In a name of its own: the hold ends when the name is used again.
+            held = obj.holdTicks(); %#ok<NASGU>
             delete(findobj(ax, "Tag", "pc-diagram-now"));
             plane = obj.Studio.Plane;
             % While a session opens, this panel is still the one of the old
@@ -1726,9 +1733,11 @@ classdef RunPanel < handle
                 try
                     uistack(h, "bottom");
                 catch err
-                    % The timer of a run changed the axes while uistack reordered
-                    % them: the mark stays on top of the curves.
-                    if err.identifier ~= "MATLAB:hg:BadChildrenPermutation"
+                    % A callback drew the diagram while uistack reordered the
+                    % axes: the mark stays on top of the curves, or is gone
+                    % with them and the new draw has its own.
+                    if ~any(string(err.identifier) == ["MATLAB:hg:BadChildrenPermutation" ...
+                            "MATLAB:uistack:PassedInvalidHandles"])
                         rethrow(err);
                     end
                 end
@@ -1751,7 +1760,8 @@ classdef RunPanel < handle
             % arrived and, when it has stopped, keep its branch. A failure
             % ends the run and goes to the status line, since an error in a
             % timer callback would only print.
-            if obj.InTick || ~isvalid(obj) || ~obj.Busy || isempty(obj.Current)
+            if obj.InTick || ~isvalid(obj) || ~obj.Busy || isempty(obj.Current) ...
+                    || bitand(obj.Flags, obj.DrawBit) ~= 0
                 return
             end
             obj.InTick = true;
@@ -2552,6 +2562,7 @@ classdef RunPanel < handle
                     job = obj.pressNext();
                 end
             end
+            obj.Studio.setBusy(false);
             press = obj.Pressing;
             replaced = obj.endPress(false);
             obj.refreshViews();
@@ -2600,15 +2611,7 @@ classdef RunPanel < handle
             said = whole;
             if any(obj.Pressing.Kind == ["switch" "back"])
                 obj.Pressing.Whole(end+1) = what + ": " + whole;
-                why = "the run stopped with an error";
-                if contains(whole, "singular matrix")
-                    why = "singular matrix";
-                elseif contains(whole, "not refined")
-                    why = "the point was not located well enough";
-                elseif contains(whole, "did not converge") || contains(whole, "Newton failed")
-                    why = "Newton's method did not converge";
-                end
-                said = why + " (hold the pointer on this line for more)";
+                said = shortReason(whole);
             end
             obj.Pressing.Failed(end+1) = what + ": " + said;
         end
@@ -2701,10 +2704,33 @@ classdef RunPanel < handle
             end
         end
 
+        function tf = comesBack(~, br)
+            % Whether the switched branch BR, which starts at its branch
+            % point, passes that point once more, running the same way, after
+            % its parameter turned back twice or more. It has then drawn what
+            % lies before the point, which a run back would follow, even when
+            % it leaves along the other branch from there.
+            tf = false;
+            if br.Type ~= "EP" || size(br.U, 1) < 4
+                return
+            end
+            X = [br.U, br.Alpha(:, 1)];
+            long = max(X, [], 1) - min(X, [], 1);
+            long(~(long > 0)) = 1;
+            far = vecnorm((X - X(1, :)) ./ long, 2, 2);
+            step = [0; vecnorm(diff(X) ./ long, 2, 2)];
+            % The rows that are within one step of the start.
+            for i = reshape(find(far(3:end) <= step(3:end)), 1, []) + 2
+                if turnsBack(br.Alpha(1:i, 1)) >= 2 && sameWay(br, 1, i)
+                    tf = true;
+                    return
+                end
+            end
+        end
+
         function tf = backAgain(obj, call)
             % Start the run back with CALL; TF is false when it cannot start.
             obj.Busy = false;
-            obj.Studio.setBusy(false);
             try
                 obj.launch(struct("Kind", "back", "Note", obj.Pressing.Note, ...
                     "Point", [], "Call", {call}, "Reach", []));
@@ -2888,7 +2914,10 @@ classdef RunPanel < handle
                 return
             end
             label = reshape(string({sp.Label}), [], 1);
-            p = arrayfun(@(s) s.P(br.FreeIndex), sp(:));
+            % Read at once: a property read per point through arrayfun takes
+            % most of the time on a closed loop with hundreds of points.
+            p = [sp.P];
+            p = reshape(p(br.FreeIndex, :), [], 1);
             U = reshape([sp.U], [], numel(sp)).';
             long = 1;
             plane = obj.Studio.Plane;
@@ -3137,13 +3166,18 @@ classdef RunPanel < handle
             end
             obj.Progress = points;
             obj.setStatus(strip(press.Said + " " + text));
-            if ~isempty(press.Whole)
-                % The status line's tooltip is its text; a failed switch
-                % adds what the line leaves out.
-                line = findall(obj.Studio.Figure, "Tag", "pc-status");
-                if isscalar(line)
-                    line.Tooltip = char(strjoin([obj.Studio.Status, press.Whole], newline));
-                end
+            obj.addToTooltip(press.Whole);
+        end
+
+        function addToTooltip(obj, whole)
+            % The status line's tooltip is its text; a failed switch adds
+            % WHOLE, what the line leaves out.
+            if isempty(whole)
+                return
+            end
+            line = findall(obj.Studio.Figure, "Tag", "pc-status");
+            if isscalar(line)
+                line.Tooltip = char(strjoin([obj.Studio.Status, whole], newline));
             end
         end
 
@@ -3162,14 +3196,20 @@ classdef RunPanel < handle
         function at = labelAnchor(obj, at)
             % The point of the label of a special point that holds AT, else
             % AT: a click on a label is a click on its point. A label in axes
-            % that are not laid out yet seems to cover the whole range.
-            [~, laidOut] = obj.plotSize();
+            % that are not laid out yet seems to cover the whole range, and so
+            % can a label that is not drawn yet, which reads [0 0 1 1] or else
+            % large: neither that nor three times the size that placeLabels
+            % counts for it is believed.
+            [wide, laidOut] = obj.plotSize();
             if ~laidOut
                 return
             end
+            px = wide ./ [diff(obj.Ui.Axes.XLim), diff(obj.Ui.Axes.YLim)];
             for t = findobj(obj.Ui.Axes, "Tag", "pc-diagram-label").'
                 e = t.Extent;
-                if at(1) >= e(1) && at(1) <= e(1) + e(3) && at(2) >= e(2) && at(2) <= e(2) + e(4)
+                fits = ~isequal(e, [0 0 1 1]) ...
+                    && all(e(3:4) .* px <= 3 * [8 * strlength(string(t.String)) + 2, 16]);
+                if fits && at(1) >= e(1) && at(1) <= e(1) + e(3) && at(2) >= e(2) && at(2) <= e(2) + e(4)
                     at = t.UserData(1:2);
                     return
                 end
@@ -4021,9 +4061,11 @@ classdef RunPanel < handle
             if kind == "back" && state ~= "cancelled" && ~obj.Pressing.Stopped && obj.repeats(br)
                 other = obj.Pressing.Other;
                 obj.Pressing.Other = cell(1, 0);
-                % The switched half can be the whole of a closed loop. No side
-                % is missing then, and another try would lie on it as well.
-                whole = obj.closedLoop(obj.Branches{end});
+                % The switched half can be the whole of a closed loop, or go
+                % once round one and come to the branch point from the other
+                % side. No side is missing then, and another try would lie on
+                % it as well.
+                whole = obj.closedLoop(obj.Branches{end}) || obj.comesBack(obj.Branches{end});
                 if ~whole && ~isempty(other) && obj.backAgain(other)
                     return
                 end
@@ -4061,7 +4103,16 @@ classdef RunPanel < handle
                 obj.View = "branches";
             end
             obj.Busy = false;
-            obj.Studio.setBusy(false);
+            if isempty(after) && (isempty(obj.Queue) || state == "cancelled")
+                % A press that goes on keeps the window busy: the next run
+                % starts in this step, and to give every control back and
+                % take it again costs more than a short run. So what runs
+                % between two runs of a press must not call requireIdle
+                % without the owner "run", nor set Enable on a control that
+                % disableForBusy takes: the release at the end of the press
+                % puts back the values from before its first run.
+                obj.Studio.setBusy(false);
+            end
             obj.Studio.diagramChanged();
             if isempty(br)
                 obj.viewBack();
@@ -4387,7 +4438,6 @@ classdef RunPanel < handle
             obj.Pressing.Held = struct("Br", br, "Call", {call}, "Hmax", h, ...
                 "Count", obj.Pressing.Count);
             obj.Busy = false;
-            obj.Studio.setBusy(false);
             try
                 if kind == "eq"
                     obj.startWith(direction, bounds, sprintf("Hmax = %.2g", h));
@@ -4496,11 +4546,34 @@ classdef RunPanel < handle
                 if err.identifier == "phasecont:app:bifurcationValue"
                     text = string(err.message);
                 end
+                % A switch that a click on a BP asked for is said short, as
+                % a failed switch of a press is, when the reason is known. A
+                % typed Switch keeps the whole text, which can name the point
+                % that is not there.
+                whole = strings(1, 0);
+                if startsWith(err.identifier, "phasecont:engine:") && ~isempty(obj.Pending) ...
+                        && isequal(string(lastValue(obj.LastCall(3:end), "Switch")), ...
+                        string(obj.Pending.Switch))
+                    cause = extractAfter(text, "The run failed: ");
+                    [said, known] = shortReason(cause);
+                    if contains(cause, "no special point")
+                        % This advice names boxes that Start reads; a press of
+                        % Diagram does not say it.
+                        said = "no branch point was reached: check From, To, Dir " ...
+                            + "and Steps (hold the pointer on this line for more)";
+                        known = true;
+                    end
+                    if known
+                        whole = text;
+                        text = "The run failed: " + said + ".";
+                    end
+                end
                 if ~isempty(obj.Reach)
                     % In front: the line is cut where the window ends.
                     text = unreached(obj.Reach) + " " + text;
                 end
                 obj.setStatus(text);
+                obj.addToTooltip(whole);
             end
             obj.Reach = [];
             obj.Before = [];
@@ -5078,6 +5151,7 @@ classdef RunPanel < handle
             % A drag of the diagram that is under way goes on from the view that
             % is drawn now, not from the one it started at.
             panned = onCleanup(@() obj.panAnew());
+            steps = obj.holdTicks(); %#ok<NASGU>
             obj.DrawnAs = [];
             obj.Flags = bitand(obj.Flags, bitcmp(obj.PartBit));
             obj.DrawnFor = [obj.View, obj.DiagramFree, obj.YAxis];
@@ -5159,6 +5233,7 @@ classdef RunPanel < handle
             end
             ax = obj.Ui.Axes;
             panned = onCleanup(@() obj.panAnew());
+            steps = obj.holdTicks(); %#ok<NASGU>
             obj.DrawnAs = [];
             obj.Flags = bitor(obj.Flags, obj.PartBit);
             delete(findobj(ax, "Tag", "pc-diagram-seed"));
@@ -5873,12 +5948,33 @@ classdef RunPanel < handle
                 if lap > 0
                     twin = obj.loopDrawn(br, lap);
                     rows = (1:lap).';
-                    at = find(arrayfun(@(s) s.Index, sp(:)) <= lap);
+                    at = find(reshape([sp.Index], [], 1) <= lap);
                     drawnSp = sp(at);
                 end
             end
+            % The way back from near the far end of a new branch follows that
+            % branch again down to its branch point. Those rows are drawn
+            % already: a second set of lines over them would fill the gaps of
+            % the dashes, and its points would be marked twice.
+            [from, other] = obj.retraced(br);
+            if from > 1
+                rows = rows(rows >= from);
+                index = reshape([sp.Index], [], 1);
+                at = at(index(at) >= from);
+                % The lines count their rows from FROM on.
+                drawnSp = struct("Label", {sp(at).Label}, "Index", ...
+                    num2cell(reshape([sp(at).Index], 1, []) - from + 1));
+            end
             if ~twin
-                stabilityRuns(ax, x(rows), hi(rows), stable(rows), color, drawnSp, ...
+                alpha = x;
+                value = hi;
+                if from > 1
+                    % Row FROM is drawn at the branch point itself, so that
+                    % the lines leave no gap there.
+                    alpha(from) = other.Alpha(1, 1);
+                    value(from) = obj.reduce(br, other.U(1, :));
+                end
+                stabilityRuns(ax, alpha(rows), value(rows), stable(rows), color, drawnSp, ...
                     px(at), py(at), unknown);
             end
             if br.Type == "LC" && way == ""
@@ -5888,6 +5984,11 @@ classdef RunPanel < handle
             ry = max([hi; lo(~isnan(lo))]) - min([hi; lo(~isnan(lo))]);
             % A point that a closed loop passes again has one ring.
             once = obj.firstVisits(br) == (1:numel(sp)).';
+            if from > 1
+                for j = find(once & reshape([sp.Index], [], 1) < from - 1).'
+                    once(j) = ~obj.hasPoint(other, sp(j));
+                end
+            end
             obj.drawSpecials(sp(once), px(once), py(once), rx, ry);
             if ~isempty(obj.Marks)
                 obj.drawMarks(k, br, color);
@@ -5907,6 +6008,98 @@ classdef RunPanel < handle
                 end
                 obj.Drawn(end+1) = struct("Index", k, "X", x, "Y", oh, ...
                     "Lo", nan(size(oh)), "SX", none, "SY", none, "SK", none);
+            end
+        end
+
+        function [row, other] = retraced(obj, br)
+            % ROW is the row of the equilibrium branch BR down to which it
+            % follows again the rows of the earlier drawn branch OTHER, or 1
+            % when it does not. OTHER starts at a branch point, and BR starts
+            % at a row in the far half of OTHER and goes back to that point.
+            row = 1;
+            other = [];
+            if br.Type ~= "EP" || size(br.U, 1) < 3
+                return
+            end
+            for k = [obj.Drawn.Index]
+                drawn = obj.Branches{k};
+                if drawn.Type ~= "EP" || ~isequal(drawn.FreeIndex, br.FreeIndex) ...
+                        || ~isequal(drawn.P([1:drawn.FreeIndex-1, drawn.FreeIndex+1:end]), ...
+                        br.P([1:br.FreeIndex-1, br.FreeIndex+1:end]))
+                    continue
+                end
+                % A run that starts at a row of a branch has that row first.
+                i = find(all(drawn.U == br.U(1, :), 2), 1);
+                if isempty(i) || i <= size(drawn.U, 1) / 2 || drawn.Alpha(i, 1) ~= br.Alpha(1, 1) ...
+                        || ~obj.startsAtPoint(drawn)
+                    continue
+                end
+                X = [br.U, br.Alpha(:, 1)];
+                Z = [drawn.U(1:i, :), drawn.Alpha(1:i, 1)];
+                long = max(Z, [], 1) - min(Z, [], 1);
+                long(~(long > 0)) = 1;
+                X = X ./ long;
+                Z = Z ./ long;
+                [far, last] = min(vecnorm(X - Z(1, :), 2, 2));
+                near = diff(X(max(last - 1, 1):min(last + 1, size(X, 1)), :), 1, 1);
+                if last < 2 || far > max(vecnorm(near, 2, 2))
+                    continue
+                end
+                along = diff(Z, 1, 1);
+                chord = vecnorm(along, 2, 2);
+                on = true;
+                for j = max(2, round(last * [1 2 3] / 4))
+                    t = min(max(sum((X(j, :) - Z(1:end-1, :)) .* along, 2) ...
+                        ./ max(chord.^2, realmin), 0), 1);
+                    off = vecnorm(X(j, :) - Z(1:end-1, :) - t .* along, 2, 2);
+                    % A chord misses its curve by less than its length.
+                    on = on && any(off <= chord);
+                end
+                if on
+                    % The row beside the point on the side of the drawn rows.
+                    row = last - (sum((X(last, :) - Z(1, :)) .* along(1, :)) < 0);
+                    other = drawn;
+                    return
+                end
+            end
+        end
+
+        function tf = startsAtPoint(obj, br)
+            % Whether BR starts at a branch point of a drawn branch.
+            tf = false;
+            point = struct("Label", "BP", "U", br.U(1, :).', "P", br.P);
+            point.P(br.FreeIndex) = br.Alpha(1, 1);
+            for k = reshape(unique([obj.Drawn.Index]), 1, [])
+                tf = tf || obj.hasPoint(obj.Branches{k}, point);
+            end
+        end
+
+        function tf = hasPoint(obj, br, point)
+            % Whether BR has a special point with the label of POINT at its
+            % place, within SameBranch.
+            tf = false;
+            sp = br.Specials;
+            for j = 1:numel(sp)
+                if sp(j).Label == point.Label ...
+                        && abs(sp(j).P(br.FreeIndex) - point.P(br.FreeIndex)) ...
+                        <= obj.SameBranch * max(1, abs(point.P(br.FreeIndex))) ...
+                        && obj.sameState(sp(j).U(:), point.U(:))
+                    tf = true;
+                    return
+                end
+            end
+        end
+
+        function done = holdTicks(obj)
+            % Keep steps of the timer out until DONE is cleared.
+            was = bitand(obj.Flags, obj.DrawBit);
+            obj.Flags = bitor(obj.Flags, obj.DrawBit);
+            done = onCleanup(@() obj.letTicks(was));
+        end
+
+        function letTicks(obj, was)
+            if isvalid(obj) && was == 0
+                obj.Flags = bitand(obj.Flags, bitcmp(obj.DrawBit));
             end
         end
 
@@ -7056,6 +7249,24 @@ k = find(labels == label, 1);
 if ~isempty(k)
     text = label + " is " + words(k) + ".";
 end
+end
+
+function [said, known] = shortReason(whole)
+% Why a switch at a branch point failed, in a few words; WHOLE is the text
+% of the error, which the tooltip of the status line keeps. KNOWN is false
+% when the words name no reason.
+why = "the run stopped with an error";
+known = true;
+if contains(whole, "singular matrix")
+    why = "singular matrix";
+elseif contains(whole, "not refined")
+    why = "the point was not located well enough";
+elseif contains(whole, "did not converge") || contains(whole, "Newton failed")
+    why = "Newton's method did not converge";
+else
+    known = false;
+end
+said = why + " (hold the pointer on this line for more)";
 end
 
 function tol = lastTolX(call)

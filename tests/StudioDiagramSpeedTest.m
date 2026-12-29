@@ -100,6 +100,14 @@ classdef StudioDiagramSpeedTest < matlab.unittest.TestCase
             c = arrayfun(@(l) [l.XData([1 end]) l.YData([1 end])], h, "UniformOutput", false);
         end
 
+        function stopClock(~)
+            % The step of a run that starts later has a timer of its own.
+            clock = timerfindall("Tag", "pc-run-timer");
+            if ~isempty(clock)
+                stop(clock);
+            end
+        end
+
         function longRuns(~, st)
             % Runs that are still going when the test acts on them.
             st.Runner.setSteps(100000);
@@ -156,8 +164,13 @@ classdef StudioDiagramSpeedTest < matlab.unittest.TestCase
             b.ButtonPushedFcn(b, struct());
             ax = testCase.diagramAxes(st);
             seen = zeros(0, 2);
+            % The test drives the steps. The timer of a run would take one
+            % between two lines below and draw the labels anew while they are
+            % read.
+            testCase.stopClock();
             while r.Busy
                 r.tick();
+                testCase.stopClock();
                 lines = findobj(ax, "-regexp", "Tag", "^pc-diagram-(stable|unstable)$");
                 rings = findobj(ax, "Tag", "pc-diagram-special");
                 if r.Busy && ~isempty(r.Branches)
