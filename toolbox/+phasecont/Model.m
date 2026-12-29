@@ -570,9 +570,16 @@ classdef Model < handle & matlab.mixin.CustomDisplay
                 options.CapturedAsParams = false
                 options.Evaluator (1,1) string {mustBeMember(options.Evaluator, ["" "jit" "fallback" "aot"])} = ""
             end
+            % Test Init as given: a conversion, a function output or an index
+            % can drop a zero imaginary part, and which of them does differs
+            % between MATLAB releases.
+            if isnumeric(options.Init) && ~isreal(options.Init)
+                error("phasecont:model:badValue", ...
+                    "Init must hold finite real numbers.");
+            end
             options.Init = phasecont.internal.initVector(options.Init);
             options.Params = phasecont.internal.scalarStruct(options.Params, "Params");
-            % Indexing drops a zero imaginary part, so test Init as given.
+            % double of a string can give a complex number.
             if ~isreal(options.Init)
                 error("phasecont:model:badValue", ...
                     "Init must hold finite real numbers.");
@@ -627,8 +634,15 @@ classdef Model < handle & matlab.mixin.CustomDisplay
             given = ~isempty(options.Init) || ~isempty(fieldnames(options.Params)) ...
                 || ~isempty(options.StateNames);
             if ext == ".m"
+                % Test Init as given: a conversion, a function output or an index
+                % can drop a zero imaginary part, and which of them does differs
+                % between MATLAB releases.
+                if isnumeric(options.Init) && ~isreal(options.Init)
+                    error("phasecont:model:badValue", ...
+                        "Init must hold finite real numbers.");
+                end
                 options.Init = phasecont.internal.initVector(options.Init);
-                % Indexing drops a zero imaginary part, so test Init as given.
+                % double of a string can give a complex number.
                 if ~isreal(options.Init)
                     error("phasecont:model:badValue", ...
                         "Init must hold finite real numbers.");
