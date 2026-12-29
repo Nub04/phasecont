@@ -183,7 +183,14 @@ classdef ContinuationRepairsTest < matlab.unittest.TestCase
                 "pc-cli", "tests", "fixtures", "brus_lc_win64.pcsession.json");
             r = phasecont.session.replay(file);
             testCase.verifyTrue(r.Pass);
-            testCase.verifyEqual(r.Comparison, "values");
+            % The file was written on one computer. Another processor or engine
+            % can give the cycles with another phase and mesh, and replay then
+            % compares the orbits (help phasecont.session.replay).
+            testCase.verifyTrue(any(r.Comparison == ["values" "orbits"]), r.Comparison);
+            testCase.verifyTrue(r.LabelsMatch && r.StopMatch);
+            if r.Comparison == "values"
+                testCase.verifyLessThanOrEqual(r.MaxRelDiff, 1e-8);
+            end
             S = phasecont.internal.sessionCodec.readFile(file);
             rec = S.Records{1};
             n = rec.N;
