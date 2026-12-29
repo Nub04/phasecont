@@ -1152,7 +1152,7 @@ classdef sessionCodec
                 phasecont.internal.displayError("phasecont:session:badFile", ...
                     "The ""%s"" of an array block is not valid base64.", key);
             end
-            bytes = reshape(matlab.net.base64decode(text), 1, []);
+            bytes = base64Bytes(text);
         end
 
         function a = decodeXor1(s, version)
@@ -1280,6 +1280,29 @@ for first = 0:part:n-1
         bitand(bitshift(v, -6), 63); bitand(v, 63)] + 1);
     % The characters behind the last byte stay "=".
     text(first / 3 * 4 + (1:numel(t) - pad)) = t(1:end-pad);
+end
+end
+
+function bytes = base64Bytes(text)
+% The bytes of TEXT, which isCanonicalBase64 accepted, as
+% matlab.net.base64decode returns them in a row. That function takes longer
+% on the arrays of a large run.
+six = zeros(1, 256, "uint8");
+six(double(base64Alphabet()) + 1) = 0:63;
+n = numel(text);
+pad = (text(n) == '=') + (text(n) == '=' && text(n-1) == '=');
+bytes = zeros(1, n / 4 * 3 - pad, "uint8");
+% A part at a time, as base64Text does; a part holds whole groups of 4.
+part = 4 * 2^14;
+for first = 0:part:n-1
+    v = uint32(six(uint16(text(first+1:min(first + part, n))) + 1));
+    v = reshape(v, 4, []);
+    w = bitor(bitor(bitshift(v(1, :), 18), bitshift(v(2, :), 12)), ...
+        bitor(bitshift(v(3, :), 6), v(4, :)));
+    b = uint8([bitshift(w, -16); bitand(bitshift(w, -8), 255); bitand(w, 255)]);
+    at = first / 4 * 3;
+    keep = min(numel(b), numel(bytes) - at);
+    bytes(at + (1:keep)) = b(1:keep);
 end
 end
 

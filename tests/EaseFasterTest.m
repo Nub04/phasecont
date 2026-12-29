@@ -274,5 +274,20 @@ classdef EaseFasterTest < matlab.unittest.TestCase
                 testCase.verifyEqual(back.Items{1}.X, tr.X);
             end
         end
+
+        function theArraysOfASessionDecodeToTheSameBytes(testCase)
+            % Blocks of k numbers, so 8*k bytes: every ending of a base64
+            % text, and sizes about the part in which the text is decoded
+            % (49152 bytes, 6144 numbers).
+            stream = RandStream("mt19937ar", Seed = 1);
+            for k = [1:6 6143:6145 12288 20000]
+                bytes = uint8(randi(stream, [0 255], 1, 8 * k));
+                s = struct("shape", [1 k], "f64le", string(matlab.net.base64encode(bytes)));
+                got = phasecont.internal.sessionCodec.decode(s, 2);
+                testCase.verifyEqual(typecast(got, "uint8"), bytes, "numbers " + k);
+            end
+            testCase.verifyError(@() phasecont.internal.sessionCodec.decode( ...
+                struct("shape", [1 1], "f64le", "AAAAAAAAAAB="), 2), "phasecont:session:badFile");
+        end
     end
 end
