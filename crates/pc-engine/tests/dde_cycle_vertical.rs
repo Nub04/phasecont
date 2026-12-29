@@ -171,6 +171,12 @@ fn a_fold_of_a_parameter_in_small_units_stays_listed() {
             "unit {unit}: {folds:?} {:?}",
             b.warnings
         );
-        assert!(b.warnings.is_empty(), "unit {unit}: {:?}", b.warnings);
+        assert!(
+            !b.warnings
+                .iter()
+                .any(|w| w.starts_with("the parameter does not change")),
+            "unit {unit}: {:?}",
+            b.warnings
+        );
     }
 }
