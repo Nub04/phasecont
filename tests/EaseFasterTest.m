@@ -9,6 +9,11 @@ classdef EaseFasterTest < matlab.unittest.TestCase
             "y'=-sin(x)-c*y" + newline + "init x=1,y=0" + newline + "done" + newline
     end
 
+    properties
+        % The window whose new lines countLines notes.
+        Counted
+    end
+
     methods (TestClassSetup)
         function addToolbox(testCase)
             root = fileparts(fileparts(mfilename("fullpath")));
@@ -49,6 +54,20 @@ classdef EaseFasterTest < matlab.unittest.TestCase
             tabs.SelectedTab = tabs.Children(string({tabs.Children.Title}) == title);
             tabs.SelectionChangedFcn(tabs, struct("NewValue", tabs.SelectedTab, "OldValue", old));
         end
+
+        function countLines(testCase, st)
+            % Note the tag of every line made from now on in the figure.
+            testCase.Counted = st.Figure;
+            setappdata(st.Figure, "made", strings(0, 1));
+            fig = st.Figure;
+            set(groot, "defaultLineCreateFcn", @(h, ~) setappdata(fig, "made", ...
+                [getappdata(fig, "made"); string(h.Tag)]));
+            testCase.addTeardown(@() set(groot, "defaultLineCreateFcn", "remove"));
+        end
+
+        function n = made(testCase, tag)
+            n = nnz(getappdata(testCase.Counted, "made") == tag);
+        end
     end
 
     methods (Test)
@@ -82,6 +101,38 @@ classdef EaseFasterTest < matlab.unittest.TestCase
             testCase.verifyEmpty(st.Figure.WindowScrollWheelFcn);
             st.show("Plane");
             testCase.verifyNotEmpty(st.Figure.WindowScrollWheelFcn);
+        end
+
+        function anEditDrawsTheRunsOnce(testCase)
+            [st, p] = testCase.open(testCase.Pendulum);
+            p.addTrajectory(1, 0.5);
+            p.addTrajectory(-2, 0.5);
+            lines = numel(findobj(p.Axes, "Tag", "pc-trajectory"));
+            testCase.countLines(st);
+            p.editParameter("c", 0.5);
+            testCase.verifyEqual(testCase.made("pc-trajectory"), lines);
+        end
+
+        function theNextRunAfterAnEditTakesTheSameColor(testCase)
+            % Clicked equilibria take places of the color order when they
+            % are drawn, so with one of them the items are drawn as before. The
+            % expected rows of the color order are those of the toolbox before
+            % this change.
+            for runs = [false true]
+                [~, p] = testCase.open(testCase.Pendulum);
+                p.setClickMode("Equilibrium");
+                p.clickAt(0.1, 0.1);
+                p.clickAt(3, 0.05);
+                p.setClickMode("Integrate");
+                if runs
+                    p.addTrajectory(1, 0.5);
+                end
+                p.editParameter("c", 0.5);
+                p.addTrajectory(-2, 0.5);
+                h = findobj(p.Axes, "Tag", "pc-trajectory");
+                place = find(ismember(p.Axes.ColorOrder, h(1).Color, "rows"));
+                testCase.verifyEqual(place, 1 + 6 * runs, "runs: " + runs);
+            end
         end
     end
 end

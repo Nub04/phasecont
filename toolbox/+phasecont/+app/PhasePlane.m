@@ -5350,7 +5350,11 @@ classdef PhasePlane < handle
 
         % ---- drawing ----
 
-        function redraw(app)
+        function redraw(app, itemsLater)
+            % With ITEMSLATER the caller draws the items itself.
+            if nargin < 2
+                itemsLater = false;
+            end
             ax = app.Axes;
             ax.XLim = app.Window(1:2);
             ax.YLim = app.Window(3:4);
@@ -5381,7 +5385,9 @@ classdef PhasePlane < handle
                 ax.YLabel.VerticalAlignmentMode = "auto";
             end
             app.redrawBackground();
-            app.redrawItems();
+            if ~itemsLater
+                app.redrawItems();
+            end
             app.drawMoved();
         end
 
@@ -8950,6 +8956,11 @@ classdef PhasePlane < handle
             pick = app.pickState();
             listed = app.AutoEquilibria;
             listedNames = app.pointNames(numel(listed));
+            % The lines of the runs stay until the runs are computed again. With
+            % another item they are drawn at once too: a point would change the
+            % color that the next run takes.
+            keep = isempty(app.ManifoldRuns) ...
+                && all(cellfun(@(c) isa(c, "phasecont.Trajectory"), app.Items));
             app.dropManifoldRuns();
             from = app.Params;
             was = app.DragLost;
@@ -8966,7 +8977,7 @@ classdef PhasePlane < handle
             app.Params(idx) = double(values(:));
             app.Moved = [];
             app.refreshControls();
-            app.redraw();
+            app.redraw(keep);
             msg = strjoin(compose("%s = %.6g", names(:), double(values(:))), ", ") + ".";
             app.setStatus(msg + app.tellPanels("params"));
             app.ToFollow = {from, listed, listedNames, pick};
