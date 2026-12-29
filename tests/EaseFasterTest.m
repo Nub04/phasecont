@@ -218,6 +218,65 @@ classdef EaseFasterTest < matlab.unittest.TestCase
             testCase.verifyGreaterThan(max(h.XData), 2 * pi);
         end
 
+        function aSetButtonWithTheAxesLastLeavesWhatSetStartLeaves(testCase)
+            % The sets that end with a variable of the plane: two variables,
+            % with and without a parameter, and four of which only x is named.
+            nl = newline;
+            two = "par a=1" + nl + "x'=a*y-x" + nl + "y'=x-y" + nl + "init x=0,y=0" + nl;
+            four = "par a=1" + nl + "x'=a*y-x" + nl + "y'=z-y" + nl + "z'=w-z" + nl ...
+                + "w'=-w+x" + nl + "init x=0,y=0,z=0,w=0" + nl;
+            cases = {two, ["x" "y"], [2 0.5], []
+                two, ["y" "x"], [-1 3], 2
+                four, "x", 1.5, []
+                four, ["w" "x"], [1 2], 3};
+            for k = 1:size(cases, 1)
+                [text, names, values, a] = deal(cases{k, :});
+                line = strjoin(compose("%s=%g", names(:), values(:)), ", ");
+                if ~isempty(a)
+                    line = "a=" + a + ", " + line;
+                end
+                [st1, p1] = testCase.open(text + "set s {" + line + "}" + nl + "done");
+                [st2, p2] = testCase.open(text + "set s {" + line + "}" + nl + "done");
+                b = testCase.tagged(st1, "pc-set");
+                b.ButtonPushedFcn(b, struct());
+                for name = sort(names)
+                    p2.setStart(name, values(names == name));
+                end
+                if ~isempty(a)
+                    p2.editParameters("a", a);
+                end
+                what = "case " + k;
+                testCase.verifyEqual(p1.Slice, p2.Slice, what);
+                testCase.verifyEqual(p1.Params, p2.Params, what);
+                testCase.verifyEqual(testCase.entries(st1), testCase.entries(st2), what);
+                testCase.verifySubstring(st1.Status, "start values", what);
+            end
+        end
+
+        function theWheelCallbackIsThereInTheThreeDViewAndOnTheDiagramAlone(testCase)
+            text = "x'=y" + newline + "y'=z" + newline + "z'=-x-y-z" + newline ...
+                + "init x=1,y=0,z=0" + newline + "done" + newline;
+            [st, p] = testCase.open(text);
+            tabs = testCase.tagged(st, "pc-plane-tabs");
+            p.setZAxis("z");
+            testCase.tab(tabs, "3D");
+            testCase.verifyNotEmpty(st.Figure.WindowScrollWheelFcn, "3D");
+            testCase.tab(tabs, "Time");
+            testCase.verifyEmpty(st.Figure.WindowScrollWheelFcn, "Time");
+            testCase.tab(tabs, "3D");
+            testCase.verifyNotEmpty(st.Figure.WindowScrollWheelFcn, "3D again");
+            st.Figure.Position = [40 40 700 600];
+            drawnow;
+            st.applyLayout();
+            testCase.assertEqual(st.LayoutMode, "narrow");
+            st.show("Diagram");
+            testCase.verifyNotEmpty(st.Figure.WindowScrollWheelFcn, "the diagram alone");
+            st.show("LaTeX");
+            testCase.verifyEmpty(st.Figure.WindowScrollWheelFcn, "LaTeX");
+            st.show("Diagram");
+            testCase.verifyNotEmpty(st.Figure.WindowScrollWheelFcn, "the diagram again");
+        end
+
         function aSetButtonLeavesWhatSetStartLeaves(testCase)
             % Four variables, so that two are off the axes, and three, with
             % one. A set of start values alone, and one with a parameter.
