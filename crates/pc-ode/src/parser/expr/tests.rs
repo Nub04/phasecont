@@ -675,8 +675,37 @@ fn index_forms_after_a_name() {
     assert_eq!(clean("x[j]"), vi("x", var(IndexOp::None, 0)));
     assert_eq!(clean("x[j+1]"), vi("x", var(IndexOp::Add, 1)));
     assert_eq!(clean("x[j-1]"), vi("x", var(IndexOp::Sub, 1)));
-    assert_eq!(clean("x[J*2]"), vi("x", var(IndexOp::Mul, 2)));
-    assert_eq!(clean("x[ j + 1 ]"), vi("x", var(IndexOp::Add, 1)));
+    assert_eq!(clean("x[j*2]"), vi("x", var(IndexOp::Mul, 2)));
+    assert_eq!(clean("x[j + 1 ]"), vi("x", var(IndexOp::Add, 1)));
+    assert_eq!(clean("x[1..10]"), vi("x", range(1, 10)));
+    assert_eq!(clean("x[10..1]"), vi("x", range(10, 1)));
+    assert_eq!(clean("x[1 .. 3]"), vi("x", range(1, 3)));
+    assert_eq!(
+        clean("x[j]-x[j-1]"),
+        bin(
+            B::Sub,
+            vi("x", var(IndexOp::None, 0)),
+            vi("x", var(IndexOp::Sub, 1))
+        )
+    );
+    assert_eq!(
+        clean("f[j](x)"),
+        Expr::Call {
+            name: Box::new(ident("f", Some(var(IndexOp::None, 0)))),
+            args: vec![v("x")],
+            span: DUMMY_SPAN,
+        }
+    );
+}
+
+/// `J` is the index too, with a warning, since XPPAUT 8.5.2 reads it as 0.
+#[test]
+fn an_upper_case_index_is_the_same_form() {
+    let (e, diags) = parse("x[J*2]");
+    assert_eq!(e.strip_spans(), vi("x", var(IndexOp::Mul, 2)));
+    let found: Vec<Code> = diags.iter().map(|d| d.code).collect();
+    assert_eq!(found, [UPPER_CASE_INDEX]);
+    assert_eq!(clean("x[j + 1 ]"), vi("x", var(IndexOp::Add, 1)));
     assert_eq!(clean("x[1..10]"), vi("x", range(1, 10)));
     assert_eq!(clean("x[10..1]"), vi("x", range(10, 1)));
     assert_eq!(clean("x[1 .. 3]"), vi("x", range(1, 3)));

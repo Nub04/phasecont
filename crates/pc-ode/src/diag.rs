@@ -521,6 +521,12 @@ pub const CODES: &[(Code, Severity, &str)] = &[
         Severity::Warning,
         "a comment on an `@` line that XPPAUT 8.5.2 reads an option in",
     ),
+    // Expression parser: an index that XPPAUT reads as 0.
+    (
+        Code(89),
+        Severity::Warning,
+        "an index such as `[J]` or `[ j]`, which XPPAUT 8.5.2 reads as 0",
+    ),
 ];
 
 #[cfg(test)]

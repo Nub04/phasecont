@@ -586,6 +586,150 @@ fn a_table_that_reads_no_state_stays_silent() {
     }
 }
 
+// --- an index that XPPAUT reads as 0 ----------------------------------
+
+const UPPER_CASE_INDEX: Code = Code(89);
+
+/// XPPAUT 8.5.2 reads `[J]`, `[J+1]`, `[J-1]` and `[J*2]` as 0; only `j` is the index there.
+/// Each line kind that takes an index gives one warning for each form written on it, and the
+/// reading stays that of `[j]`.
+#[test]
+fn an_upper_case_index_warns() {
+    let values = |src: &str| pc_ode::write_expanded(&loaded(src).0);
+    for (src, written) in [
+        ("x[1..3]'=-[J]*x[j]\n", &["[J]"][..]),
+        ("dy[1..3]/dt=-[J]*y[j]\n", &["[J]"]),
+        ("DY[1..3]/DT=-[J]*Y[j]\n", &["[J]"]),
+        ("f[1..3](u)=u*[J]\nx'=f1(1)\n", &["[J]"]),
+        ("x[1..3]'=[J+1]\n", &["[J+1]"]),
+        ("x0'=1\nx[1..3]'=1\ny[1..3]'=x[J-1]\n", &["[J-1]"]),
+        ("x[1..3]'=[J*2]\n", &["[J*2]"]),
+        ("x[1..3]'=[ J ]\n", &["[ J ]"]),
+        // A line that goes on inside the brackets.
+        ("x[1..3]'=[J \\\n +1]\n", &["[J \\\n +1]"]),
+        ("x'=0\naux a[1..3]=[J]\n", &["[J]"]),
+        ("x'=0\na[1..3]=[J]\n", &["[J]"]),
+        ("x'=0\n!a[1..3]=[J]\n", &["[J]"]),
+        ("par p[1..3]=[J]\nx'=p1\n", &["[J]"]),
+        ("x[1..3]'=0\ninit x[1..3]=[J]\n", &["[J]"]),
+        ("x[1..3]'=0\nx[1..3](0)=[J]\n", &["[J]"]),
+        ("%[1..3]\ny[J]'=[J]\n%\n", &["[J]", "[J]"]),
+        ("x'=0\nx[1..3]'=1\nglobal 1 t-.5 {x[1..3]=[J]}\n", &["[J]"]),
+        ("table h[1..3] % 2 0 1 [J]\nx'=h1(0)\n", &["[J]"]),
+        ("x'=0\n%[1..2]\nwiener w[J]\n%\n", &["[J]"]),
+        ("x1(t+1)=x1\nx[2..3](t+1)=x1+[J]\n", &["[J]"]),
+        ("f[1..3](u)=u\nx[1..3]'=f[J](1)\n", &["[J]"]),
+    ] {
+        let src = format!("{src}done\n");
+        let all = diags(&src);
+        assert!(
+            all.iter().all(|d| d.severity == Severity::Warning),
+            "{src:?}: {all:#?}"
+        );
+        let found: Vec<&Diagnostic> = all.iter().filter(|d| d.code == UPPER_CASE_INDEX).collect();
+        let spans: Vec<&str> = found
+            .iter()
+            .map(|d| &src[d.span.start()..d.span.end()])
+            .collect();
+        assert_eq!(spans, written, "{src:?}: {all:#?}");
+        let mut repaired = src.clone();
+        for d in found.iter().rev() {
+            assert!(d.message.contains("XPPAUT 8.5.2 reads"), "{}", d.message);
+            assert!(d.message.contains("as 0"), "{}", d.message);
+            assert!(d.message.contains("[j"), "{}", d.message);
+            assert!(!d.message.chars().any(char::is_control), "{:?}", d.message);
+            repaired = fixed(&repaired, d);
+        }
+        without(&repaired, UPPER_CASE_INDEX);
+        assert_eq!(values(&repaired), values(&src), "{src:?}");
+    }
+    // The index as XPPAUT reads it, and an upper-case `J` that is no index.
+    for src in [
+        "x[1..3]'=-[j]*x[j]\n",
+        "X[1..3]'=[j+1]\n",
+        "par J=2\nx'=J*x\n",
+        "x'=0\n# x[J]\n",
+    ] {
+        without(&format!("{src}done\n"), UPPER_CASE_INDEX);
+    }
+}
+
+/// XPPAUT 8.5.2 reads `[ j]`, with any blank between the `[` and the `j`, as 0 too (measured
+/// 2026-12-25). Blanks further in, and blanks in a constant index or a range, change nothing.
+#[test]
+fn a_blank_in_front_of_the_index_letter_warns() {
+    let values = |src: &str| pc_ode::write_expanded(&loaded(src).0);
+    for (src, written) in [
+        ("x[1..3]'=[ j]\n", &["[ j]"][..]),
+        ("x[1..3]'=[\tj]\n", &["[\tj]"]),
+        ("x[1..3]'=[  j]\n", &["[  j]"]),
+        ("x[1..3]'=[\u{c}j]\n", &["[\u{c}j]"]),
+        ("x[1..3]'=[\u{b}j]\n", &["[\u{b}j]"]),
+        ("x[1..3]'=[ j+1]\n", &["[ j+1]"]),
+        ("x[1..3]'=[ j + 1 ]\n", &["[ j + 1 ]"]),
+        ("x[1..3]'=[ j ]\n", &["[ j ]"]),
+        ("x'=0\naux a[1..3]=[ j]\n", &["[ j]"]),
+        ("par p[1..3]=[ j]\nx'=p1\n", &["[ j]"]),
+        ("x[1..3]'=0\ninit x[1..3]=[ j]\n", &["[ j]"]),
+        ("%[1..3]\ny[ j]'=[j]\n%\n", &["[ j]"]),
+        ("%[1..2]\nf[j](u[ j])=u[j]\n%\nx'=f1(1)\n", &["[ j]"]),
+    ] {
+        let src = format!("{src}done\n");
+        let all = diags(&src);
+        let found: Vec<&Diagnostic> = all.iter().filter(|d| d.code == UPPER_CASE_INDEX).collect();
+        let spans: Vec<&str> = found
+            .iter()
+            .map(|d| &src[d.span.start()..d.span.end()])
+            .collect();
+        assert_eq!(spans, written, "{src:?}: {all:#?}");
+        let mut repaired = src.clone();
+        for d in found.iter().rev() {
+            assert_eq!(d.severity, Severity::Warning);
+            assert!(d.message.contains("XPPAUT 8.5.2 reads"), "{}", d.message);
+            assert!(d.message.contains("as 0"), "{}", d.message);
+            assert!(d.message.contains("blank"), "{}", d.message);
+            assert!(!d.message.contains("upper case"), "{}", d.message);
+            assert!(!d.message.chars().any(char::is_control), "{:?}", d.message);
+            repaired = fixed(&repaired, d);
+        }
+        without(&repaired, UPPER_CASE_INDEX);
+        assert_eq!(values(&repaired), values(&src), "{src:?}");
+    }
+    // XPPAUT 8.5.2 skips the blanks of the value on a range line with `(0)=`, so those read as
+    // the index there (measured 2026-12-25). An upper-case `J` still reads as 0.
+    for line in ["[ j]", "[\tj]", "[ j+1]", "[ j ]", "2*[ j]", "1+[ j]*[\tj]"] {
+        without(
+            &format!("x[1..3]'=0\nx[1..3](0)={line}\ndone\n"),
+            UPPER_CASE_INDEX,
+        );
+    }
+    let upper = one("x[1..3]'=0\nx[1..3](0)=[ J]\ndone\n", UPPER_CASE_INDEX);
+    assert!(upper.message.contains("upper case"), "{}", upper.message);
+    let upper = one("x[1..3]'=0\nx[1..3](0)=2*[J]\ndone\n", UPPER_CASE_INDEX);
+    assert!(upper.message.contains("upper case"), "{}", upper.message);
+    // In a block the same line reads as 0, and so does an `init` line.
+    for src in [
+        "%[1..3]\nx[j]'=0\nx[j](0)=[ j]\n%\n",
+        "%[1..3]\nx[j]'=0\ninit x[j]=[ j]\n%\n",
+    ] {
+        one(&format!("{src}done\n"), UPPER_CASE_INDEX);
+    }
+    // Both faults give one warning, which names the `J`: that alone reads as 0 on every line.
+    let both = one("x[1..3]'=[ J]\ndone\n", UPPER_CASE_INDEX);
+    assert!(both.message.contains("upper case"), "{}", both.message);
+    // XPPAUT reads each of these as written.
+    for src in [
+        "x[1..3]'=[j ]\n",
+        "x[1..3]'=[j\t]\n",
+        "x[1..3]'=[j + 1]\n",
+        "x[1..3]'=[j +1]\n",
+        "y[1..3]'=1\nx[ 1..3]'=y[ 1]+y[2 ]\n",
+        "x[1 ..3]'=1\ny[1.. 3]'=1\n",
+    ] {
+        without(&format!("{src}done\n"), UPPER_CASE_INDEX);
+    }
+}
+
 // --- an initial value on a range that counts down ----------------------
 
 /// XPPAUT 8.5.2 leaves every value of `y[3..1](0)=` at 0. An `init` line, a block that counts
