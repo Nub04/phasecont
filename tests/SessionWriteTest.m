@@ -81,7 +81,9 @@ classdef SessionWriteTest < matlab.unittest.TestCase
                 java.nio.file.Files.setAttribute(path, "acl:acl", rights, options);
                 old = list();
                 save(s, file);
-                testCase.verifyTrue(old.equals(list()));
+                now = list();
+                testCase.verifyTrue(old.equals(now), "before: " + string(old.toString()) ...
+                    + newline + "after: " + string(now.toString()));
             else
                 names = ["GroupRead" "GroupWrite" "OtherRead" "OtherWrite"];
                 p = filePermissions(file);
@@ -97,6 +99,36 @@ classdef SessionWriteTest < matlab.unittest.TestCase
             end
             testCase.verifyNumElements(phasecont.Session.load(file).Items, 1);
             testCase.verifyOnly(folder, "a.pcsession.json");
+        end
+
+        function aSaveThatMovesKeepsTheRightsOfTheFile(testCase)
+            % Where File.Replace cannot be used, movefile gives the name to
+            % the new file, which has the rights of any new file. Here the
+            % old file goes away while the new one is written, so that
+            % movefile is the step that runs.
+            testCase.assumeTrue(ispc && usejava("jvm"), "access lists of Windows");
+            [~, folder] = testCase.session();
+            file = fullfile(folder, "a.txt");
+            writelines("old", file);
+            path = java.io.File(char(file)).toPath();
+            options = javaArray('java.nio.file.LinkOption', 0);
+            list = @() java.nio.file.Files.getAttribute(path, "acl:acl", options);
+            rights = java.util.ArrayList(list());
+            owner = java.nio.file.Files.getOwner(path, options);
+            k = 0;
+            while k < rights.size() && rights.get(k).principal().equals(owner)
+                k = k + 1;
+            end
+            testCase.assumeLessThan(k, rights.size(), "only the owner has rights");
+            rights.remove(rights.get(k));
+            java.nio.file.Files.setAttribute(path, "acl:acl", rights, options);
+            old = list();
+            writer = @(fid, bytes, type) deleteAndWrite(file, fid, bytes, type);
+            phasecont.internal.sessionCodec.replaceFile(file, uint8('new'), writer);
+            testCase.verifyEqual(readBytes(file), uint8('new'));
+            now = list();
+            testCase.verifyTrue(old.equals(now), string(now.toString()));
+            testCase.verifyOnly(folder, "a.txt");
         end
 
         function aGoodSaveLeavesOneFile(testCase)
@@ -168,6 +200,12 @@ function bytes = readBytes(file)
 fid = fopen(file, "r");
 bytes = fread(fid, Inf, "*uint8").';
 fclose(fid);
+end
+
+function n = deleteAndWrite(file, fid, bytes, type)
+% fwrite, after the file that is to be replaced went away.
+delete(file);
+n = fwrite(fid, bytes, type);
 end
 
 function msg = messageOf(f)

@@ -240,6 +240,9 @@ classdef sessionCodec
                 end
                 fclose(fid);
             end
+            % The rights as they are now, for a replacement that does not keep
+            % them.
+            access = accessList(target);
             [~, part] = fileparts(tempname);
             part = fullfile(fileparts(target), part + ".tmp");
             [fid, why] = fopen(part, "w");
@@ -264,6 +267,7 @@ classdef sessionCodec
                 if ~moved
                     sessionCodec.cannotWrite(file, why);
                 end
+                restoreAccessList(target, access, file);
             catch err
                 if fid > 0
                     fclose(fid);
@@ -1185,7 +1189,7 @@ end
 
 function keepRights(old, new)
 % Give the file NEW the permission bits of the file OLD. Windows has none: there
-% takeName keeps the access list.
+% the access list is kept by takeName and restoreAccessList.
 if ispc
     return
 end
@@ -1204,7 +1208,8 @@ end
 function [done, why] = takeName(part, target)
 % Give the file PART the name TARGET, which may be taken. On Windows
 % File.Replace leaves the access list of the replaced file as it was. A share
-% may not support it; there movefile replaces the file without its list.
+% may not support it; there movefile replaces the file, and restoreAccessList
+% gives it the list of the old one.
 if ispc && isfile(target)
     try
         System.IO.File.Replace(phasecont.internal.absolutePath(part), ...
@@ -1216,6 +1221,40 @@ if ispc && isfile(target)
     end
 end
 [done, why] = movefile(part, target);
+end
+
+function list = accessList(file)
+% The access list of FILE on Windows, [] where there is none to read.
+list = [];
+if ~ispc || ~isfile(file) || ~usejava("jvm")
+    return
+end
+try
+    path = java.io.File(char(phasecont.internal.absolutePath(file))).toPath();
+    list = java.nio.file.Files.getAttribute(path, "acl:acl", ...
+        javaArray('java.nio.file.LinkOption', 0));
+catch
+    % A file system without access lists: there is nothing to keep.
+end
+end
+
+function restoreAccessList(target, list, file)
+% Give TARGET the access list LIST when it has another one now: a
+% replacement by movefile has the list of any new file.
+if isempty(list)
+    return
+end
+try
+    path = java.io.File(char(phasecont.internal.absolutePath(target))).toPath();
+    options = javaArray('java.nio.file.LinkOption', 0);
+    if ~list.equals(java.nio.file.Files.getAttribute(path, "acl:acl", options))
+        java.nio.file.Files.setAttribute(path, "acl:acl", list, options);
+    end
+catch err
+    phasecont.internal.displayWarning("phasecont:session:rights", ...
+        """%s"" is saved, but its access rights could not be kept: %s", ...
+        file, err.message);
+end
 end
 
 function [v, blobs] = emptyBlocks(v)
