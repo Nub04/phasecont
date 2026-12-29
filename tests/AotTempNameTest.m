@@ -36,6 +36,7 @@ classdef AotTempNameTest < matlab.unittest.TestCase
             phasecont.internal.aotHook(@(text) text + newline + ...
                 "#error broken " + string(java.util.UUID.randomUUID()));
             out = string(evalc("m = testCase.model();"));
+            out = regexprep(out, "\s+", " ");   % the command window wraps the warning
             testCase.verifyEqual(m.Evaluator, "jit");
             testCase.verifySubstring(out, "mex exited with status");
             testCase.verifySubstring(out, "TEMP");
@@ -48,6 +49,7 @@ classdef AotTempNameTest < matlab.unittest.TestCase
                 "#error broken " + string(java.util.UUID.randomUUID()));
             testCase.assumeTrue(all(double(char(tempdir)) < 128));
             out = string(evalc("m = testCase.model();"));
+            out = regexprep(out, "\s+", " ");   % the command window wraps the warning
             testCase.verifySubstring(out, "mex exited with status");
             testCase.verifyFalse(contains(out, "ASCII"));
         end

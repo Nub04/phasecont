@@ -24,6 +24,7 @@ classdef AutoOptionsTest < matlab.unittest.TestCase
                 + "@ ds=0.1,dsmin=0.01,dsmax=0.5,total=30" + newline);
             out = string(evalc("br = phasecont.continuation(m, [1], " ...
                 + "Free = ""a"", MaxSteps = 3);"));
+            out = regexprep(out, "\s+", " ");   % the command window wraps the warning
             testCase.verifySubstring(out, "continuation does not read");
             for name = ["nmax" "parmin" "parmax" "ds" "dsmin" "dsmax"]
                 testCase.verifySubstring(lower(out), name);
