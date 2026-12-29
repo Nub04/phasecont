@@ -2565,6 +2565,7 @@ classdef RunPanel < handle
             obj.Studio.setBusy(false);
             press = obj.Pressing;
             replaced = obj.endPress(false);
+            obj.Studio.diagramChanged();
             obj.refreshViews();
             obj.refreshControls();
             obj.drawAll();

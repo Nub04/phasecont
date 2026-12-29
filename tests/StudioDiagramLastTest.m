@@ -309,6 +309,24 @@ classdef StudioDiagramLastTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "check From"), st.Status);
         end
 
+        function aPressWhoseLastRunDoesNotStartTellsTheLatexTab(testCase)
+            % The press replaces the branches of the one before, also when
+            % its last run, the switch, cannot start.
+            st = testCase.pitchfork();
+            st.show("LaTeX");
+            testCase.press(st);
+            testCase.failSwitch("the test stopped this switch");
+            testCase.press(st);
+            testCase.assertSubstring(st.Status, "Replaced the");
+            testCase.assertSubstring(st.Status, "A run failed");
+            menus = findall(st.Panels.LaTeX, "Type", "uidropdown");
+            items = arrayfun(@(h) string(h.Items), menus, UniformOutput = false);
+            menu = find(cellfun(@(x) any(startsWith(x, "1: EP in r")), items));
+            testCase.assertNumElements(menu, 1);
+            listed = nnz(~cellfun(@isempty, regexp(items{menu}, "^\d+: ", "once")));
+            testCase.verifyEqual(listed, numel(st.Runner.Branches));
+        end
+
         % ---- a failure between two runs of a press ----
 
         function aFailureBetweenTwoRunsOfALongPressGivesTheControlsBack(testCase)
