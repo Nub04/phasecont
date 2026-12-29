@@ -395,6 +395,9 @@ classdef StudioDiagramLastTest < matlab.unittest.TestCase
             r = st.Runner;
             br = r.Branches{1};
             k = size(br.Alpha, 1);
+            % The window can draw the diagram again in a drawnow just after a
+            % press, so the handles are taken after one.
+            drawnow;
             line = findobj(st.Figure, "Tag", "pc-diagram-stable");
             ax = line(1).Parent;
             labels = findobj(ax, "Tag", "pc-diagram-label");
@@ -404,7 +407,6 @@ classdef StudioDiagramLastTest < matlab.unittest.TestCase
             % A click on a label is a click on its point. The label has to be
             % laid out: until then it reads an extent of [0 0 1 1], which one
             % drawnow may leave.
-            drawnow;
             waited = tic;
             while isequal(branchPoint.Extent, [0 0 1 1]) && toc(waited) < 20
                 pause(0.05);
