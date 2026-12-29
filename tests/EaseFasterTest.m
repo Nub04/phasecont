@@ -196,6 +196,28 @@ classdef EaseFasterTest < matlab.unittest.TestCase
             testCase.verifyTimeEquilibria(st, 0.1);
         end
 
+        function anEditThatFailsDrawsAWrappedRunAsItIs(testCase)
+            % With k = 0 the right-hand side turns back after 2 pi, so x can
+            % be drawn as an angle; with k = 0.1 it cannot. An error in the
+            % rerun must not leave the run wrapped on axes that are not.
+            text = "par c=0.25,k=0" + newline + "x'=y" + newline ...
+                + "y'=-sin(x)-c*y+k*x" + newline + "init x=1,y=3" + newline + "done" + newline;
+            [st, p] = testCase.open(text);
+            p.addTrajectory(1, 3);
+            turn = testCase.tagged(st, "pc-wrap-x");
+            turn.Value = 1;
+            turn.ValueChangedFcn(turn, struct());
+            h = findobj(p.Axes, "Tag", "pc-trajectory");
+            testCase.assertTrue(any(isnan(h.XData)), "the run is not wrapped");
+            p.RerunHook = @() error("test:stop", "stop");
+            testCase.verifyError(@() p.editParameter("k", 0.1), "test:stop");
+            testCase.assertEqual(turn.Value, 0);
+            h = findobj(p.Axes, "Tag", "pc-trajectory");
+            testCase.assertNumElements(h, 1);
+            testCase.verifyFalse(any(isnan(h.XData)), "the run is still broken at the turns");
+            testCase.verifyGreaterThan(max(h.XData), 2 * pi);
+        end
+
         function aSetButtonLeavesWhatSetStartLeaves(testCase)
             % Four variables, so that two are off the axes, and three, with
             % one. A set of start values alone, and one with a parameter.
