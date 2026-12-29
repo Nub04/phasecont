@@ -383,6 +383,10 @@ classdef PhasePlane < handle
         BottomWait (1,1) logical = false
         % The wheel callback of the figure (updateColorLine).
         WheelFcn = []
+        % The Time tab is drawn once for an edit of the parameters: TimeLater
+        % while the edit draws the plane, TimeOwed while the tab waits for it.
+        TimeLater (1,1) logical = false
+        TimeOwed (1,1) logical = false
         % True while the axes are set up for the 3D view.
         Shown3D (1,1) logical = false
         % The z variable and the range of the first 3D view (firstThreeD),
@@ -2500,8 +2504,25 @@ classdef PhasePlane < handle
             % The items of the plane changed: the Time tab draws them, and
             % the section marks their points.
             app.drawSection();
+            if app.TimeLater
+                app.TimeOwed = true;
+                return
+            end
+            app.TimeOwed = false;
             if ~isempty(app.Times) && isvalid(app.Times)
                 app.Times.refresh();
+            end
+        end
+
+        function paintOwedTime(app)
+            % The end of editParameters, also after an error, a stop or
+            % Ctrl-C: a Time tab that still waits for the edit is drawn now.
+            if ~isvalid(app)
+                return
+            end
+            app.TimeLater = false;
+            if app.TimeOwed && ~app.modelGone()
+                app.timeChanged();
             end
         end
 
@@ -8977,6 +8998,9 @@ classdef PhasePlane < handle
             app.Params(idx) = double(values(:));
             app.Moved = [];
             app.refreshControls();
+            app.TimeLater = true;
+            app.TimeOwed = true;
+            once = onCleanup(@() app.paintOwedTime());
             app.redraw(keep);
             msg = strjoin(compose("%s = %.6g", names(:), double(values(:))), ", ") + ".";
             app.setStatus(msg + app.tellPanels("params"));
@@ -8989,6 +9013,7 @@ classdef PhasePlane < handle
             app.Followed = zeros(0, 2);
             after = app.pointCount();
             app.checkOrbits(false);
+            app.TimeLater = false;
             res = app.rerunItems(true);
             if res.Stale
                 return
