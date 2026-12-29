@@ -45,7 +45,7 @@ toolbar button **Open** opens a saved session or a model file.
 | nUmerics, the other settings | The most steps of a run is **Max steps** under **More**. |
 | File, Prt info | The **Source** tab shows the file. |
 | File, Write set, Read set | **Save session** (Ctrl+S) and **Open** (Ctrl+O). XPPAUT `.set` files are not read. |
-| File, Get par set | A `set` line of the file is a button after **+ Case**, labeled **Set:** and its name. |
+| File, Get par set | A `set` line of the file is a button after **+ Case**, labeled `Set:` and the name of the set. |
 | File, Edit, RHS and Functions | Change the text on the **Source** tab (or the **Equations** tab), then press **Check** and **Open in plane**. |
 | File, Edit, Save as | **Save as .ode**. |
 | File, Edit, Load DLL | No counterpart. PhaseCont compiles the model itself. |
