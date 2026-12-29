@@ -1400,7 +1400,7 @@ fn continue_cycle_on(
     early.append(&mut branch.warnings);
     branch.warnings = early;
     zero_amplitude_warning(&mut branch, p.modes);
-    vertical_warning(&mut branch, opts.tol_x);
+    vertical_warning(&mut branch, opts.tol_x, true);
     coarse_history_warning(&mut branch, p.reach, floquet);
     // The last entry of a point of a cycle branch is the period.
     rounding_warning(&mut branch, &setup.params, &[setup.free], &[0], &opts);
@@ -1631,7 +1631,7 @@ pub fn continue_cycle_switch(
         &mut |_| {},
     )?;
     zero_amplitude_warning(&mut branch, p.modes);
-    vertical_warning(&mut branch, opts.tol_x);
+    vertical_warning(&mut branch, opts.tol_x, true);
     coarse_history_warning(&mut branch, p.reach, floquet);
     rounding_warning(&mut branch, &setup.params, &[setup.free], &[0], &opts);
     Ok(cycle_branch(branch, dim, count))

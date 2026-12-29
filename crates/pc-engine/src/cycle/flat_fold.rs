@@ -272,10 +272,14 @@ pub(super) fn false_turn(branch: &Branch) -> bool {
 
 /// Where the parameter does not change along a branch of cycles, to the tolerance of the
 /// corrector, the test of the tangent changes sign with rounding and each search for an LPC
-/// point fails. One line says so in place of a warning per step.
-pub(crate) fn vertical_warning(branch: &mut Branch, tol_x: f64) {
+/// point fails. One line says so in place of a warning per step. With `drop_folds` the LPC
+/// points of such a branch go too: they are searches between noise that did not fail, and
+/// which ones fail depends on the last bits of the math library. A cycle branch of an ODE
+/// keeps them (see [`vertical_fold_warnings`]; its flat folds come from the multiplier).
+pub(crate) fn vertical_warning(branch: &mut Branch, tol_x: f64, drop_folds: bool) {
     let failed =
         |w: &String| w.starts_with("could not locate LPC ") || w.starts_with("the search for LPC ");
+    let fold = |s: &SpecialPoint| drop_folds && s.label == "LPC";
     let Some(first) = branch.points.first().map(|p| p.alpha) else {
         return;
     };
@@ -284,11 +288,13 @@ pub(crate) fn vertical_warning(branch: &mut Branch, tol_x: f64) {
         .iter()
         .fold(0.0_f64, |m, p| m.max((p.alpha - first).abs()));
     let unchanged = spread <= 10.0 * tol_x * (1.0 + first.abs());
-    if !(unchanged && branch.warnings.iter().any(failed)) {
+    if !(unchanged && (branch.warnings.iter().any(failed) || branch.specials.iter().any(fold))) {
         return;
     }
-    let at = branch.warnings.iter().position(failed).unwrap_or(0);
+    let at = branch.warnings.iter().position(failed);
+    let at = at.unwrap_or(branch.warnings.len());
     branch.warnings.retain(|w| !failed(w));
+    branch.specials.retain(|s| !fold(s));
     branch.warnings.insert(
         at,
         format!(

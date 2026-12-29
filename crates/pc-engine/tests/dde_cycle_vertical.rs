@@ -64,3 +64,56 @@ fn a_vertical_branch_gets_one_line_and_not_a_warning_per_step() {
         .filter(|w| w.starts_with("the parameter does not change along the branch"));
     assert_eq!(said.count(), 1, "{:?}", b.warnings);
 }
+
+/// The same branch on a mesh where the searches between noise do not all fail: they placed
+/// LPC points (nine on x64, one on NTST 40 with the math library of windows-gnu) on a branch
+/// that the warning says can have none.
+#[test]
+fn a_vertical_branch_lists_no_lpc_point() {
+    let mut map = SourceMap::new();
+    let top = map.add("t.ode", "par a=1\nx'=-a*delay(x,1)\ndone\n");
+    let l = load(top, &mut map, &mut MapLoader::new());
+    let mut m = build_dde(&l.expanded, &l.info, Evaluator::Jit).expect("model builds");
+    let cancel = AtomicBool::new(false);
+    for (ntst, ncol, hmax) in [(14, 5, 2.0), (14, 5, 0.5), (10, 3, 1.0)] {
+        let mut setup = DdeCycleSetup {
+            params: vec![FRAC_PI_2],
+            free: 0,
+            ntst,
+            ncol,
+        };
+        let opts = Options {
+            max_newton: 20,
+            bounds: (1.4, 3.0),
+            h0: 0.1,
+            hmax,
+            max_steps: 100,
+            ..Options::default()
+        };
+        let hopf = DdeHopfCycle {
+            x: vec![0.0],
+            omega: FRAC_PI_2,
+            eps: 0.02,
+        };
+        let c = dde_hopf_cycle(&mut m, &setup, &hopf, &opts, &cancel).expect("the first orbit");
+        setup.params[0] = c.alpha;
+        let start = DdeCycleStart {
+            profile: c.profile,
+            period: c.period,
+        };
+        let b =
+            dde_continue_cycle_from_hopf(&mut m, &setup, &start, &opts, None, None, false, &cancel)
+                .expect("runs");
+        let at = format!("NTST {ntst} NCOL {ncol} hmax {hmax}");
+        assert!(
+            b.points.len() > 50 && b.points.iter().all(|p| (p.alpha - c.alpha).abs() < 1e-12),
+            "{at}: the branch is vertical"
+        );
+        assert!(b.specials.is_empty(), "{at}: {}", b.specials.len());
+        let said = b
+            .warnings
+            .iter()
+            .filter(|w| w.starts_with("the parameter does not change along the branch"));
+        assert_eq!(said.count(), 1, "{at}: {:?}", b.warnings);
+    }
+}
