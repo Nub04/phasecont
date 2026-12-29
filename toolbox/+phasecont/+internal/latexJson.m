@@ -200,6 +200,12 @@ elseif islogical(v) && isscalar(v)
     else
         s = "false";
     end
+elseif isa(v, "double") && isreal(v) && ~issparse(v) && (~isscalar(v) || alwaysArray)
+    % compose writes a whole vector as number writes one value, in one call.
+    v = v(:);
+    parts = compose("%.17g", v);
+    parts(~isfinite(v)) = "null";
+    s = list(parts);
 elseif isnumeric(v)
     if isscalar(v) && ~alwaysArray
         s = number(v);

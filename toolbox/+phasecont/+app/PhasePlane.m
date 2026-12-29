@@ -377,6 +377,16 @@ classdef PhasePlane < handle
         % with one variable, drawn as an empty plane), "map" or "cobweb", from
         % the model.
         View (1,1) string = "ode"
+        % The lines that drawBackground puts under the others, kept until the
+        % drawing ends: one new order of the children costs less than one per line.
+        BottomList = []
+        BottomWait (1,1) logical = false
+        % The wheel callback of the figure (updateColorLine).
+        WheelFcn = []
+        % The Time tab is drawn once for an edit of the parameters: TimeLater
+        % while the edit draws the plane, TimeOwed while the tab waits for it.
+        TimeLater (1,1) logical = false
+        TimeOwed (1,1) logical = false
         % True while the axes are set up for the 3D view.
         Shown3D (1,1) logical = false
         % The z variable and the range of the first 3D view (firstThreeD),
@@ -1651,6 +1661,38 @@ classdef PhasePlane < handle
     end
 
     methods (Hidden)
+        function setStarts(app, names, values, more)
+            % setStart for several variables at once (a set button of the
+            % file): the controls are written once. With MORE true a change
+            % of parameters follows, which writes them. The variables that
+            % are off the axes are searched one by one, as setStart does.
+            owed = false;
+            for j = 1:numel(names)
+                app.requireStudioIdle();
+                idx = app.variableIndex(names(j));
+                app.Slice(idx) = double(values(j));
+                off = any(app.offAxes() == idx);
+                owed = ~off;
+                if off
+                    app.refreshControls();
+                end
+                if off || j == numel(names)
+                    app.setStatus(sprintf("Start value %s = %.6g.", names(j), values(j)));
+                end
+                if off
+                    app.redrawBackground();
+                    app.tellPanels("slice");
+                    app.updateEquilibria(false);
+                end
+            end
+            if owed
+                if ~more
+                    app.refreshControls();
+                end
+                app.tellPanels("values");
+            end
+        end
+
         function removeLastRun(app)
             % Remove the last run; with the run goes the one of the other
             % time direction from the same start. restoreRemovedRuns brings
@@ -2288,7 +2330,14 @@ classdef PhasePlane < handle
             % MATLAB to lose, and the diagram of the model needs the callback.
             if app.wheelZooms() || app.turnShows() || app.diagramAlone() ...
                     || (app.View == "delay" && app.Ui.Tabs.SelectedTab ~= app.Ui.TimeTab)
-                app.Figure.WindowScrollWheelFcn = @(~, ev) app.onWheel(ev);
+                % Writing the property of the figure costs a few milliseconds, so it
+                % is written only when it changes.
+                if isempty(app.WheelFcn)
+                    app.WheelFcn = @(~, ev) app.onWheel(ev);
+                end
+                if ~isequal(app.Figure.WindowScrollWheelFcn, app.WheelFcn)
+                    app.Figure.WindowScrollWheelFcn = app.WheelFcn;
+                end
             else
                 % A figure callback stops the wheel zoom that MATLAB gives every
                 % axes of the window, so onWheel zooms the plane and the diagram
@@ -2296,7 +2345,9 @@ classdef PhasePlane < handle
                 % while the diagram shows without the plane, since MATLAB gives
                 % an axes with a ButtonDownFcn no zoom: the Time tab keeps the
                 % zoom of MATLAB.
-                app.Figure.WindowScrollWheelFcn = '';
+                if ~isempty(app.Figure.WindowScrollWheelFcn)
+                    app.Figure.WindowScrollWheelFcn = '';
+                end
             end
             app.Ui.ColorLine.Tooltip = char(tip);
             % Every change of the selected tab comes through here. The 3D tab
@@ -2485,8 +2536,25 @@ classdef PhasePlane < handle
             % The items of the plane changed: the Time tab draws them, and
             % the section marks their points.
             app.drawSection();
+            if app.TimeLater
+                app.TimeOwed = true;
+                return
+            end
+            app.TimeOwed = false;
             if ~isempty(app.Times) && isvalid(app.Times)
                 app.Times.refresh();
+            end
+        end
+
+        function paintOwedTime(app)
+            % The end of editParameters, also after an error, a stop or
+            % Ctrl-C: a Time tab that still waits for the edit is drawn now.
+            if ~isvalid(app)
+                return
+            end
+            app.TimeLater = false;
+            if app.TimeOwed && ~app.modelGone()
+                app.timeChanged();
             end
         end
 
@@ -5335,7 +5403,11 @@ classdef PhasePlane < handle
 
         % ---- drawing ----
 
-        function redraw(app)
+        function redraw(app, itemsLater)
+            % With ITEMSLATER the caller draws the items itself.
+            if nargin < 2
+                itemsLater = false;
+            end
             ax = app.Axes;
             ax.XLim = app.Window(1:2);
             ax.YLim = app.Window(3:4);
@@ -5366,7 +5438,9 @@ classdef PhasePlane < handle
                 ax.YLabel.VerticalAlignmentMode = "auto";
             end
             app.redrawBackground();
-            app.redrawItems();
+            if ~itemsLater
+                app.redrawItems();
+            end
             app.drawMoved();
         end
 
@@ -5808,6 +5882,8 @@ classdef PhasePlane < handle
         end
 
         function drawBackground(app)
+            app.BottomWait = true;
+            flush = onCleanup(@() app.sendNow());
             ax = app.Axes;
             app.syncView();
             ax.XLim = app.Window(1:2);
@@ -6048,7 +6124,30 @@ classdef PhasePlane < handle
             F = app.fieldAt(S);
         end
 
+        function sendNow(app)
+            % Put the lines that wait in BottomList under the others, in the
+            % order in which they were sent.
+            if ~isvalid(app)
+                return
+            end
+            app.BottomWait = false;
+            h = app.BottomList;
+            app.BottomList = [];
+            if isempty(h) || ~isvalid(app.Axes)
+                return
+            end
+            % Only live handles: a drawing inside this one deletes lines that
+            % wait.
+            h = h(isvalid(h));
+            kids = app.Axes.Children;
+            app.Axes.Children = [kids(~ismember(kids, h)); h];
+        end
+
         function sendToBottom(app, h)
+            if app.BottomWait
+                app.BottomList = [app.BottomList; h];
+                return
+            end
             ax = app.Axes;
             kids = ax.Children;
             ax.Children = [kids(kids ~= h); h];
@@ -8910,6 +9009,14 @@ classdef PhasePlane < handle
             pick = app.pickState();
             listed = app.AutoEquilibria;
             listedNames = app.pointNames(numel(listed));
+            % The lines of the runs stay until the runs are computed again. With
+            % another item they are drawn at once too: a point would change the
+            % color that the next run takes. So are they with a variable drawn
+            % as an angle, since the new value can end the wrapping
+            % (checkAngles), and on the phase line, whose arrows are drawn over
+            % the runs that are there.
+            keep = isempty(app.ManifoldRuns) && isempty(app.AngleNames) && app.View ~= "line" ...
+                && all(cellfun(@(c) isa(c, "phasecont.Trajectory"), app.Items));
             app.dropManifoldRuns();
             from = app.Params;
             was = app.DragLost;
@@ -8926,7 +9033,10 @@ classdef PhasePlane < handle
             app.Params(idx) = double(values(:));
             app.Moved = [];
             app.refreshControls();
-            app.redraw();
+            app.TimeLater = true;
+            app.TimeOwed = true;
+            once = onCleanup(@() app.paintOwedTime());
+            app.redraw(keep);
             msg = strjoin(compose("%s = %.6g", names(:), double(values(:))), ", ") + ".";
             app.setStatus(msg + app.tellPanels("params"));
             app.ToFollow = {from, listed, listedNames, pick};
@@ -8938,6 +9048,7 @@ classdef PhasePlane < handle
             app.Followed = zeros(0, 2);
             after = app.pointCount();
             app.checkOrbits(false);
+            app.TimeLater = false;
             res = app.rerunItems(true);
             if res.Stale
                 return
@@ -9760,8 +9871,8 @@ classdef PhasePlane < handle
             % would lie on it. The marks all stay. Elsewhere a type label
             % whose word would lie on another word goes to another corner of
             % its point, if one is free, and a name keeps off a label that
-            % did. The boxes are estimates in pixels, since reading Extent
-            % draws the figure.
+            % did and off the label of another point. The boxes are estimates
+            % in pixels, since reading Extent draws the figure.
             ax = app.Axes;
             ip = ax.InnerPosition;
             app.LabelSize = ip(3:4);
@@ -9805,6 +9916,7 @@ classdef PhasePlane < handle
             % The words of the type labels shown, and of those that changed
             % their corner.
             types = zeros(0, 4);
+            typesAt = zeros(0, 2);
             turned = zeros(0, 4);
             names = reshape(flip(findobj(ax, "Tag", "pc-point-name")), 1, []);
             stack = [labels, names];
@@ -9842,7 +9954,10 @@ classdef PhasePlane < handle
                         off = app.LabelOffset;
                         other = freeCorner(anchor, off, [wide app.LabelPixels], long, types, points, ip(3:4));
                         moved = ~isempty(other);
-                    elseif ~type && overlapsAny(box, turned)
+                    elseif ~type && overlapsAny(box, [turned; ...
+                            types(any(abs(typesAt - anchor) > 1, 2), :)])
+                        % Two points close together put the name of one
+                        % on the label of the other.
                         off = 0.6 * app.LabelOffset;
                         other = freeCorner(anchor, off, [wide app.LabelPixels], [], ...
                             [types; boxes], zeros(0, 2), ip(3:4));
@@ -9866,6 +9981,7 @@ classdef PhasePlane < handle
                     if type && ~line && numel(t.UserData) == 2
                         anchor = (t.UserData - [ax.XLim(1) ax.YLim(1)]) .* scale;
                         types(end+1, :) = wordBox(anchor, app.LabelOffset, corner, long, app.LabelPixels); %#ok<AGROW>
+                        typesAt(end+1, :) = anchor; %#ok<AGROW>
                         if moved
                             turned(end+1, :) = types(end, :); %#ok<AGROW>
                         end

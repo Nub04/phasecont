@@ -46,10 +46,18 @@ end
 names = ["zeroD" "zeroT" "zeroDisc" "zeroRe" "unitCircle"];
 bits = uint8([1 2 4 8 16]);
 flags = uint8(0);
-c = struct("Type", "", "Stable", false(0, 1), "Hyperbolic", true, ...
-    "T", NaN, "D", NaN, "Disc", NaN, "Rotation", string.empty, ...
-    "NStable", 0, "NUnstable", 0, "NCenter", 0, ...
-    "Borderline", strings(1, 0), "Tol", tol, "Jacobian", J);
+% A copy of one struct: struct() with all fields costs as much as the rest of
+% the classification of a 2-by-2 matrix.
+persistent blank
+if isempty(blank)
+    blank = struct("Type", "", "Stable", false(0, 1), "Hyperbolic", true, ...
+        "T", NaN, "D", NaN, "Disc", NaN, "Rotation", string.empty, ...
+        "NStable", 0, "NUnstable", 0, "NCenter", 0, ...
+        "Borderline", strings(1, 0), "Tol", [], "Jacobian", []);
+end
+c = blank;
+c.Tol = tol;
+c.Jacobian = J;
 if isMap
     lam = eig(J);
     if n == 2

@@ -2803,8 +2803,8 @@ classdef Studio < handle
                 [vars, at] = unique(names(isVar), "last");
                 starts = values(isVar);
                 starts = starts(at);
-                for j = 1:numel(vars)
-                    p.setStart(vars(j), starts(j));
+                if ~isempty(vars)
+                    p.setStarts(vars, starts, any(isPar));
                 end
                 [pars, at] = unique(names(isPar), "last");
                 new = values(isPar);
