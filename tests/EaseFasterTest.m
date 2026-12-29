@@ -303,5 +303,43 @@ classdef EaseFasterTest < matlab.unittest.TestCase
                 'T'; 'D'; 'Disc'; 'Rotation'; 'NStable'; 'NUnstable'; 'NCenter'; ...
                 'Borderline'; 'Tol'; 'Jacobian'});
         end
+
+        function theNameOfAPointKeepsOffTheLabelOfAnother(testCase)
+            % The two fixed points of the logistic map near r = 1 are close:
+            % the name of the second was drawn over "unstable" of the first.
+            nl = newline;
+            m = phasecont.Model.fromSource("par r=1.1" + nl + "x(t+1)=r*x*(1-x)" + nl ...
+                + "init x=0.2" + nl + "@ xlo=0,xhi=1,ylo=0,yhi=1" + nl + "done" + nl);
+            testCase.addTeardown(@() delete(m));
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+            st.openEdited(m, true);
+            st.Figure.Position = [40 40 1100 700];
+            drawnow;
+            st.applyLayout();
+            drawnow;
+            pause(1.5);
+            drawnow;
+            ax = st.Plane.Axes;
+            size_ = ax.InnerPosition(3:4);
+            testCase.assertGreaterThan(size_(1), 500, mat2str(size_));
+            name = findobj(ax, "Tag", "pc-point-name", "-and", "String", "P2");
+            label = findobj(ax, "Tag", "pc-auto-label");
+            label = label(contains(string({label.String}), "unstable"));
+            testCase.assertNumElements(name, 1);
+            testCase.assertNumElements(label, 1);
+            testCase.verifyEqual(string([name.Visible label.Visible]), ["on" "on"]);
+            a = name.Extent;
+            b = label.Extent;
+            apart = a(1) + a(3) <= b(1) || b(1) + b(3) <= a(1) ...
+                || a(2) + a(4) <= b(2) || b(2) + b(4) <= a(2);
+            testCase.verifyTrue(apart, "P2 " + mat2str(a, 3) + " unstable " + mat2str(b, 3));
+            % The other texts keep their places beside their points.
+            first = findobj(ax, "Tag", "pc-point-name", "-and", "String", "P1");
+            testCase.verifyEqual(string({first.HorizontalAlignment first.VerticalAlignment}), ...
+                ["left" "bottom"]);
+            testCase.verifyEqual(string({label.HorizontalAlignment label.VerticalAlignment}), ...
+                ["left" "bottom"]);
+        end
     end
 end

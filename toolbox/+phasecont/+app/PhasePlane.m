@@ -9868,8 +9868,8 @@ classdef PhasePlane < handle
             % would lie on it. The marks all stay. Elsewhere a type label
             % whose word would lie on another word goes to another corner of
             % its point, if one is free, and a name keeps off a label that
-            % did. The boxes are estimates in pixels, since reading Extent
-            % draws the figure.
+            % did and off the label of another point. The boxes are estimates
+            % in pixels, since reading Extent draws the figure.
             ax = app.Axes;
             ip = ax.InnerPosition;
             app.LabelSize = ip(3:4);
@@ -9913,6 +9913,7 @@ classdef PhasePlane < handle
             % The words of the type labels shown, and of those that changed
             % their corner.
             types = zeros(0, 4);
+            typesAt = zeros(0, 2);
             turned = zeros(0, 4);
             names = reshape(flip(findobj(ax, "Tag", "pc-point-name")), 1, []);
             stack = [labels, names];
@@ -9950,7 +9951,10 @@ classdef PhasePlane < handle
                         off = app.LabelOffset;
                         other = freeCorner(anchor, off, [wide app.LabelPixels], long, types, points, ip(3:4));
                         moved = ~isempty(other);
-                    elseif ~type && overlapsAny(box, turned)
+                    elseif ~type && overlapsAny(box, [turned; ...
+                            types(any(abs(typesAt - anchor) > 1, 2), :)])
+                        % Two points close together put the name of one
+                        % on the label of the other.
                         off = 0.6 * app.LabelOffset;
                         other = freeCorner(anchor, off, [wide app.LabelPixels], [], ...
                             [types; boxes], zeros(0, 2), ip(3:4));
@@ -9974,6 +9978,7 @@ classdef PhasePlane < handle
                     if type && ~line && numel(t.UserData) == 2
                         anchor = (t.UserData - [ax.XLim(1) ax.YLim(1)]) .* scale;
                         types(end+1, :) = wordBox(anchor, app.LabelOffset, corner, long, app.LabelPixels); %#ok<AGROW>
+                        typesAt(end+1, :) = anchor; %#ok<AGROW>
                         if moved
                             turned(end+1, :) = types(end, :); %#ok<AGROW>
                         end
