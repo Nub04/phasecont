@@ -231,5 +231,28 @@ classdef EaseFasterTest < matlab.unittest.TestCase
                 testCase.verifySubstring(st1.Status, "start values", what);
             end
         end
+
+        function theNumbersOfTheLatexDocumentAreWrittenAsBefore(testCase)
+            % Numbers that are not finite, a minus zero, the smallest
+            % number, a matrix, an empty and a sparse empty list.
+            opts = struct("Digits", 4, "Standalone", false);
+            row = @(v) struct("Label", "p", "Type", "H", "Values", v);
+            cases = {[1.5 NaN Inf -Inf -0 0.1 2^-1074], ...
+                "[1.5,null,null,null,-0,0.10000000000000001,4.9406564584124654e-324]"
+                [1 2; 3 4], "[1,3,2,4]"
+                single([1 2.5]), "[1,2.5]"
+                7, "[7]"
+                [], "[]"
+                sparse(zeros(0, 1)), "[]"};
+            for k = 1:size(cases, 1)
+                json = phasecont.internal.latexJson("table", ...
+                    struct("Columns", "a", "Rows", row(cases{k, 1})), opts);
+                testCase.verifyEqual(json, "{""columns"":[""a""],""rows"":[{""label"":""p""," ...
+                    + """type"":""H"",""values"":" + cases{k, 2} + "}],""digits"":4}", "case " + k);
+            end
+            testCase.verifyError(@() phasecont.internal.latexJson("table", ...
+                struct("Columns", "a", "Rows", row(sparse([1; 2]))), opts), ...
+                "MATLAB:printf:invalidInputAttribute");
+        end
     end
 end
