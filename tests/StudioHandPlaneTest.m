@@ -683,10 +683,7 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
                 for size_ = [540 700; 700 800; 1100 700; wide 850; 540 700].'
                     st.Figure.Position(3:4) = size_.';
                     st.applyLayout();
-                    drawnow;
-                    % A hidden window lays the tab out a moment later.
-                    pause(0.5);
-                    drawnow;
+                    testCase.settleLatexBars(st, sprintf("%s %d x %d", theme, size_));
                     testCase.checkLatexBars(st, sprintf("%s %d x %d", theme, size_));
                 end
             end
@@ -804,6 +801,34 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
                 end
                 testCase.verifyTrue(ok, route + ": the list " + h.Tag + " shows no item of its own");
             end
+        end
+
+        function settleLatexBars(testCase, st, where)
+            % A hidden window moves the controls of the tab one by one,
+            % seconds after the resize on a busy machine. Wait until they
+            % reach the right edge of the window and stand still for 1 s.
+            h = [findall(st.Panels.LaTeX, "Type", "uibutton"); ...
+                findall(st.Panels.LaTeX, "Type", "uidropdown"); ...
+                findall(st.Panels.LaTeX, "Type", "uieditfield")];
+            old = [];
+            limit = tic;
+            still = tic;
+            settled = false;
+            while ~settled && toc(limit) < 30
+                pause(0.1);
+                drawnow;
+                now_ = zeros(numel(h), 4);
+                for k = 1:numel(h)
+                    now_(k, :) = getpixelposition(h(k), true);
+                end
+                gap = st.Figure.Position(3) - max(now_(:, 1) + now_(:, 3));
+                if ~isequal(now_, old) || gap < -1 || gap > 60
+                    still = tic;
+                end
+                old = now_;
+                settled = toc(still) > 1;
+            end
+            testCase.verifyTrue(settled, where + ": the tab did not come to rest");
         end
 
         function checkLatexBars(testCase, st, where)
