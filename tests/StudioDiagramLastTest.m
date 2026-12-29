@@ -276,6 +276,25 @@ classdef StudioDiagramLastTest < matlab.unittest.TestCase
             testCase.verifySubstring(string(line.Tooltip), st.Status);
         end
 
+        function aStartThatEndsBeforeItsBranchPointSaysWhatToCheck(testCase)
+            % A run that is too short for its branch point, after a click on
+            % the point.
+            st = testCase.pitchfork();
+            testCase.press(st);
+            r = st.Runner;
+            [b, k] = testCase.special(r, "BP");
+            r.pickSpecial(b, k);
+            r.setSteps(3);
+            start = testCase.one(st, "pc-run-start");
+            start.ButtonPushedFcn(start, struct());
+            testCase.assertTrue(r.waitRun(90));
+            testCase.verifySubstring(st.Status, "The run failed: no branch point was " ...
+                + "reached: check From, To, Dir and Steps (hold the pointer on this " ...
+                + "line for more).");
+            line = findall(st.Figure, "Tag", "pc-status");
+            testCase.verifySubstring(string(line.Tooltip), "no special point BP1 to switch at");
+        end
+
         % ---- the loop of a branch from a branch point ----
 
         function aLoopBackThroughItsBranchPointIsNotSaidToMissASide(testCase)

@@ -4545,15 +4545,18 @@ classdef RunPanel < handle
                     text = string(err.message);
                 end
                 % A switch that a click on a BP asked for is said short, as
-                % a failed switch of a press is. A typed Switch keeps the
-                % whole text, which can name the point that is not there.
+                % a failed switch of a press is, when the reason is known. A
+                % typed Switch keeps the whole text, which can name the point
+                % that is not there.
                 whole = strings(1, 0);
                 if startsWith(err.identifier, "phasecont:engine:") && ~isempty(obj.Pending) ...
                         && isequal(string(lastValue(obj.LastCall(3:end), "Switch")), ...
                         string(obj.Pending.Switch))
-                    whole = text;
-                    text = "The run failed: " + shortReason(extractAfter(text, ...
-                        "The run failed: ")) + ".";
+                    [said, known] = shortReason(extractAfter(text, "The run failed: "));
+                    if known
+                        whole = text;
+                        text = "The run failed: " + said + ".";
+                    end
                 end
                 if ~isempty(obj.Reach)
                     % In front: the line is cut where the window ends.
@@ -7238,16 +7241,22 @@ if ~isempty(k)
 end
 end
 
-function said = shortReason(whole)
+function [said, known] = shortReason(whole)
 % Why a switch at a branch point failed, in a few words; WHOLE is the text
-% of the error, which the tooltip of the status line keeps.
+% of the error, which the tooltip of the status line keeps. KNOWN is false
+% when the words name no reason.
 why = "the run stopped with an error";
+known = true;
 if contains(whole, "singular matrix")
     why = "singular matrix";
 elseif contains(whole, "not refined")
     why = "the point was not located well enough";
 elseif contains(whole, "did not converge") || contains(whole, "Newton failed")
     why = "Newton's method did not converge";
+elseif contains(whole, "no special point")
+    why = "no branch point was reached: check From, To, Dir and Steps";
+else
+    known = false;
 end
 said = why + " (hold the pointer on this line for more)";
 end
