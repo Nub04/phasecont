@@ -141,7 +141,7 @@ end
 
 function ok = insideRoot(rootCanon, name)
 % True when root/name is a real folder of root: its canonical path is the
-% canonical root and the name, and it is not a symbolic link.
+% canonical root and the name, and it is not a link or a junction.
 p = java.io.File(char(fullfile(rootCanon, name)));
 canon = string(p.getCanonicalPath());
 want = string(fullfile(rootCanon, name));
@@ -150,7 +150,7 @@ if ispc
 else
     same = canon == want;
 end
-ok = same && ~java.nio.file.Files.isSymbolicLink(p.toPath());
+ok = same && ~phasecont.internal.isFolderLink(want);
 end
 
 function ok = removeFolder(folder)

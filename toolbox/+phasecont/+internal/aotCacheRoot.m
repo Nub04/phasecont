@@ -43,7 +43,7 @@ if ~isfolder(root)
     system("mkdir -m 700 '" + root + "'");
 end
 [status, out] = system(ownerAndMode + root + "'");
-if status ~= 0 || isLink(root) || ~phasecont.internal.aotCacheOwnerOk(out, uid)
+if status ~= 0 || phasecont.internal.isFolderLink(root) || ~phasecont.internal.aotCacheOwnerOk(out, uid)
     error("phasecont:aot:cacheFolder", ...
         "%s is a link, is not owned by user %s or can be written by others. Remove it.", ...
         root, uid);
@@ -55,11 +55,12 @@ root = string(fullfile(tempdir, "phasecont-aot"));
 if ~isfolder(root)
     mkdir(root);
 end
-% The canonical path follows a junction, which isSymbolicLink does not see.
+% A junction is seen by the attributes of the folder. The canonical path
+% follows it only on some Windows and Java versions.
 canon = string(java.io.File(char(root)).getCanonicalPath());
 want = string(fullfile(char(java.io.File(tempdir).getCanonicalPath()), ...
     'phasecont-aot'));
-if ~strcmpi(canon, want) || isLink(root)
+if ~strcmpi(canon, want) || phasecont.internal.isFolderLink(root)
     error("phasecont:aot:cacheFolder", ...
         "%s is a link or a junction to another place. Remove it.", root);
 end
@@ -74,10 +75,6 @@ if owner(root) ~= owner(probe)
     error("phasecont:aot:cacheFolder", ...
         "%s is owned by another user. Remove it.", root);
 end
-end
-
-function tf = isLink(folder)
-tf = java.nio.file.Files.isSymbolicLink(java.io.File(char(folder)).toPath());
 end
 
 function name = owner(file)

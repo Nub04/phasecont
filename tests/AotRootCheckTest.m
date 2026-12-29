@@ -58,6 +58,39 @@ classdef AotRootCheckTest < matlab.unittest.TestCase
                 "phasecont:aot:cacheFolder");
         end
 
+        function theSweepLeavesWhatAJunctionPointsTo(testCase)
+            % Junctions named like a staging folder and like a key.
+            root = testCase.Temp + filesep + "root";
+            mkdir(root);
+            names = ["stage1" string(repmat('a', 1, 80)) + "_x"];
+            later = posixtime(datetime("now", TimeZone = "UTC")) + 3 * 24 * 3600;
+            kept = strings(1, 0);
+            for name = names
+                target = testCase.Temp + filesep + "outside" + numel(kept);
+                mkdir(target);
+                kept(end + 1) = fullfile(target, "pcaot_x." + mexext); %#ok<AGROW>
+                writelines("keep", kept(end));
+                link = root + filesep + name;
+                [status, out] = system("mklink /J """ + link + """ """ + target + """");
+                testCase.assertEqual(status, 0, out);
+                testCase.addTeardown(@() java.nio.file.Files.delete( ...
+                    java.io.File(char(link)).toPath()));
+            end
+            [~, report] = phasecont.internal.aotCacheTrim(root, 0, 0, strings(1, 0), ...
+                @() later);
+            testCase.verifyEqual(sort(report.Skipped), sort(names));
+            testCase.verifyTrue(all(isfile(kept)));
+        end
+
+        function aJunctionIsALinkAndAFolderIsNot(testCase)
+            target = testCase.junction();
+            testCase.verifyTrue(phasecont.internal.isFolderLink( ...
+                testCase.Temp + filesep + "phasecont-aot"));
+            testCase.verifyFalse(phasecont.internal.isFolderLink(target));
+            testCase.verifyFalse(phasecont.internal.isFolderLink( ...
+                testCase.Temp + filesep + "not there"));
+        end
+
         function anOwnFolderIsUsed(testCase)
             want = fullfile(string(tempdir), "phasecont-aot");
             testCase.verifyEqual(phasecont.internal.aotCacheRoot(), want);
