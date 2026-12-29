@@ -1,6 +1,6 @@
 # Status
 
-## 1.1.1 (prepared 2026-12-24, not tagged)
+## 1.1.1 (2026-12-29)
 
 From the released 1.1.0 (tag on b64c634e). The owner asked on 2026-12-21 for a window that is easier to use than XPP and approved the changes on 2026-12-22 and 2026-12-23. A second check of the whole toolbox found faults, which are repaired with tests. `CHANGELOG.md` says what a user sees.
 
@@ -34,7 +34,6 @@ Tests (2026-12-29):
 
 Not tested:
 
-- Nothing of 1.1.1 has been pushed, so GitHub CI has not run on it.
 - The new `.ode` readings were not compared with XPPAUT 8.0 or 8.2.2.
 - Metal on a device.
 
