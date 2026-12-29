@@ -295,6 +295,20 @@ classdef StudioDiagramLastTest < matlab.unittest.TestCase
             testCase.verifySubstring(string(line.Tooltip), "no special point BP1 to switch at");
         end
 
+        function aFailedSwitchOfAPressKeepsItsWords(testCase)
+            % The advice to check From, To, Dir and Steps is for Start: a
+            % press reads no Dir box. The switch of the press is made to end
+            % before its branch point.
+            st = testCase.pitchfork();
+            testCase.failSwitch("no special point BP1 to switch at: the first " ...
+                + "branch ended without it; give wider bounds or more steps");
+            testCase.push(st);
+            testCase.assertTrue(st.Runner.waitRun(120));
+            testCase.verifySubstring(st.Status, "the run stopped with an error " ...
+                + "(hold the pointer on this line for more)");
+            testCase.verifyFalse(contains(st.Status, "check From"), st.Status);
+        end
+
         % ---- the loop of a branch from a branch point ----
 
         function aLoopBackThroughItsBranchPointIsNotSaidToMissASide(testCase)
@@ -413,6 +427,25 @@ classdef StudioDiagramLastTest < matlab.unittest.TestCase
                 w = v(i) + (x - a(i)) ./ (a(i+1) - a(i)) .* (v(i+1) - v(i));
                 n = n + any(abs(w - y) <= 0.2 * abs(y));
             end
+        end
+
+        function failSwitch(testCase, why)
+            % The next start of a run that launch makes itself, a switch of a
+            % press, raises an engine error that says WHY.
+            testCase.applyFixture(matlab.unittest.fixtures.SuppressedWarningsFixture( ...
+                "MATLAB:dispatcher:nameConflict"));
+            folder = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture).Folder;
+            file = fopen(fullfile(folder, "lastwarn.m"), "w");
+            fprintf(file, "function varargout = lastwarn(varargin)\n");
+            fprintf(file, "s = dbstack;\n");
+            fprintf(file, "if numel(s) > 2 && endsWith(s(3).name, ""launch"")\n");
+            fprintf(file, "rmpath(fileparts(mfilename(""fullpath"")));\n");
+            fprintf(file, "error(""phasecont:engine:badProblem"", ""%s"");\n", why);
+            fprintf(file, "end\n");
+            fprintf(file, "[varargout{1:nargout}] = builtin(""lastwarn"", varargin{:});\n");
+            fprintf(file, "end\n");
+            fclose(file);
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(folder));
         end
 
         function stepInUistack(testCase, r)

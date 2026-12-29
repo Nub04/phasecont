@@ -4552,7 +4552,15 @@ classdef RunPanel < handle
                 if startsWith(err.identifier, "phasecont:engine:") && ~isempty(obj.Pending) ...
                         && isequal(string(lastValue(obj.LastCall(3:end), "Switch")), ...
                         string(obj.Pending.Switch))
-                    [said, known] = shortReason(extractAfter(text, "The run failed: "));
+                    cause = extractAfter(text, "The run failed: ");
+                    [said, known] = shortReason(cause);
+                    if contains(cause, "no special point")
+                        % This advice names boxes that Start reads; a press of
+                        % Diagram does not say it.
+                        said = "no branch point was reached: check From, To, Dir " ...
+                            + "and Steps (hold the pointer on this line for more)";
+                        known = true;
+                    end
                     if known
                         whole = text;
                         text = "The run failed: " + said + ".";
@@ -7253,8 +7261,6 @@ elseif contains(whole, "not refined")
     why = "the point was not located well enough";
 elseif contains(whole, "did not converge") || contains(whole, "Newton failed")
     why = "Newton's method did not converge";
-elseif contains(whole, "no special point")
-    why = "no branch point was reached: check From, To, Dir and Steps";
 else
     known = false;
 end
