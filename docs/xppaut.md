@@ -45,7 +45,7 @@ toolbar button **Open** opens a saved session or a model file.
 | nUmerics, the other settings | The most steps of a run is **Max steps** under **More**. |
 | File, Prt info | The **Source** tab shows the file. |
 | File, Write set, Read set | **Save session** (Ctrl+S) and **Open** (Ctrl+O). XPPAUT `.set` files are not read. |
-| File, Get par set | A `set` line of the file is a button in front of **+ Case**. |
+| File, Get par set | A `set` line of the file is a button after **+ Case**, labeled **Set:** and its name. |
 | File, Edit, RHS and Functions | Change the text on the **Source** tab (or the **Equations** tab), then press **Check** and **Open in plane**. |
 | File, Edit, Save as | **Save as .ode**. |
 | File, Edit, Load DLL | No counterpart. PhaseCont compiles the model itself. |
@@ -59,7 +59,7 @@ toolbar button **Open** opens a saved session or a model file.
 | Text etc | No counterpart. **Pop out** and use the figure tools of MATLAB. |
 | Sing pts, Go | Tick **Find equilibria** (under **More**): it searches from a grid of starts and marks each one with its type. |
 | Sing pts, Mouse | Under **More**, set **Click** to **Equilibrium** and click near the point. |
-| Sing pts, Range | The **Diagram** button of a parameter slider follows all equilibria in the window. For one, use a run of type EP on the **Run** tab. |
+| Sing pts, Range | With no point picked in the **Points** list, the **Diagram** button of a parameter slider follows all equilibria in the window; with a point picked, it follows that one. For one, you can also use a run of type EP on the **Run** tab. |
 | Sing pts, invariant manifolds | Click the saddle, then press **Manifolds** under **More**. |
 | Viewaxes | **More**: the x axis, y axis and z axis lists. The **3D** tab shows the 3D view. |
 | Array plots, animation | No counterpart. |
@@ -95,7 +95,7 @@ plane.
 | Numerics, Ds, Dsmin, Dsmax | **More**: `H0`, `Hmin`, `Hmax`. |
 | Numerics, Par Min, Par Max | **From** and **To**. |
 | Numerics, Npr, Norm Min, Norm Max | No counterpart. |
-| Usr period (user points) | **Marks** draws lines at parameter values that you type. The run computes no point there. |
+| Usr period (user points) | **Marks** puts a diamond on each branch where it passes a parameter value that you type. The run computes no point there. |
 | Clear | **Clear** above the diagram. |
 | reDraw | Not needed. |
 | ABORT | **Cancel**. |
