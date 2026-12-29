@@ -3195,14 +3195,18 @@ classdef RunPanel < handle
         function at = labelAnchor(obj, at)
             % The point of the label of a special point that holds AT, else
             % AT: a click on a label is a click on its point. A label in axes
-            % that are not laid out yet seems to cover the whole range.
-            [~, laidOut] = obj.plotSize();
+            % that are not laid out yet seems to cover the whole range, and so
+            % can a label that is not drawn yet: an extent of three times the
+            % size that placeLabels counts for it is not believed.
+            [wide, laidOut] = obj.plotSize();
             if ~laidOut
                 return
             end
+            px = wide ./ [diff(obj.Ui.Axes.XLim), diff(obj.Ui.Axes.YLim)];
             for t = findobj(obj.Ui.Axes, "Tag", "pc-diagram-label").'
                 e = t.Extent;
-                if at(1) >= e(1) && at(1) <= e(1) + e(3) && at(2) >= e(2) && at(2) <= e(2) + e(4)
+                fits = all(e(3:4) .* px <= 3 * [8 * strlength(string(t.String)) + 2, 16]);
+                if fits && at(1) >= e(1) && at(1) <= e(1) + e(3) && at(2) >= e(2) && at(2) <= e(2) + e(4)
                     at = t.UserData(1:2);
                     return
                 end

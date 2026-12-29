@@ -276,6 +276,38 @@ classdef StudioDiagramLastTest < matlab.unittest.TestCase
             end
         end
 
+        % ---- a click right after the diagram is drawn again ----
+
+        function aLabelThatIsNotLaidOutDoesNotTakeAClick(testCase)
+            % The extent of a label that the renderer has not placed yet can
+            % cover the whole plot. A label in a font of 400 points has such
+            % an extent here.
+            st = testCase.open(StudioDiagramLastTest.Pitchfork);
+            testCase.press(st);
+            r = st.Runner;
+            br = r.Branches{1};
+            k = size(br.Alpha, 1);
+            line = findobj(st.Figure, "Tag", "pc-diagram-stable");
+            ax = line(1).Parent;
+            labels = findobj(ax, "Tag", "pc-diagram-label");
+            branchPoint = labels(contains(string(get(labels, "String")), "BP"));
+            testCase.assertNumElements(branchPoint, 1);
+            st.Figure.SelectionType = "normal";
+            % A click on a label is a click on its point.
+            e = branchPoint.Extent;
+            onLabel = branchPoint.UserData(1);
+            ax.ButtonDownFcn(ax, struct("IntersectionPoint", [e(1:2) + e(3:4) / 2, 0]));
+            st.Figure.WindowButtonUpFcn(st.Figure, struct());
+            testCase.verifyEqual(st.Plane.Params(1), onLabel, st.Status);
+            for h = findobj(ax, "Tag", "pc-diagram-label").'
+                h.FontSize = 400;
+            end
+            at = struct("IntersectionPoint", [br.Alpha(k), br.U(k, 1), 0]);
+            ax.ButtonDownFcn(ax, at);
+            st.Figure.WindowButtonUpFcn(st.Figure, struct());
+            testCase.verifyEqual(st.Plane.Params(1), br.Alpha(k), st.Status);
+        end
+
         % ---- a step of the timer that lands in a draw ----
 
         function aTimerStepDuringADrawWaitsForIt(testCase)
