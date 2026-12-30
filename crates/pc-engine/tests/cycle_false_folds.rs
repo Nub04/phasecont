@@ -88,8 +88,8 @@ fn a_parameter_that_stands_still_beside_a_homoclinic_orbit_gets_no_fold_warning(
 /// The fold of the FitzHugh-Nagumo canard in its usual time on 20 intervals: the multiplier
 /// is 0.32 and 0.20 at the two ends of the step, too near 1 to drop the point. It stays,
 /// and the warning says that it may be false. On this mesh the last bits of the math library
-/// decide whether the test changes sign there at all: on Windows on ARM it does not, and then
-/// the warning on the count of multipliers names the place instead.
+/// decide whether the test changes sign there at all. On Windows on ARM it does not, and a
+/// warning on the count of multipliers says that a point may be missing.
 #[test]
 fn a_fold_whose_multiplier_is_not_far_from_one_stays_with_a_warning() {
     let src = "par i=0.331281, a=0.7, b=0.8, tau=12.5\nv'=v-v^3/3-w+i\nw'=(v+a-b*w)/tau\ndone\n";
@@ -117,7 +117,8 @@ fn a_fold_whose_multiplier_is_not_far_from_one_stays_with_a_warning() {
             b.warnings
         );
     } else {
-        assert!(folds.is_empty(), "{:?}", b.warnings);
+        let arm = cfg!(all(windows, target_arch = "aarch64"));
+        assert!(arm && folds.is_empty(), "{:?}", b.warnings);
         assert!(
             said("the number of multipliers outside", "one may be missing"),
             "{:?}",
