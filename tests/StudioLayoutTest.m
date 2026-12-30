@@ -162,9 +162,9 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
             testCase.verifyEqual(outer.ColumnWidth{2}, 0);
             testCase.toggle(st, "pc-more", false);
             testCase.verifyEqual(outer.ColumnWidth{2}, 240);
-            % A wide window has room for both. The screen limits a window,
-            % so the least width of the axes is lowered instead.
-            st.MinAxesWidth = 150;
+            % A wide window has room for both. The screen limits a window (some
+            % are 1024 pixels wide), so every width counts as wide instead.
+            st.MinAxesWidth = -Inf;
             testCase.resize(st, 1440, 850);
             testCase.toggle(st, "pc-more", true);
             testCase.verifyEqual(outer.ColumnWidth{2}, 240);

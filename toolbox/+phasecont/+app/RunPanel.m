@@ -323,6 +323,12 @@ classdef RunPanel < handle
         WarningFigure = []
     end
 
+    properties (Hidden)
+        % Seconds before the first step of the timer of a run. A test that
+        % makes the steps itself sets it to a long time.
+        FirstTick (1,1) double = 0
+    end
+
     properties (Constant, Hidden)
         Ticks = 0.1
         % Most points a live line holds. A longer run is drawn with every
@@ -3993,7 +3999,7 @@ classdef RunPanel < handle
         function startTimer(obj)
             obj.stopTimer();
             obj.Timer = timer(ExecutionMode = "fixedSpacing", Period = obj.Ticks, ...
-                BusyMode = "drop", Tag = "pc-run-timer", ...
+                StartDelay = obj.FirstTick, BusyMode = "drop", Tag = "pc-run-timer", ...
                 TimerFcn = @(~, ~) obj.tick(), ErrorFcn = @(~, ~) []);
             start(obj.Timer);
         end

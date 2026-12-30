@@ -115,13 +115,17 @@ classdef StudioDiagramLastTest < matlab.unittest.TestCase
         end
 
         function longRuns(~, r)
-            % A run that is still going when the test acts on it.
+            % A run that is still going when the test acts on it. Its timer
+            % makes no step: on a fast computer that would end the run first.
+            r.FirstTick = 1000;
             r.setSteps(100000);
             r.setMore("Hmax = 1e-5, H0 = 1e-5");
         end
 
         function slowPress(~, st)
-            % Runs long enough that a press still goes when the test acts.
+            % Runs long enough that a press still goes when the test acts,
+            % and only the steps that the test makes itself.
+            st.Runner.FirstTick = 1000;
             st.Runner.setSteps(20000);
             st.Runner.setMore("Hmax = 2e-4, H0 = 2e-4");
         end
