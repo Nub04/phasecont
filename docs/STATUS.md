@@ -1,6 +1,6 @@
 # Status
 
-## 1.1.1 (2026-12-29)
+## 1.1.1 (2026-12-30)
 
 From the released 1.1.0 (tag on b64c634e). The owner asked on 2026-12-21 for a window that is easier to use than XPP and approved the changes on 2026-12-22 and 2026-12-23. A second check of the whole toolbox found faults, which are repaired with tests. `CHANGELOG.md` says what a user sees.
 
@@ -16,8 +16,8 @@ What changed:
 
 Waits for the owner:
 
-- `ZERO_ULPS = 1024` in `crates/pc-engine/src/normal.rs` has no published source and needs a sign-off.
-- Readings that still differ from XPPAUT 8.5.2: `a<b^c`, tabs next to `=` in an `@` line, `#` in an `only` line, options in a comment of an `@` line, and `@ total==2`. ODE0081 to ODE0084 were measured on 8.5.2 only.
+- `ZERO_ULPS = 1024` in `crates/pc-engine/src/normal.rs` has no published source and needs a sign-off. So do `ZERO_TAIL = 1e-4` (LPC and NS curves end near zero amplitude), the rule for LPC points on a vertical branch of delay cycles (SPEC 8o) and the second run of the real starts of delay roots (SPEC 8c).
+- Readings that still differ from XPPAUT 8.5.2: `a<b^c`, tabs next to `=` in an `@` line, `#` in an `only` line, options in a comment of an `@` line, and `@ total==2`. ODE0081 to ODE0084 and ODE0089 were measured on 8.5.2 only.
 - `set` blocks are listed in `Model.Sets` and applied by a button in Studio. Should loading a model also check them and warn?
 - Importers: an output that is first set inside a loop before a `return`, and a joined vector of more than 1048576 elements. An SBML file with just under 1000 namespace declarations and many elements still loads slowly (16000 elements take 34 s).
 - Warnings that do not exist yet: a CP or GPD point dropped as rounding noise gives no warning. Hopf curves that start at a frequency below 32 still move slowly.
