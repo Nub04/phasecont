@@ -81,17 +81,18 @@ pub fn room(rows: usize, cols: usize) -> Result<(), LinalgError> {
 ///
 /// On x86-64 with AVX2 the kernels keep their buffers for each thread, and this is 0. On every
 /// other processor faer takes the kernels of `gemm`, which allocate the copies anew in each
-/// product and end the process when they are refused: `k` rows of the right factor, whose
-/// columns come in groups of 128 micropanels of at most 8, and `k` columns of the left one. A
-/// factorization multiplies blocks of at most half its order, and `gemm` takes at most 512 at
-/// once.
+/// product and end the process when they are refused. With `k` the common size of the two
+/// factors these are `k` numbers for each row of the result and for each column of it, the
+/// columns rounded up to 4, and up to 512 columns where the processor tells no size of its last
+/// cache. A factorization multiplies blocks whose common size is at most half its order.
 pub fn product_numbers(n: usize) -> usize {
     #[cfg(target_arch = "x86_64")]
     if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") {
         return 0;
     }
-    let k = n.div_ceil(2).min(512);
-    k.saturating_mul(n.saturating_add(8).max(1024).saturating_add(n + 24))
+    let line = n.saturating_add(8);
+    n.div_ceil(2)
+        .saturating_mul(line.max(512).saturating_add(line))
 }
 
 /// Says whether `own` numbers and those of the products of a factorization of order `n`

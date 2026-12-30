@@ -98,7 +98,9 @@ fn delay_roots_end_with_an_error_at_every_cap() {
     let free = characteristic_roots(&p, &o).expect("roots");
     LARGE.set(2 << 20);
     let (mut refused, mut done) = (0, 0);
-    for step in 0..16 {
+    // Where the matrix products pack their factors into new blocks, those need room too.
+    let packed = (8 * pc_linalg::product_numbers(600)).div_ceil(1 << 20);
+    for step in 0..16 + packed {
         CAP.set(step * (1 << 20));
         match characteristic_roots(&p, &o) {
             Ok(set) => {
