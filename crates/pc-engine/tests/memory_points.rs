@@ -359,8 +359,8 @@ fn a_long_delay_branch_of_a_large_model_keeps_the_room_for_its_roots() {
     dde_continue_equilibrium(&mut m, &setup, &roots, &warm, &AtomicBool::new(false))
         .expect("a branch");
     // Three matrices of order 450 take 4.6 MiB. Where the matrix products pack their factors
-    // into new blocks, the room for those comes on top.
-    let packed = 8 * pc_linalg::product_numbers(450);
+    // into new blocks, the room for those comes on top, for the roots and for a step.
+    let packed = 8 * (pc_linalg::reflector_numbers(450) + pc_linalg::reflector_numbers(151));
     let b = capped((6 << 20) + packed, || {
         dde_continue_equilibrium(&mut m, &setup, &roots, &opts, &AtomicBool::new(false))
     })

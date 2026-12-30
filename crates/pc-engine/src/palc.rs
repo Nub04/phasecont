@@ -69,8 +69,8 @@ const BLOCK_VECTORS: usize = 8;
 const MESH_VECTORS: usize = 8;
 
 /// The numbers that one step of a dense problem holds beside the points: its blocks
-/// ([`Problem::step_blocks`]), its vectors and what the matrix products pack. 0 for a problem that keeps its Jacobian in its
-/// own storage.
+/// ([`Problem::step_blocks`]), its vectors and what the matrix products pack, those of its
+/// eigenvalues included. 0 for a problem that keeps its Jacobian in its own storage.
 fn dense_step(p: &dyn Problem) -> usize {
     let n = p.dim();
     if p.jacobian_len() != n.saturating_sub(1).saturating_mul(n) {
@@ -79,7 +79,7 @@ fn dense_step(p: &dyn Problem) -> usize {
     n.saturating_mul(n)
         .saturating_mul(p.step_blocks())
         .saturating_add(n.saturating_mul(BLOCK_VECTORS))
-        .saturating_add(pc_linalg::product_numbers(n))
+        .saturating_add(pc_linalg::reflector_numbers(n))
 }
 
 /// What a step says when the memory does not give what it takes.

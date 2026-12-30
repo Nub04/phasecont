@@ -1,6 +1,6 @@
 //! Eigenvalues and eigenvectors of a real square matrix.
 
-use crate::dense::{LinalgError, check, product_room};
+use crate::dense::{LinalgError, check, reflector_room};
 use crate::scale::{exponent, times_pow2};
 use faer::MatRef;
 use faer::diag::Diag;
@@ -301,7 +301,7 @@ fn decompose(a: &[f64], n: usize) -> Result<Eigen<f64>, LinalgError> {
     let work = evd_scratch::<f64>(n, no, yes, get_global_parallelism(), Default::default());
     let square = n.saturating_mul(n);
     let work = (work.unaligned_bytes_required() / size_of::<f64>()).max(square.saturating_mul(2));
-    product_room(square.saturating_add(work), n)?;
+    reflector_room(square.saturating_add(work), n)?;
     Eigen::new_from_real(MatRef::from_column_major_slice(a, n, n))
         .map_err(|_| LinalgError::NoConvergence)
 }
@@ -330,7 +330,7 @@ pub fn eigenvalues(a: &[f64], n: usize) -> Result<Vec<(f64, f64)>, LinalgError> 
     let mut work = MemBuffer::try_new(work).map_err(|_| no_room)?;
     // The copy of a block, made below, and the products of its factorization are held at once.
     let copy = if widest == n { 0 } else { widest * widest };
-    product_room(copy, widest).map_err(|_| no_room)?;
+    reflector_room(copy, widest).map_err(|_| no_room)?;
     let mut block = Vec::new();
     let mut ev: Vec<(f64, f64)> = Vec::with_capacity(n);
     for &k in sizes {

@@ -50,7 +50,7 @@ use faer::sparse::{
 use faer::{Accum, Conj, MatMut, MatRef, Par};
 use rayon::prelude::*;
 
-use crate::dense::{LinalgError, Lu, product_numbers, room};
+use crate::dense::{LinalgError, Lu, packed_room, product_numbers};
 use crate::scale::{MARGIN, column_exponent, row_exponent, times_pow2};
 
 mod refactor;
@@ -706,10 +706,9 @@ impl Condenser {
         self.scale = None;
         self.limit = PivotLimit::Plain;
         // Each thread may factor one interval block at a time.
-        let numbers = product_numbers(self.shape.block_cols());
-        if numbers > 0 {
-            room(rayon::current_num_threads(), numbers).map_err(|_| LinalgError::OutOfMemory)?;
-        }
+        let cols = self.shape.block_cols();
+        let packed = product_numbers(cols).saturating_mul(rayon::current_num_threads());
+        packed_room(0, packed, cols).map_err(|_| LinalgError::OutOfMemory)?;
         let plain = run(self, sys);
         if plain != Err(LinalgError::Singular) {
             return plain;

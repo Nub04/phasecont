@@ -326,7 +326,7 @@ fn side_by_side(lin: &LinearDde, n: usize) -> usize {
     let each = largest.saturating_mul(largest).saturating_mul(64);
     let mut threads = limit.min(SIDE_BY_SIDE_BYTES / each.max(1)).max(1);
     let numbers = (HELPER_BYTES.saturating_add(each) / size_of::<f64>())
-        .saturating_add(pc_linalg::product_numbers(largest));
+        .saturating_add(pc_linalg::reflector_numbers(largest));
     while threads > 1 && pc_linalg::room(threads, numbers).is_err() {
         threads /= 2;
     }
@@ -769,7 +769,7 @@ pub fn continue_equilibrium(
     let matrices = order
         .saturating_mul(order)
         .saturating_mul(3)
-        .saturating_add(pc_linalg::product_numbers(order));
+        .saturating_add(pc_linalg::reflector_numbers(order));
     // Small ones are covered by what each point question leaves beside the points, and a
     // small block held through the branch would only split the heap.
     let roots_room = match matrices < 1 << 17 {

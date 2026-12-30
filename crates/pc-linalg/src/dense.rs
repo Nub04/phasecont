@@ -61,17 +61,29 @@ impl std::error::Error for LinalgError {}
 /// the allocator, so that the solves of small models cost nothing more.
 const ROOM_CHECK: usize = 1 << 17;
 
+/// From this many numbers on, a packed matrix product is asked for ahead of time. It lies far
+/// below [`ROOM_CHECK`]: the kernels that pack end the process when they are refused, and the
+/// products of a matrix far below 1 MiB take a few hundred KiB. A matrix of order 28
+/// or less stays under it and costs nothing more.
+const PRODUCT_CHECK: usize = 1 << 13;
+
+/// Says whether `len` doubles can be reserved, by reserving them and letting them go.
+fn reserves(len: usize) -> bool {
+    let mut probe: Vec<f64> = Vec::new();
+    let done = probe.try_reserve_exact(len).is_ok();
+    // The optimizer may drop an unused allocation and take it as done.
+    std::hint::black_box(probe.as_ptr());
+    done
+}
+
 /// Says whether a dense `rows` by `cols` matrix of doubles can be reserved, by reserving it
 /// and letting it go. A caller asks before an allocation that would end the process when it
 /// fails, and gets an error instead. It sets no budget.
 pub fn room(rows: usize, cols: usize) -> Result<(), LinalgError> {
     let no = LinalgError::NoRoom { rows, cols };
     let len = rows.checked_mul(cols).ok_or(no)?;
-    if len >= ROOM_CHECK {
-        let mut probe: Vec<f64> = Vec::new();
-        probe.try_reserve_exact(len).map_err(|_| no)?;
-        // The optimizer may drop an unused allocation and take it as done.
-        std::hint::black_box(probe.as_ptr());
+    if len >= ROOM_CHECK && !reserves(len) {
+        return Err(no);
     }
     Ok(())
 }
@@ -95,11 +107,32 @@ pub fn product_numbers(n: usize) -> usize {
         .saturating_mul(line.max(512).saturating_add(line))
 }
 
+/// [`product_numbers`] for a decomposition of order `n` by Householder reflections: the
+/// eigenvalues, the singular values and a QR factorization. The common size of the factors of
+/// their products goes up to `n`.
+pub fn reflector_numbers(n: usize) -> usize {
+    product_numbers(n).saturating_mul(2)
+}
+
 /// Says whether `own` numbers and those of the products of a factorization of order `n`
 /// ([`product_numbers`]) can be reserved together.
 pub(crate) fn product_room(own: usize, n: usize) -> Result<(), LinalgError> {
-    room(1, own.saturating_add(product_numbers(n)))
-        .map_err(|_| LinalgError::NoRoom { rows: n, cols: n })
+    packed_room(own, product_numbers(n), n)
+}
+
+/// [`product_room`] for a decomposition with the products of [`reflector_numbers`].
+pub(crate) fn reflector_room(own: usize, n: usize) -> Result<(), LinalgError> {
+    packed_room(own, reflector_numbers(n), n)
+}
+
+/// Says whether `own` numbers and `products` numbers of packed copies can be reserved
+/// together, for a matrix of order `n`.
+pub(crate) fn packed_room(own: usize, products: usize, n: usize) -> Result<(), LinalgError> {
+    let len = own.saturating_add(products);
+    if (len >= ROOM_CHECK || products >= PRODUCT_CHECK) && !reserves(len) {
+        return Err(LinalgError::NoRoom { rows: n, cols: n });
+    }
+    Ok(())
 }
 
 /// Checks `a.len() == rows * cols` (without overflow) and that every entry is finite.
