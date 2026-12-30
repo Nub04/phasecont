@@ -202,6 +202,9 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
                 testCase.verifyEqual(id, 'phasecont:fit:inaccurate');
                 testCase.verifyNumElements(r.Warnings, 1);
                 testCase.verifySubstring(r.Warnings, "may be far from the best ones for c.");
+                % The warning names c only, so a is still right.
+                testCase.verifyEqual(r.Estimate(1), 1, "RelTol", 1e-3);
+                testCase.verifyTrue(isfinite(r.Estimate(2)));
             end
         end
 
