@@ -109,7 +109,9 @@ classdef StudioDiagramSpeedTest < matlab.unittest.TestCase
         end
 
         function longRuns(~, st)
-            % Runs that are still going when the test acts on them.
+            % Runs that are still going when the test acts on them. Their timer
+            % makes no step: on a fast computer that would end them first.
+            st.Runner.FirstTick = 1000;
             st.Runner.setSteps(100000);
             st.Runner.setMore("Hmax = 1e-5, H0 = 1e-5");
         end

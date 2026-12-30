@@ -126,6 +126,9 @@ classdef StudioDiagramRepairTest < matlab.unittest.TestCase
             r = st.Runner;
             r.setBounds([-2 2]);
             testCase.range(st, -1e6, 1e6);
+            % No step of the timer: on a fast computer it would end the run
+            % before the test acts.
+            r.FirstTick = 1000;
             b = testCase.one(st, "pc-slider-diagram-1");
             b.ButtonPushedFcn(b, struct());
             testCase.assertTrue(st.Busy);

@@ -696,8 +696,11 @@ classdef StudioSliderTest < matlab.unittest.TestCase
             testCase.assertNumElements(p.AutoEquilibria, 1);
             testCase.type(st, "pc-slider-from-1", -1e6);
             testCase.type(st, "pc-slider-to-1", 1e6);
-            testCase.push(st, "pc-slider-diagram-1");
             r = st.Runner;
+            % No step of the timer: on a fast computer it would end the run
+            % before the test acts.
+            r.FirstTick = 1000;
+            testCase.push(st, "pc-slider-diagram-1");
             testCase.assertTrue(st.Busy);
             r.cancel();
             testCase.assertTrue(r.waitRun(60));

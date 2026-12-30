@@ -170,8 +170,9 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             st = testCase.open(EaseDiagramTest.Pitchfork);
             st.Plane.setWindow([-2 2 -1 1]);
             testCase.range(st, -1, 2);
-            % Runs long enough to still be going when Cancel is pressed. A fast
-            % computer can end the first ones while the press still goes.
+            % Runs long enough to still be going when Cancel is pressed, and no
+            % step of the timer: on a fast computer it would end them first.
+            st.Runner.FirstTick = 1000;
             st.Runner.setSteps(100000);
             st.Runner.setMore("Hmax = 1e-5, H0 = 1e-5");
             b = testCase.one(st, "pc-slider-diagram-1");
@@ -515,6 +516,9 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             r.start();
             testCase.assertTrue(r.waitRun(90));
             r.pickPoint(1, 3);
+            % No step of the timer: on a fast computer it would end the run
+            % before the test acts.
+            r.FirstTick = 1000;
             r.setSteps(100000);
             r.setMore("Hmax = 1e-5, H0 = 1e-5");
             r.start();
@@ -576,7 +580,9 @@ classdef EaseDiagramTest < matlab.unittest.TestCase
             st.Plane.selectPoint(1);
             r.setFree("b");
             r.setBounds([0.5 3]);
-            % A long run, so that it is still going when the button goes down.
+            % A long run without steps of the timer, so that it is still going
+            % when the button goes down.
+            r.FirstTick = 1000;
             r.setSteps(100000);
             r.setMore("Hmax = 1e-5, H0 = 1e-5");
             r.start();

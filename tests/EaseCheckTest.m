@@ -76,6 +76,9 @@ classdef EaseCheckTest < matlab.unittest.TestCase
             st = testCase.open(EaseCheckTest.Pitchfork);
             st.Plane.setWindow([-2 2 -1 1]);
             testCase.range(st, -1, 2);
+            % No step of the timer: on a fast computer it would end the run
+            % before the test acts.
+            st.Runner.FirstTick = 1000;
             st.Runner.setSteps(100000);
             st.Runner.setMore("Hmax = 1e-5, H0 = 1e-5");
             b = testCase.one(st, "pc-slider-diagram-1");
