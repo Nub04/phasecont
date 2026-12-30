@@ -1380,16 +1380,37 @@ classdef AppTest < matlab.unittest.TestCase
             app.setZAxis("z");
             app.setZWindow([0 50]);
             app.showField(true);
-            n0 = app.SearchCount;
             ax = app.Axes;
-            % A zoom changes the limits frame after frame.
-            for s = 1:5
-                f = 1 - 0.1 * s;
-                ax.XLim = 20 * f * [-1 1];
-                ax.YLim = 25 * f * [-1 1];
-                ax.ZLim = [25 - 25 * f, 25 + 25 * f];
+            % A zoom changes the limits frame after frame. The zoom and the
+            % read of the count must come before the limits rest (0.4 s). A
+            % slower try is made again, at most twice.
+            for k = 1:3
+                n0 = app.SearchCount;
+                clock = tic;
+                for s = 1:5
+                    f = 1 - 0.1 * s;
+                    ax.XLim = 20 * f * [-1 1];
+                    ax.YLim = 25 * f * [-1 1];
+                    ax.ZLim = [25 - 25 * f, 25 + 25 * f];
+                end
+                during = app.SearchCount;
+                if toc(clock) < 0.4 || k == 3
+                    break
+                end
+                pause(1);
+                drawnow;
+                app.setWindow([-20 20 -25 25]);
+                app.setZWindow([0 50]);
+                pause(1);
+                drawnow;
             end
-            testCase.verifyEqual(app.SearchCount, n0, "no search while the limits move");
+            testCase.verifyEqual(during, n0, "no search while the limits move");
+            clock = tic;
+            while app.SearchCount <= n0 && toc(clock) < 60
+                pause(0.1);
+                drawnow;
+            end
+            % Longer than the delay of the limits, so a second search shows.
             pause(1);
             drawnow;
             testCase.verifyEqual(app.Window, [-10 10 -12.5 12.5], AbsTol = 1e-12);

@@ -443,10 +443,17 @@ classdef CaseBarTest < matlab.unittest.TestCase
             bar.setCases(struct("Name", cellstr("a = " + (1:30)), ...
                 "Values", struct("a", 1)));
             settle();
+            fixtures.waitForPlaced(findall(fig, "Tag", "pc-case-add"));
             outer = findall(fig, "Tag", "pc-case-rows");
             testCase.assertGreaterThan(numel(outer.RowHeight), 2);
             testCase.add(fig, struct("a", 77));
             settle();
+            % A slow view reports the scrolled place late.
+            clock = tic;
+            while outer.ScrollableViewportLocation(2) >= 1 && toc(clock) < 60
+                pause(0.1);
+                drawnow
+            end
             where = outer.ScrollableViewportLocation;
             testCase.verifyLessThan(where(2), 1, "scrolled down");
         end
@@ -475,8 +482,19 @@ classdef CaseBarTest < matlab.unittest.TestCase
             % A wider window takes more cases in a row.
             narrow = numel(outer.RowHeight);
             fig.Position(3) = 830;
-            settle();
-            bar.relayout();
+            % A slow hidden window takes the new width late, or reports the
+            % old one again.
+            clock = tic;
+            while true
+                settle();
+                bar.relayout();
+                if numel(outer.RowHeight) < narrow || toc(clock) >= 90
+                    break
+                end
+                if fig.Position(3) ~= 830
+                    fig.Position(3) = 830;
+                end
+            end
             testCase.verifyLessThan(numel(outer.RowHeight), narrow);
 
             function note(h)

@@ -373,10 +373,21 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
             first = numel(r.Branches);
             testCase.assertGreaterThan(first, 0);
             testCase.range(st, -1e6, 1e6);
+            % No step of the timer: several of them could end every run of
+            % the press before the cancel.
+            r.FirstTick = 1000;
             b = testCase.one(st, "pc-slider-diagram-1");
             b.ButtonPushedFcn(b, struct());
+            % Wait for the engine to have points, so the cancel keeps a branch.
+            id = r.engineIds();
             t0 = tic;
-            while st.Busy && r.Progress < 5 && toc(t0) < 60
+            while ~isempty(id) && toc(t0) < 60
+                s = phasecont.internal.Run.decode( ...
+                    string(phasecont.internal.gateway("run_poll", id)));
+                if s.state ~= "running" ...
+                        || (~isempty(s.branches) && sum([s.branches.points]) >= 5)
+                    break
+                end
                 pause(0.05);
             end
             testCase.assertTrue(st.Busy);

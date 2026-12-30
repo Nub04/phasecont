@@ -433,7 +433,19 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
                 + "@ xlo=-2,xhi=2,ylo=-1,yhi=1" + newline + "done" + newline);
             p.setWindow([-2 2 -1 1]);
             testCase.assertNumElements(p.AutoEquilibria, 2);
-            drawnow;
+            fixtures.waitForPlaced(p.Axes);
+            % A hidden uiaxes measures its texts late and gives [0 0 1 1]
+            % until then.
+            clock = tic;
+            while toc(clock) < 30
+                pause(0.1);
+                drawnow;
+                texts = [findobj(p.Axes, "Tag", "pc-auto-label"); ...
+                    findobj(p.Axes, "Tag", "pc-point-name")];
+                if ~any(arrayfun(@(t) isequal(t.Extent, [0 0 1 1]), texts))
+                    break
+                end
+            end
             labels = findobj(p.Axes, "Tag", "pc-auto-label");
             testCase.assertNumElements(labels, 2);
             testCase.verifyTrue(all([labels.Visible] == "on"));

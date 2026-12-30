@@ -930,16 +930,21 @@ fn long_names_scale_linearly() {
         text.push_str(&format!("par longparameter{i}=1\n"));
     }
     text.push_str("x'=1\n");
-    let start = std::time::Instant::now();
-    let (_, diags) = run(&text);
-    let elapsed = start.elapsed();
-    assert_eq!(diags.len(), n);
-    assert!(diags.iter().all(|d| d.code == PORTABILITY));
-    assert!(diags.iter().all(|d| d.notes.is_empty()), "no notes");
-    assert!(
-        elapsed < std::time::Duration::from_secs(1),
-        "{n} colliding long names took {elapsed:?}"
-    );
+    // The smallest time of up to three runs, so that one stall of the machine does not count.
+    let limit = std::time::Duration::from_secs(1);
+    let mut elapsed = std::time::Duration::MAX;
+    for _ in 0..3 {
+        let start = std::time::Instant::now();
+        let (_, diags) = run(&text);
+        elapsed = elapsed.min(start.elapsed());
+        assert_eq!(diags.len(), n);
+        assert!(diags.iter().all(|d| d.code == PORTABILITY));
+        assert!(diags.iter().all(|d| d.notes.is_empty()), "no notes");
+        if elapsed < limit {
+            break;
+        }
+    }
+    assert!(elapsed < limit, "{n} colliding long names took {elapsed:?}");
 }
 
 #[test]

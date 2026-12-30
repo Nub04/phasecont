@@ -8,7 +8,7 @@
 //! inside a kernel compile: then the worker is left to end on its own.
 
 use std::result::Result as StdResult;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -349,13 +349,20 @@ pub fn debug_ensemble_panic() -> u64 {
 /// Test hook, not in the table: an ensemble that stands for a GPU run whose kernel `key` takes
 /// `millis` ms to compile. It asks a list of its own for the kernel, as a GPU backend does,
 /// and fails with the message "debug build done" once it has it. A compile panics at its
-/// end when `panics`.
+/// end when `panics`. `compiles` goes up by one when a compile begins, after which a free
+/// of the handle does not wait for it.
 #[doc(hidden)]
-pub fn debug_ensemble_build(key: u64, millis: u64, panics: bool) -> u64 {
+pub fn debug_ensemble_build(
+    key: u64,
+    millis: u64,
+    panics: bool,
+    compiles: &'static AtomicUsize,
+) -> u64 {
     static LIST: OnceLock<Lru<u64, u64>> = OnceLock::new();
     let work = move |cancel: &AtomicBool| -> StdResult<EnsembleResult, EnsembleError> {
         LIST.get_or_init(|| Lru::new(64))
             .get_or_compile(key, cancel, || {
+                compiles.fetch_add(1, Ordering::SeqCst);
                 std::thread::sleep(Duration::from_millis(millis));
                 assert!(!panics, "debug ensemble build panic");
                 Ok(key)

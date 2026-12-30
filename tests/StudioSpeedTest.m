@@ -51,8 +51,11 @@ classdef StudioSpeedTest < matlab.unittest.TestCase
             % the last draw, and a seed pick then draws again for the new
             % size. Draw until the size of the axes stays.
             st.applyLayout();
+            % Axes in a tab that is not shown keep their made size.
+            st.show("Diagram");
             ax = ancestor(findobj(st.Figure, "Tag", "pc-diagram-stable"), "axes");
             if iscell(ax), ax = ax{1}; end
+            fixtures.waitForPlaced(ax);
             for k = 1:40
                 was = getpixelposition(ax);
                 drawnow;

@@ -241,11 +241,20 @@ classdef StudioHandTest < matlab.unittest.TestCase
             testCase.assertNotEmpty(st.Figure.WindowScrollWheelFcn);
             r = getpixelposition(p.Axes, true);
             width = [diff(p.Axes.XLim) diff(p.Axes.YLim) diff(p.Axes.ZLim)];
+            before = p.Window;
             p.wheelAt(2, r(1:2) + r(3:4) / 2);
             now = [diff(p.Axes.XLim) diff(p.Axes.YLim) diff(p.Axes.ZLim)];
             testCase.verifyGreaterThan(now, 1.1 * width);
-            pause(1);
-            drawnow
+            % A hidden window may hold the timer back: wait until the window
+            % is new and holds the limits of the axes.
+            clock = tic;
+            while toc(clock) < 30
+                pause(0.2);
+                if ~isequal(p.Window, before) && isequal(p.Window, [p.Axes.XLim p.Axes.YLim]) ...
+                        && isequal(p.ZWindow, p.Axes.ZLim)
+                    break
+                end
+            end
             testCase.verifyEqual(diff(p.Window(1:2)), now(1), RelTol = 1e-12);
             testCase.verifyEqual(diff(p.ZWindow), now(3), RelTol = 1e-12);
         end

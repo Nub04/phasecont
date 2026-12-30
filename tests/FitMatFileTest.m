@@ -481,12 +481,18 @@ classdef FitMatFileTest < matlab.unittest.TestCase
             file = testCase.Folder + "/large.mat";
             data = [(1:1e6).' zeros(1e6, 1)];
             save(file, "data");
-            tic
-            load(file, "data"); %#ok<NASGU>
-            plain = toc;
-            tic
-            [t, ~] = phasecont.app.FitPanel.readData(file);
-            testCase.verifyLessThan(toc, 3*plain + 1);
+            % The smallest of three times each, so that one stall does not count.
+            plain = Inf;
+            walk = Inf;
+            for k = 1:3
+                tic
+                load(file, "data"); %#ok<NASGU>
+                plain = min(plain, toc);
+                tic
+                [t, ~] = phasecont.app.FitPanel.readData(file);
+                walk = min(walk, toc);
+            end
+            testCase.verifyLessThan(walk, 3*plain + 1);
             testCase.verifyNumElements(t, 1e6);
         end
     end

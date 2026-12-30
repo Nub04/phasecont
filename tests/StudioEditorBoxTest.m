@@ -515,7 +515,7 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
             testCase.verifySliceRows(st, 1);
             testCase.verifyBoxes(ed, 36);
             list = findobj(st.Panels.Model, "Type", "uilistbox");
-            testCase.verifyGreaterThanOrEqual(testCase.settledHeight(list), 60);
+            testCase.verifyGreaterThanOrEqual(testCase.settledHeight(list, 60, Inf), 60);
             ed.setEquations([six; "e' = -q"]);
             testCase.verifyFalse(ed.check());
             testCase.verifySliceRows(st, 1);
@@ -526,7 +526,7 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
     methods
         function verifyBoxes(testCase, ed, least)
             for tag = ["pc-editor-eq" "pc-editor-par" "pc-editor-ini"]
-                h = testCase.settledHeight(testCase.areaOf(ed, tag));
+                h = testCase.settledHeight(testCase.areaOf(ed, tag), least, Inf);
                 testCase.verifyGreaterThanOrEqual(h, least, tag);
             end
         end
@@ -535,21 +535,26 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
             % The height of the table itself: its header and ROWS rows.
             tbl = findobj(st.Panels.Slice, "Type", "uitable");
             testCase.assertNumElements(tbl, 1);
-            h = testCase.settledHeight(tbl);
+            h = testCase.settledHeight(tbl, 24 + 23 * rows, 36 + 23 * rows);
             testCase.verifyGreaterThanOrEqual(h, 24 + 23 * rows);
             testCase.verifyLessThanOrEqual(h, 36 + 23 * rows);
         end
 
-        function h = settledHeight(~, control)
-            % The height once two looks a moment apart agree.
+        function h = settledHeight(~, control, low, high)
+            % The height once two looks a moment apart agree in [LOW, HIGH].
+            % A hidden window reports an earlier height until it lays out.
+            % After 60 s the height that it has.
             drawnow
             h = control.Position(4);
-            for k = 1:50
+            clock = tic;
+            k = 0;
+            while toc(clock) < 60
                 pause(0.2)
                 drawnow
                 before = h;
                 h = control.Position(4);
-                if h == before && k > 2
+                k = k + 1;
+                if h == before && k > 2 && h >= low && h <= high
                     return
                 end
             end

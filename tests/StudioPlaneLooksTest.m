@@ -426,13 +426,25 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
             [st, p] = testCase.open(testCase.Damped);
             p.setWindow([-2 2 -1 1]);
             testCase.verifyNotEmpty(p.Figure.WindowScrollWheelFcn);
-            searches = p.SearchCount;
-            p.zoomAt(-1, [1 0.5]);
-            p.zoomAt(-1, [1 0.5]);
             f = 1.2 ^ -2;
             want = [1 + (-2 - 1) * f, 1 + (2 - 1) * f, 0.5 + (-1 - 0.5) * f, 0.5 + (1 - 0.5) * f];
-            testCase.verifyEqual([p.Axes.XLim p.Axes.YLim], want, AbsTol = 1e-12);
-            testCase.verifyEqual(p.Window, [-2 2 -1 1], "the window waits for the wheel to rest");
+            % Both notches and the reads must come before the wheel rests
+            % (0.4 s). A slower try is made again, at most twice.
+            for k = 1:3
+                searches = p.SearchCount;
+                clock = tic;
+                p.zoomAt(-1, [1 0.5]);
+                p.zoomAt(-1, [1 0.5]);
+                limits = [p.Axes.XLim p.Axes.YLim];
+                early = p.Window;
+                if toc(clock) < 0.4 || k == 3
+                    break
+                end
+                pause(1);
+                p.setWindow([-2 2 -1 1]);
+            end
+            testCase.verifyEqual(limits, want, AbsTol = 1e-12);
+            testCase.verifyEqual(early, [-2 2 -1 1], "the window waits for the wheel to rest");
             % A hidden window may hold the timer back while it draws.
             for k = 1:150
                 pause(0.2);

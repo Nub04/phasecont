@@ -91,7 +91,7 @@ fn a_cancel_ends_the_start_solve() {
     let mut m = from_text("par a=1\nx'=a+x*x\ndone\n");
     let setup = EpSetup::new(0, vec![1.0], vec![0.3]);
     let opts = Options {
-        max_newton: 20_000_000,
+        max_newton: 2_000_000_000,
         ..Options::default()
     };
     let r = continue_ep(m.as_mut(), &setup, &opts, &cancel, &mut |_| {});

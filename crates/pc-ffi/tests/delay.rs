@@ -444,7 +444,7 @@ fn bad_delay_runs_name_the_key() {
 fn a_run_cancelled_right_after_the_start_keeps_no_points() {
     let m = compiled(HUTCH);
     let json = format!(
-        r#"{{"type":"EP","free":"r",{ROOTS},"options":{{"h0":0.0001,"hmax":0.0001,"max_steps":100000,"bounds":[0.5,1000]}}}}"#
+        r#"{{"type":"EP","free":"r",{ROOTS},"options":{{"h0":0.0001,"hmax":0.0001,"max_steps":1000000,"bounds":[0.5,1000]}}}}"#
     );
     let run = start(&m, &json);
     assert_eq!((api().run_cancel)(run.0), 0, "{}", last_error());
@@ -1095,7 +1095,7 @@ fn a_hopf_run_cancelled_right_after_the_start_ends_cancelled() {
     // pinned (SPEC 8s, slice 2, test 4). What holds: the state, the stop name, and the reported
     // count equal to the rows that `run_copy` returns.
     let m = compiled(HUTCH);
-    let json = r#"{"type":"H","free":["r","tau"],"omega":1.57,"options":{"h0":0.0001,"hmax":0.0001,"max_steps":100000,"bounds":[0.5,1000]}}"#;
+    let json = r#"{"type":"H","free":["r","tau"],"omega":1.57,"options":{"h0":0.0001,"hmax":0.0001,"max_steps":1000000,"bounds":[0.5,1000]}}"#;
     let (rc, run) = start_with(&m, json, &[1.001], &[1.57, 1.0]);
     assert_eq!(rc, 0, "{}", last_error());
     let run = Id(run);

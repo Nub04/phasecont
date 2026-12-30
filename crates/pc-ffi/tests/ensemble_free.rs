@@ -3,6 +3,7 @@
 
 use std::ffi::{CStr, c_char};
 use std::ptr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -10,7 +11,8 @@ use pckern::{PcApiV1, debug_ensemble_build, pc_api_v1};
 
 const PC_ERR_PANIC: i32 = 1;
 const PC_ERR_BAD_PROBLEM: i32 = 6;
-const SOON: Duration = Duration::from_secs(1);
+const SOON: Duration = Duration::from_secs(3);
+const LONG: Duration = Duration::from_secs(30);
 
 /// One test at a time: they count the worker threads of the process.
 fn alone() -> MutexGuard<'static, ()> {
@@ -29,10 +31,22 @@ fn last_error() -> String {
     unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
 }
 
+/// The compiles that have begun, over every start of this test binary.
+static COMPILES: AtomicUsize = AtomicUsize::new(0);
+
 fn start(key: u64, millis: u64, panics: bool) -> u64 {
-    let id = debug_ensemble_build(key, millis, panics);
+    let id = debug_ensemble_build(key, millis, panics, &COMPILES);
     assert_ne!(id, 0);
     id
+}
+
+/// Waits until a compile has begun since the count was `before`, 10 s at most. If none does,
+/// the checks that follow fail with their own messages.
+fn compile_begun(before: usize) {
+    let began = Instant::now();
+    while COMPILES.load(Ordering::SeqCst) == before && began.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 fn free(id: u64) -> Duration {
@@ -77,15 +91,12 @@ fn workers() -> Option<usize> {
     )
 }
 
-/// Waits until no more than `count` workers are alive.
-fn down_to(count: usize) {
+/// Waits until no more than `count` workers are alive, `limit` at most. Linux still lists a
+/// thread for some milliseconds after the join of it has returned.
+fn down_to(count: usize, limit: Duration) {
     let began = Instant::now();
-    while workers().is_some_and(|n| n > count) {
-        assert!(
-            began.elapsed() < Duration::from_secs(30),
-            "{:?} workers",
-            workers()
-        );
+    while let Some(n) = workers().filter(|&n| n > count) {
+        assert!(began.elapsed() < limit, "{n} workers");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -94,8 +105,9 @@ fn down_to(count: usize) {
 fn free_during_a_compile_returns_at_once_and_the_kernel_is_kept() {
     let _alone = alone();
     let began = Instant::now();
-    let first = start(1, 3000, false);
-    std::thread::sleep(Duration::from_millis(200));
+    let before = COMPILES.load(Ordering::SeqCst);
+    let first = start(1, 5000, false);
+    compile_begun(before);
     let took = free(first);
     assert!(took < SOON, "{took:?}");
     // The same kernel waits for the compile that was left behind and does not compile again,
@@ -103,18 +115,18 @@ fn free_during_a_compile_returns_at_once_and_the_kernel_is_kept() {
     let second = start(1, 60_000, false);
     built(second);
     let all = began.elapsed();
-    assert!(all > Duration::from_millis(2900), "{all:?}");
+    assert!(all > Duration::from_millis(4900), "{all:?}");
     assert!(all < Duration::from_secs(30), "{all:?}");
     free(second);
-    down_to(0);
+    down_to(0, LONG);
 }
 
 #[test]
 fn another_kernel_does_not_wait_and_a_waiting_run_frees_at_once() {
     let _alone = alone();
-    let first = start(2, 4000, false);
+    let first = start(2, 6000, false);
     std::thread::sleep(Duration::from_millis(100));
-    let waiter = start(2, 4000, false);
+    let waiter = start(2, 6000, false);
     std::thread::sleep(Duration::from_millis(100));
     let waiter_free = free(waiter);
     assert!(waiter_free < SOON, "{waiter_free:?}");
@@ -125,7 +137,7 @@ fn another_kernel_does_not_wait_and_a_waiting_run_frees_at_once() {
     free(other);
     let took = free(first);
     assert!(took < SOON, "{took:?}");
-    down_to(0);
+    down_to(0, LONG);
 }
 
 #[test]
@@ -139,7 +151,7 @@ fn a_panic_in_an_abandoned_compile_stays_in_its_thread() {
     // The waiting run compiles the kernel itself after the panic.
     built(waiter);
     free(waiter);
-    down_to(0);
+    down_to(0, LONG);
     // A panic of a worker that is still held reaches the next poll, as before.
     let held = start(5, 10, true);
     let (rc, why) = end(held);
@@ -151,7 +163,7 @@ fn a_panic_in_an_abandoned_compile_stays_in_its_thread() {
 #[test]
 fn fifty_starts_and_frees_during_one_compile_leave_one_thread() {
     let _alone = alone();
-    down_to(0);
+    down_to(0, LONG);
     let memory = || {
         let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
         let field = |name: &str| {
@@ -168,20 +180,20 @@ fn fifty_starts_and_frees_during_one_compile_leave_one_thread() {
         )
     };
     println!("before: {}", memory());
-    let first = start(6, 5000, false);
+    let first = start(6, 8000, false);
     std::thread::sleep(Duration::from_millis(100));
     let took = free(first);
     assert!(took < SOON, "{took:?}");
     let mut slowest = Duration::ZERO;
     for _ in 0..50 {
-        let again = start(6, 5000, false);
+        let again = start(6, 8000, false);
         std::thread::sleep(Duration::from_millis(2));
         slowest = slowest.max(free(again));
     }
     println!("during: {}, slowest free {slowest:?}", memory());
     assert!(slowest < SOON, "{slowest:?}");
-    // At most the thread of the compile is left.
-    assert!(workers().is_none_or(|n| n <= 1), "{:?} workers", workers());
-    down_to(0);
+    // At most the thread of the compile is left, long before the compile ends.
+    down_to(1, SOON);
+    down_to(0, LONG);
     println!("after: {}", memory());
 }

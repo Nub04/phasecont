@@ -305,10 +305,11 @@ classdef StudioM6FixTest < matlab.unittest.TestCase
             r = st.Runner;
             r.setBounds([-1e6 1e6]);
             r.setMore("Hmax = 0.001, H0 = 0.001");
-            r.setSteps(5000000);
+            r.setSteps(50000000);
+            % No step of the timer between the start and the cancel.
+            r.FirstTick = 1000;
             r.start();
-            % Cancel at once. A pause here runs timer ticks, which can hold
-            % MATLAB for seconds while a fast machine reaches MaxSteps first
+            % Cancel at once, so that a fast machine does not reach MaxSteps first
             % (CI run 50751292802, macOS arm).
             r.cancel();
             testCase.assertTrue(r.waitRun(60));

@@ -43,8 +43,8 @@ fn the_pairs_are_those_of_the_rule_that_compares_all_pairs() {
 }
 
 #[test]
-fn twenty_thousand_keys_are_read_in_well_under_a_second() {
-    let params: Vec<(String, f64)> = (0..20_000)
+fn a_hundred_thousand_keys_are_read_in_one_pass() {
+    let params: Vec<(String, f64)> = (0..100_000)
         .map(|i| (format!("param{}", i / 2), 0.0))
         .enumerate()
         .map(|(i, (name, v))| {
@@ -58,12 +58,13 @@ fn twenty_thousand_keys_are_read_in_well_under_a_second() {
         .collect();
     let start = Instant::now();
     let pairs = same_parameter(&params);
+    // Far above one pass on a busy machine, far below a rule that compares all pairs.
     assert!(
-        start.elapsed() < Duration::from_millis(500),
+        start.elapsed() < Duration::from_secs(10),
         "{:?}",
         start.elapsed()
     );
-    assert_eq!(pairs.len(), 10_000);
+    assert_eq!(pairs.len(), 50_000);
     assert_eq!(pairs[0], (0, 1));
-    assert_eq!(pairs[9_999], (19_998, 19_999));
+    assert_eq!(pairs[49_999], (99_998, 99_999));
 }

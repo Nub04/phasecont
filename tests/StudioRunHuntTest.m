@@ -366,6 +366,13 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
             r.setView(r.View);
             names = findobj(st.Figure, "Tag", "pc-diagram-name");
             testCase.assertNumElements(names, 1);
+            % The new text reads [0 0 1 1] until it is measured.
+            drawnow;
+            clock = tic;
+            while isequal(names.Extent, [0 0 1 1]) && toc(clock) < 30
+                pause(0.1);
+                drawnow;
+            end
             curve = findobj(st.Figure, "Tag", "pc-diagram-curve");
             x = [];
             y = [];

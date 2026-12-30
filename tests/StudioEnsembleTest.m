@@ -67,15 +67,14 @@ classdef StudioEnsembleTest < matlab.unittest.TestCase
 
         function theEnsembleAndFitPanelsSitBesideThePlaneInAWideWindow(testCase)
             [st, ~, ~] = testCase.makeStudio(testCase.Sink);
-            st.Figure.Position = [20 20 1920 1080];
-            st.applyLayout();
-            drawnow;
+            fixtures.resizeStudio(st, 1920, 1080);
             testCase.verifyEqual(st.LayoutMode, "wide");
-            ax = getpixelposition(st.Panels.Plane, true);
             fig = getpixelposition(st.Figure);
             for name = ["Ensemble" "Fit"]
                 st.show(name);
-                drawnow;
+                % The tab itself has no made position; its group has one.
+                fixtures.waitForPlaced(st.Panels.Plane, st.Panels.(name).Parent);
+                ax = getpixelposition(st.Panels.Plane, true);
                 p = getpixelposition(st.Panels.(name), true);
                 testCase.verifyGreaterThan(p(3), 150, name + " panel is too narrow");
                 testCase.verifyGreaterThan(p(4), 100, name + " panel is too short");

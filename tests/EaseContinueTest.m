@@ -111,22 +111,16 @@ classdef EaseContinueTest < matlab.unittest.TestCase
 
         function theButtonIsBesideRunWhereThereIsRoom(testCase)
             [st, p] = testCase.studio(testCase.Damped);
-            for size = [1400 850; 1100 700].'
-                st.Figure.Position = [20 40 size.'];
-                st.applyLayout();
+            for wh = [1400 850; 1100 700].'
                 % A hidden window can report the old places for a while.
+                fixtures.resizeStudio(st, wh(1), wh(2));
                 b = findobj(st.Figure, "Tag", "pc-btn-continue");
                 go = findobj(st.Figure, "Tag", "pc-run-initial");
-                for wait = 1:100
-                    drawnow;
-                    run = getpixelposition(go, true);
-                    at = getpixelposition(b, true);
-                    if at(1) > run(1) && abs(at(2) - run(2)) < 4
-                        break
-                    end
-                    pause(0.05);
-                end
-                box = getpixelposition(findobj(st.Figure, "Tag", "pc-t-start"), true);
+                field = findobj(st.Figure, "Tag", "pc-t-start");
+                fixtures.waitForPlaced(go, b, field);
+                run = getpixelposition(go, true);
+                at = getpixelposition(b, true);
+                box = getpixelposition(field, true);
                 testCase.verifyLessThan(abs(at(2) - run(2)), 4);
                 testCase.verifyGreaterThan(at(1), run(1));
                 testCase.verifyLessThan(abs(box(2) - run(2)), 4);

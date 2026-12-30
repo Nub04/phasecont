@@ -960,6 +960,8 @@ fn a_cancel_lets_each_lane_start_at_most_one_more_chunk() {
         std::thread::sleep(Duration::from_millis(1));
         let r = plain(job, stop);
         finished.fetch_add(1, Ordering::SeqCst);
+        // No lane goes on to another chunk before the flag is set.
+        wait_for(&flag);
         r
     };
     let lanes = [lane_of(0, slow), lane_of(1, slow), lane_of(2, slow)];

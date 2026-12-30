@@ -215,6 +215,8 @@ classdef StudioSessionTest < matlab.unittest.TestCase
             r.setBounds([-1e6 1e6]);
             r.setMore("Hmax = 0.001, H0 = 0.001");
             r.setSteps(5000000);
+            % No step of the timer: one could end the run before the open.
+            r.FirstTick = 1000;
             r.start();
             testCase.addTeardown(@() r.cancel());
             testCase.verifyError(@() st.openSession(file), "phasecont:app:busy");

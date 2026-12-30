@@ -80,21 +80,13 @@ classdef EaseExamplesTest < matlab.unittest.TestCase
             st = phasecont.app.Studio("Visible", "off");
             testCase.addTeardown(@() delete(st));
             st.openExample(3);
-            st.Figure.Position = [60 60 1100 700];
-            st.applyLayout();
+            % A hidden window places its controls a little later, one after
+            % another, on a slow computer much later.
+            fixtures.resizeStudio(st, 1100, 700);
             label = findobj(st.Figure, "Tag", "pc-model-name");
             menu = findobj(st.Figure, "Tag", "pc-tool-examples");
-            % A hidden window places its controls a little later, on a slow
-            % computer much later. Until then the label has its default width,
-            % 31 pixels.
-            clock = tic;
-            drawnow;
+            fixtures.waitForPlaced(label, menu);
             name = getpixelposition(label, true);
-            while name(3) <= 31 && toc(clock) < 90
-                pause(0.1);
-                drawnow;
-                name = getpixelposition(label, true);
-            end
             testCase.assertGreaterThan(name(3), 31, "the window did not lay out");
             box = getpixelposition(menu, true);
             % "Model: rabbits_and_sheep.ode" is about 170 pixels wide.

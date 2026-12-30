@@ -660,12 +660,18 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             st.Editor.setInitial("x=1.5, y=0");
             testCase.assertTrue(st.Editor.check());
             ax = st.Plane.Axes;
-            for k = 1:100
+            fixtures.waitForPlaced(ax);
+            % Until the axes are wide and two looks agree.
+            last = [];
+            clock = tic;
+            while toc(clock) < 60
                 drawnow
                 pause(0.05)
-                if ax.InnerPosition(3) > 600
+                inner = ax.InnerPosition;
+                if inner(3) > 600 && isequal(inner, last)
                     break
                 end
+                last = inner;
             end
             testCase.assertGreaterThan(ax.InnerPosition(3), 600);
             pause(0.3)

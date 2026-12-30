@@ -348,7 +348,7 @@ classdef StudioRunRepairTest < matlab.unittest.TestCase
             stub = string(fullfile(tmp.Folder, "pcslowlatexmk.bat"));
             fid = fopen(stub, "w");
             fprintf(fid, "%s\n", "@echo off", "if not ""%1""==""-pdf"" exit /b 0", ...
-                "ping -n 5 127.0.0.1 >nul", "mkdir out", "echo x> out\main.pdf", "exit /b 0");
+                "ping -n 10 127.0.0.1 >nul", "mkdir out", "echo x> out\main.pdf", "exit /b 0");
             fclose(fid);
             app = phasecont.app.LatexStudio(Visible = "off", Executable = stub);
             testCase.addTeardown(@() delete(app));
@@ -357,11 +357,13 @@ classdef StudioRunRepairTest < matlab.unittest.TestCase
             button = findall(fig, "Type", "uibutton", "Text", "Compile");
             testCase.assertNumElements(button, 1);
             fired = tic;
-            t = timer(StartDelay = 1, TimerFcn = @(~, ~) delete(app));
+            % Long enough that a slow machine reads the button before the
+            % window is closed, and short of the run of the stub.
+            t = timer(StartDelay = 3, TimerFcn = @(~, ~) delete(app));
             testCase.addTeardown(@() delete(t));
             testCase.addTeardown(@() stop(t));
             said = evalc("start(t); button.ButtonPushedFcn(button, struct()); drawnow");
-            testCase.verifyGreaterThan(toc(fired), 1);
+            testCase.verifyGreaterThan(toc(fired), 3);
             testCase.verifyFalse(isvalid(app), "the window was not closed during the run");
             testCase.verifyEqual(strtrim(string(said)), "");
         end
