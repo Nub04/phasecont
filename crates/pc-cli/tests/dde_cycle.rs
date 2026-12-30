@@ -13,7 +13,7 @@ use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use common::{code, run, stderr, stdout};
+use common::{code, run, stderr, stdout, write_shared};
 use pc_engine::{
     DdeCycleBranch, DdeCyclePoint, DdeCycleSetup, DdeCycleStart, DdeCycleSwitch, DdeFloquetOptions,
     DdeHopfCycle, DdeMeshAdapt, DdeModel, Evaluator, Options, build_dde, dde_continue_cycle,
@@ -45,22 +45,8 @@ fn scratch() -> PathBuf {
 }
 
 /// Writes `text` to a file called `name` in the scratch directory and returns its path.
-/// The text goes to a file of its own first and is renamed over `name`, so that a reader
-/// never sees a half-written file when tests run in parallel. A file this process already
-/// wrote with the same text is left alone: on Windows, replacing a file that another test's
-/// run has open can make that run resolve it outside the scratch folder and refuse it.
 fn write(name: &str, text: &str) -> String {
-    static WRITTEN: std::sync::Mutex<std::collections::BTreeMap<String, String>> =
-        std::sync::Mutex::new(std::collections::BTreeMap::new());
-    let path = scratch().join(name);
-    let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
-    if written.get(name).map(String::as_str) != Some(text) {
-        let tmp = scratch().join(format!("{name}.{:?}.tmp", std::thread::current().id()));
-        std::fs::write(&tmp, text).unwrap();
-        std::fs::rename(&tmp, &path).unwrap();
-        written.insert(name.to_string(), text.to_string());
-    }
-    path.to_string_lossy().into_owned()
+    write_shared(&scratch(), name, text)
 }
 
 fn num(v: &Value) -> f64 {

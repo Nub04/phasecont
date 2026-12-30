@@ -8,7 +8,7 @@ mod common;
 use std::f64::consts::FRAC_PI_2;
 use std::path::{Path, PathBuf};
 
-use common::{code, run, stderr, stdout};
+use common::{code, run, stderr, stdout, write_shared};
 use serde_json::Value;
 
 const LOGISTIC: &str = "par r=1.5, tau=1\nx'=r*x*(1-delay(x,tau))\ndone\n";
@@ -20,14 +20,8 @@ fn scratch() -> PathBuf {
 }
 
 /// Writes `text` to a file called `name` in the scratch directory and returns its path.
-/// Tests run in parallel and several write the same model file, so the text goes to a file
-/// of its own first and is renamed over `name`; a reader never sees a half-written file.
 fn write(name: &str, text: &str) -> String {
-    let path = scratch().join(name);
-    let tmp = scratch().join(format!("{name}.{:?}.tmp", std::thread::current().id()));
-    std::fs::write(&tmp, text).unwrap();
-    std::fs::rename(&tmp, &path).unwrap();
-    path.to_string_lossy().into_owned()
+    write_shared(&scratch(), name, text)
 }
 
 fn num(v: &Value) -> f64 {

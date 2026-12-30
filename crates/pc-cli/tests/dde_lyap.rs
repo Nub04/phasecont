@@ -6,7 +6,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use common::{code, run, stderr, stdout};
+use common::{code, run, stderr, stdout, write_shared};
 use serde_json::Value;
 
 const WRIGHT: &str = "par a=1.0\nu'=-a*delay(u,1)*(1+u)\ndone\n";
@@ -22,14 +22,8 @@ fn scratch() -> PathBuf {
 }
 
 /// Writes `text` to a file called `name` in the scratch directory and returns its path.
-/// The text goes to a file of its own first and is renamed over `name`, so that a reader
-/// never sees a half-written file when tests run in parallel.
 fn write(name: &str, text: &str) -> String {
-    let path = scratch().join(name);
-    let tmp = scratch().join(format!("{name}.{:?}.tmp", std::thread::current().id()));
-    std::fs::write(&tmp, text).unwrap();
-    std::fs::rename(&tmp, &path).unwrap();
-    path.to_string_lossy().into_owned()
+    write_shared(&scratch(), name, text)
 }
 
 fn num(v: &Value) -> f64 {
