@@ -70,21 +70,27 @@ fn a_vertical_branch_gets_one_line_and_not_a_warning_per_step() {
 /// that the warning says can have none.
 #[test]
 fn a_vertical_branch_lists_no_lpc_point() {
-    let mut map = SourceMap::new();
-    let top = map.add("t.ode", "par a=1\nx'=-a*delay(x,1)\ndone\n");
-    let l = load(top, &mut map, &mut MapLoader::new());
-    let mut m = build_dde(&l.expanded, &l.info, Evaluator::Jit).expect("model builds");
     let cancel = AtomicBool::new(false);
-    for (ntst, ncol, hmax) in [(14, 5, 2.0), (14, 5, 0.5), (10, 3, 1.0)] {
+    let meshes = [(14, 5, 2.0), (14, 5, 0.5), (10, 3, 1.0)];
+    // The parameter is pi/2 on the first branch and 0 on the second.
+    for (at, (ntst, ncol, hmax)) in [FRAC_PI_2, 0.0]
+        .into_iter()
+        .flat_map(|at| meshes.map(|m| (at, m)))
+    {
+        let mut map = SourceMap::new();
+        let src = format!("par a=1\nx'=-(a+{:?})*delay(x,1)\ndone\n", FRAC_PI_2 - at);
+        let top = map.add("t.ode", &src);
+        let l = load(top, &mut map, &mut MapLoader::new());
+        let mut m = build_dde(&l.expanded, &l.info, Evaluator::Jit).expect("model builds");
         let mut setup = DdeCycleSetup {
-            params: vec![FRAC_PI_2],
+            params: vec![at],
             free: 0,
             ntst,
             ncol,
         };
         let opts = Options {
             max_newton: 20,
-            bounds: (1.4, 3.0),
+            bounds: (at - 0.17, at + 1.4),
             h0: 0.1,
             hmax,
             max_steps: 100,
@@ -104,7 +110,7 @@ fn a_vertical_branch_lists_no_lpc_point() {
         let b =
             dde_continue_cycle_from_hopf(&mut m, &setup, &start, &opts, None, None, false, &cancel)
                 .expect("runs");
-        let at = format!("NTST {ntst} NCOL {ncol} hmax {hmax}");
+        let at = format!("a = {at} NTST {ntst} NCOL {ncol} hmax {hmax}");
         assert!(
             b.points.len() > 50 && b.points.iter().all(|p| (p.alpha - c.alpha).abs() < 1e-12),
             "{at}: the branch is vertical"

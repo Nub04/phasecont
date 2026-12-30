@@ -272,13 +272,17 @@ pub(super) fn false_turn(branch: &Branch) -> bool {
 
 /// Where the parameter does not change along a branch of cycles, to the tolerance of the
 /// corrector, the test of the tangent changes sign with rounding and each search for an LPC
-/// point fails. One line says so in place of a warning per step. With `drop_folds` the LPC
-/// points go too where the spread is also within the tolerance of the parameter itself (the
-/// test without the 1, so a fold of a parameter written in small units stays). They are
-/// searches between noise that did not fail, and
-/// which ones fail depends on the last bits of the math library. A cycle branch of an ODE
-/// keeps them (see [`vertical_fold_warnings`]; its flat folds come from the multiplier).
-pub(crate) fn vertical_warning(branch: &mut Branch, tol_x: f64, drop_folds: bool) {
+/// point fails. One line says so in place of a warning per step. A search between noise may
+/// also not fail, and which ones fail depends on the last bits of the math library. The LPC
+/// points of those go too where `flat` says that the parameter changes nothing in the
+/// equations between two values either: a fold of a parameter written in small units stays. A
+/// cycle branch of an ODE keeps its points (see [`vertical_fold_warnings`]; its flat folds
+/// come from the multiplier).
+pub(crate) fn vertical_warning(
+    branch: &mut Branch,
+    tol_x: f64,
+    flat: impl FnOnce(&Branch, (f64, f64)) -> bool,
+) {
     let failed =
         |w: &String| w.starts_with("could not locate LPC ") || w.starts_with("the search for LPC ");
     let Some(first) = branch.points.first().map(|p| p.alpha) else {
@@ -289,25 +293,29 @@ pub(crate) fn vertical_warning(branch: &mut Branch, tol_x: f64, drop_folds: bool
         .iter()
         .fold(0.0_f64, |m, p| m.max((p.alpha - first).abs()));
     let unchanged = spread <= 10.0 * tol_x * (1.0 + first.abs());
-    let largest = branch
+    let range = branch
         .points
         .iter()
-        .fold(0.0_f64, |m, p| m.max(p.alpha.abs()));
-    let flat = drop_folds && spread <= 10.0 * tol_x * largest;
-    let fold = |s: &SpecialPoint| flat && s.label == "LPC";
-    if !(unchanged && (branch.warnings.iter().any(failed) || branch.specials.iter().any(fold))) {
+        .fold((first, first), |(l, h), p| (l.min(p.alpha), h.max(p.alpha)));
+    let placed = branch.specials.iter().any(|s| s.label == "LPC");
+    let dropped = unchanged && placed && flat(branch, range);
+    if !(unchanged && (dropped || branch.warnings.iter().any(failed))) {
         return;
     }
     let at = branch.warnings.iter().position(failed);
     let at = at.unwrap_or(branch.warnings.len());
     branch.warnings.retain(|w| !failed(w));
-    branch.specials.retain(|s| !fold(s));
+    branch.specials.retain(|s| !(dropped && s.label == "LPC"));
+    let none = if placed && !dropped {
+        "so an LPC point on it may come from rounding"
+    } else {
+        "so no LPC point can be located on it"
+    };
     branch.warnings.insert(
         at,
         format!(
             "the parameter does not change along the branch (it stays within {spread:.1e} of \
-             {first}), as where all these orbits exist at one parameter value, so no LPC point \
-             can be located on it"
+             {first}), as where all these orbits exist at one parameter value, {none}"
         ),
     );
 }

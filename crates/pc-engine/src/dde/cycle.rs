@@ -21,7 +21,7 @@ use super::floquet::{
     DdeFloquetOptions, check_floquet, history_warning, monodromy_noting, refine, summarize,
 };
 use super::lyap::pair;
-use crate::branch::{Options, Point, StopReason};
+use crate::branch::{Branch, Options, Point, StopReason};
 use crate::cycle::{
     CROSSED, CYCLE_LABELS, CollocationBasis, NCOL_RANGE, SHRUNK, cycle_branch_scaled, interpolate,
     mean_free_product, nearest_pair_is_complex, new_mesh_floored, nontrivial, pair_product,
@@ -256,6 +256,42 @@ pub(super) fn locate(mesh: &[f64], sp: f64) -> (usize, f64) {
 }
 
 impl<'a> DdeCycleProblem<'a> {
+    /// Whether the free parameter changes nothing in the equations between the two values of
+    /// `range`, at the last point of `branch` and at its LPC points: no residual of a state
+    /// changes by more than 10 `tol_x` of the largest value of that state on the orbit. This
+    /// does not depend on the unit of the parameter or on where its zero is.
+    fn changes_nothing(&mut self, branch: &Branch, range: (f64, f64), tol_x: f64) -> bool {
+        let (n, dim) = (self.n, self.dim);
+        let folds = branch.specials.iter().filter(|s| s.label == "LPC");
+        let points = folds.map(|s| &s.point).chain(branch.points.last());
+        let (mut low, mut high) = (vec![0.0; dim - 1], vec![0.0; dim - 1]);
+        let nodes = self.ntst * self.basis.m() * n;
+        for p in points {
+            let mut x = p.u.clone();
+            x.push(range.0);
+            if self.fill(&x, Some(&mut low), None).is_err() {
+                return false;
+            }
+            x[dim - 1] = range.1;
+            if self.fill(&x, Some(&mut high), None).is_err() {
+                return false;
+            }
+            for i in 0..n {
+                let size = p.u[..dim - 2]
+                    .iter()
+                    .skip(i)
+                    .step_by(n)
+                    .fold(0.0_f64, |m, v| m.max(v.abs()));
+                let rows = low[..nodes].iter().zip(&high[..nodes]).skip(i).step_by(n);
+                let change = rows.fold(0.0_f64, |m, (a, b)| m.max((b - a).abs()));
+                if change.is_nan() || change > 10.0 * tol_x * size {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     fn note_units(&mut self, x: &[f64]) {
         let n = self.n;
         let states = x.len().saturating_sub(2);
@@ -1409,7 +1445,9 @@ fn continue_cycle_on(
     early.append(&mut branch.warnings);
     branch.warnings = early;
     zero_amplitude_warning(&mut branch, p.modes);
-    vertical_warning(&mut branch, opts.tol_x, true);
+    vertical_warning(&mut branch, opts.tol_x, |b, range| {
+        p.changes_nothing(b, range, opts.tol_x)
+    });
     coarse_history_warning(&mut branch, p.reach, floquet);
     // The last entry of a point of a cycle branch is the period.
     rounding_warning(&mut branch, &setup.params, &[setup.free], &[0], &opts);
@@ -1640,7 +1678,9 @@ pub fn continue_cycle_switch(
         &mut |_| {},
     )?;
     zero_amplitude_warning(&mut branch, p.modes);
-    vertical_warning(&mut branch, opts.tol_x, true);
+    vertical_warning(&mut branch, opts.tol_x, |b, range| {
+        p.changes_nothing(b, range, opts.tol_x)
+    });
     coarse_history_warning(&mut branch, p.reach, floquet);
     rounding_warning(&mut branch, &setup.params, &[setup.free], &[0], &opts);
     Ok(cycle_branch(branch, dim, count))

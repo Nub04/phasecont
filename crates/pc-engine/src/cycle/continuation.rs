@@ -254,7 +254,7 @@ pub fn continue_cycle(
     if ncol == 2 && !rough {
         coarse_mesh_warning(&mut branch, states);
     }
-    vertical_warning(&mut branch, opts.tol_x, false);
+    vertical_warning(&mut branch, opts.tol_x, |_, _| false);
     vertical_fold_warnings(&mut branch, opts.tol_x);
     if let (CycleStart::Hopf(h), Some(first)) = (start, onset) {
         branch
