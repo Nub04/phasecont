@@ -186,3 +186,72 @@ fn a_fold_of_a_parameter_in_small_units_stays_listed() {
         );
     }
 }
+
+/// A branch so short that its orbits pass a true fold keeps the point: the equations change
+/// by 1e-8 or less there, below the tolerance of the corrector but far above rounding. The
+/// fold is at `q = 0`, where `rho^2 = 1` in `x = c + rho sin t`.
+#[test]
+// The start orbit uses the std sine: see clippy.toml.
+#[allow(clippy::disallowed_methods)]
+fn a_fold_on_a_short_branch_stays_listed() {
+    // The state offset, 1 / unit of q, rho^2 - 1 at the start, the tolerance, the step, the
+    // number of steps and the mesh.
+    let cases = [
+        (0.0, 1e4, 1e-4, 1e-10, 3e-5, 30, (40, 5)),
+        (100.0, 1e4, 1e-4, 1e-10, 3e-5, 30, (40, 5)),
+        (100.0, 1e8, 1e-4, 1e-10, 3e-5, 30, (40, 5)),
+        (0.0, 1.0, 1e-5, 1e-10, 3e-6, 36, (40, 5)),
+        (0.0, 1.0, 1e-5, 1e-10, 3e-6, 45, (40, 5)),
+        (0.0, 1.0, 1e-3, 1e-6, 3e-4, 16, (20, 4)),
+        (0.0, 1.0, 1e-3, 1e-6, 3e-4, 20, (20, 4)),
+        (0.0, 1.0, 1e-3, 1e-6, 3e-4, 30, (20, 4)),
+    ];
+    for (c, unit, over, tol, h, max_steps, (ntst, ncol)) in cases {
+        let q: f64 = over * over / unit;
+        let src = format!(
+            "par q={q:?}, tau={FRAC_PI_2:?}\n\
+             x'=-(delay(x,tau)-{c:?})+(x-{c:?})*({unit:?}*q-((x-{c:?})^2+(delay(x,tau)-{c:?})^2-1)^2)\n\
+             done\n"
+        );
+        let mut map = SourceMap::new();
+        let top = map.add("t.ode", &src);
+        let l = load(top, &mut map, &mut MapLoader::new());
+        let mut m = build_dde(&l.expanded, &l.info, Evaluator::Jit).expect("model builds");
+        let setup = DdeCycleSetup {
+            params: vec![q, FRAC_PI_2],
+            free: 0,
+            ntst,
+            ncol,
+        };
+        let nodes = ntst * ncol;
+        let r = (1.0_f64 + over).sqrt();
+        let start = DdeCycleStart {
+            profile: (0..=nodes)
+                .map(|i| c + r * (TAU * i as f64 / nodes as f64).sin())
+                .collect(),
+            period: TAU,
+        };
+        let far = 4.0 * q.max(1.0 / unit);
+        let opts = Options {
+            max_newton: 10,
+            bounds: (-far, far),
+            direction: -1.0,
+            h0: h,
+            hmax: h,
+            tol_x: tol,
+            tol_f: tol,
+            max_steps,
+            ..Options::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let b = dde_continue_cycle(&mut m, &setup, &start, &opts, &cancel).expect("runs");
+        let folds = b.specials.iter().filter(|s| s.label == "LPC").count();
+        let what = format!("c {c} unit {unit} over {over} steps {max_steps}");
+        assert_eq!(folds, 1, "{what}: {:?}", b.warnings);
+        assert!(
+            !b.warnings.iter().any(|w| w.contains("so no LPC point")),
+            "{what}: {:?}",
+            b.warnings
+        );
+    }
+}

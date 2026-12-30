@@ -255,12 +255,17 @@ pub(super) fn locate(mesh: &[f64], sp: f64) -> (usize, f64) {
     (jp, (sp - mesh[jp]) / (mesh[jp + 1] - mesh[jp]))
 }
 
+/// The change of an equation, as a part of the size of its state, that counts as rounding in
+/// [`DdeCycleProblem::changes_nothing`]: about 2e-12. The tolerance of the corrector is no
+/// measure here, since a short branch around a true fold changes its equations by less.
+const NO_CHANGE: f64 = 1e4 * f64::EPSILON;
+
 impl<'a> DdeCycleProblem<'a> {
     /// Whether the free parameter changes nothing in the equations between the two values of
     /// `range`, at the last point of `branch` and at its LPC points: no residual of a state
-    /// changes by more than 10 `tol_x` of the largest value of that state on the orbit. This
-    /// does not depend on the unit of the parameter or on where its zero is.
-    fn changes_nothing(&mut self, branch: &Branch, range: (f64, f64), tol_x: f64) -> bool {
+    /// changes by more than [`NO_CHANGE`] of the largest value of that state on the orbit.
+    /// This does not depend on the unit of the parameter or on where its zero is.
+    fn changes_nothing(&mut self, branch: &Branch, range: (f64, f64)) -> bool {
         let (n, dim) = (self.n, self.dim);
         let folds = branch.specials.iter().filter(|s| s.label == "LPC");
         let points = folds.map(|s| &s.point).chain(branch.points.last());
@@ -284,7 +289,7 @@ impl<'a> DdeCycleProblem<'a> {
                     .fold(0.0_f64, |m, v| m.max(v.abs()));
                 let rows = low[..nodes].iter().zip(&high[..nodes]).skip(i).step_by(n);
                 let change = rows.fold(0.0_f64, |m, (a, b)| m.max((b - a).abs()));
-                if change.is_nan() || change > 10.0 * tol_x * size {
+                if change.is_nan() || change > NO_CHANGE * size {
                     return false;
                 }
             }
@@ -1446,7 +1451,7 @@ fn continue_cycle_on(
     branch.warnings = early;
     zero_amplitude_warning(&mut branch, p.modes);
     vertical_warning(&mut branch, opts.tol_x, |b, range| {
-        p.changes_nothing(b, range, opts.tol_x)
+        p.changes_nothing(b, range)
     });
     coarse_history_warning(&mut branch, p.reach, floquet);
     // The last entry of a point of a cycle branch is the period.
@@ -1679,7 +1684,7 @@ pub fn continue_cycle_switch(
     )?;
     zero_amplitude_warning(&mut branch, p.modes);
     vertical_warning(&mut branch, opts.tol_x, |b, range| {
-        p.changes_nothing(b, range, opts.tol_x)
+        p.changes_nothing(b, range)
     });
     coarse_history_warning(&mut branch, p.reach, floquet);
     rounding_warning(&mut branch, &setup.params, &[setup.free], &[0], &opts);
