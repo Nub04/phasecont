@@ -1,9 +1,13 @@
 //! What the file loader says about a link that leaves the model folder and
 //! about a file that is not UTF-8.
 
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 
-use pc_ode::{FsLoader, SourceMap, load};
+#[cfg(unix)]
+use pc_ode::load;
+use pc_ode::{FsLoader, SourceMap};
 
 /// A folder under the system temporary folder, removed on drop.
 struct Tmp(PathBuf);
@@ -32,6 +36,7 @@ impl Drop for Tmp {
 }
 
 /// The messages of loading `top` with includes confined to its folder.
+#[cfg(unix)]
 fn messages(top: &Path) -> Vec<String> {
     let mut map = SourceMap::new();
     let mut loader = FsLoader::new();

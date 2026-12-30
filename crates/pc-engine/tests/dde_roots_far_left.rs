@@ -72,17 +72,22 @@ fn a_fast_state_that_is_never_read_keeps_its_root() {
     assert_listed(&set, -800.0, 0.0, "diagonal");
 }
 
-// At `n = 7` only the real start at -0.18 leads to the pair below, by its second run from beside
-// the axis. Its first run goes to -2e26, where `Delta` overflows and every step is small against
-// `lambda`.
-#[test]
-fn a_real_start_that_ends_where_delta_overflows_is_run_a_second_time() {
+// At `n = 7` only the real starts from the node matrix at -0.18 lead to the pair below, by the
+// run from beside the axis. On the real axis the run goes to -2e26, where `Delta` overflows and
+// every step is small against `lambda`, or to whatever real value the last bits of the start
+// lead it to: one unit in the last place beside, it settles at -2.82, left of `re_min`.
+// `k` moves the longest delay, and with it that start, and the matrix by units in the last place.
+fn long_delay_model(k: f64) -> (LinearDde, RootOptions) {
+    let moved = 1.0 + k * f64::EPSILON;
     #[rustfmt::skip]
-    let a0 = vec![
+    let a0: Vec<f64> = [
         -1.8742213034676938, 1.2506874334638112, 1.2804653504981545,
         -0.611304693304455, 0.27630936819049534, 1.0,
         -1.2809695579012614, 1.25, -0.9990236682011101,
-    ];
+    ]
+    .iter()
+    .map(|v| v * moved)
+    .collect();
     #[rustfmt::skip]
     let delays = vec![
         (2.296016271230892, vec![
@@ -90,7 +95,7 @@ fn a_real_start_that_ends_where_delta_overflows_is_run_a_second_time() {
             0.0, 0.0, 0.0,
             0.0, 0.009219638395118412, 0.0,
         ]),
-        (36.43999959192982, vec![
+        (36.43999959192982 * moved, vec![
             0.04108312362788369, -1.042194722166173, 0.0,
             0.0, 0.9832493562460596, 0.0,
             0.0, -1.4813650776539218, 0.0,
@@ -106,8 +111,25 @@ fn a_real_start_that_ends_where_delta_overflows_is_run_a_second_time() {
         n: 7,
         re_min: -0.6352795308728176,
     };
+    (p, o)
+}
+
+fn assert_pair(k: f64) {
+    let (p, o) = long_delay_model(k);
     let set = characteristic_roots(&p, &o).unwrap();
     for im in [1.1760740602632758, -1.1760740602632758] {
-        assert_listed(&set, -0.0234791808531554, im, "pair");
+        assert_listed(&set, -0.0234791808531554, im, &format!("pair, k {k}"));
+    }
+}
+
+#[test]
+fn a_real_start_that_ends_where_delta_overflows_is_run_a_second_time() {
+    assert_pair(0.0);
+}
+
+#[test]
+fn a_real_start_that_is_moved_by_rounding_leads_to_the_same_roots() {
+    for k in -100..=100 {
+        assert_pair(f64::from(k));
     }
 }

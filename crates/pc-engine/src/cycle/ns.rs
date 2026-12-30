@@ -363,6 +363,10 @@ impl Problem for NsProblem<'_> {
         ns_curve_scaled(i, x[self.outer.profile_len() + 2], eigs)
     }
 
+    fn in_zero_tail(&self) -> bool {
+        self.outer.in_zero_tail()
+    }
+
     /// Moves the phase reference to x and refreshes the borders there, with the
     /// factorization at x when there is one. N does not read the phase reference. When N
     /// cannot be solved at x the old borders stay.
