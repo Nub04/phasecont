@@ -187,9 +187,9 @@ fn a_fold_of_a_parameter_in_small_units_stays_listed() {
     }
 }
 
-/// A branch so short that its orbits pass a true fold keeps the point: the equations change
-/// by 1e-8 or less there, below the tolerance of the corrector but far above rounding. The
-/// fold is at `q = 0`, where `rho^2 = 1` in `x = c + rho sin t`.
+/// A short branch around a true fold keeps the point. In most cases the equations change by
+/// less than 10 times the tolerance of the corrector, but always by more than 200 times the
+/// change that counts as rounding. The fold is at `q = 0`, where `rho^2 = 1` in `x = c + rho sin t`.
 #[test]
 // The start orbit uses the std sine: see clippy.toml.
 #[allow(clippy::disallowed_methods)]

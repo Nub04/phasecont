@@ -257,7 +257,8 @@ pub(super) fn locate(mesh: &[f64], sp: f64) -> (usize, f64) {
 
 /// The change of an equation, as a part of the size of its state, that counts as rounding in
 /// [`DdeCycleProblem::changes_nothing`]: about 2e-12. The tolerance of the corrector is no
-/// measure here, since a short branch around a true fold changes its equations by less.
+/// measure here: a short branch around a true fold can change its equations by less than 10
+/// times that. A constant part of a state counts in its size, as it does in its rounding.
 const NO_CHANGE: f64 = 1e4 * f64::EPSILON;
 
 impl<'a> DdeCycleProblem<'a> {
@@ -287,9 +288,9 @@ impl<'a> DdeCycleProblem<'a> {
                     .skip(i)
                     .step_by(n)
                     .fold(0.0_f64, |m, v| m.max(v.abs()));
-                let rows = low[..nodes].iter().zip(&high[..nodes]).skip(i).step_by(n);
-                let change = rows.fold(0.0_f64, |m, (a, b)| m.max((b - a).abs()));
-                if change.is_nan() || change > NO_CHANGE * size {
+                let mut rows = low[..nodes].iter().zip(&high[..nodes]).skip(i).step_by(n);
+                // A change that is not a number is a change.
+                if !rows.all(|(a, b)| (b - a).abs() <= NO_CHANGE * size) {
                     return false;
                 }
             }
