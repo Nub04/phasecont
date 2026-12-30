@@ -87,7 +87,9 @@ fn a_parameter_that_stands_still_beside_a_homoclinic_orbit_gets_no_fold_warning(
 
 /// The fold of the FitzHugh-Nagumo canard in its usual time on 20 intervals: the multiplier
 /// is 0.32 and 0.20 at the two ends of the step, too near 1 to drop the point. It stays,
-/// and the warning says that it may be false.
+/// and the warning says that it may be false. On this mesh the last bits of the math library
+/// decide whether the test changes sign there at all: on Windows on ARM it does not, and then
+/// the warning on the count of multipliers names the place instead.
 #[test]
 fn a_fold_whose_multiplier_is_not_far_from_one_stays_with_a_warning() {
     let src = "par i=0.331281, a=0.7, b=0.8, tau=12.5\nv'=v-v^3/3-w+i\nw'=(v+a-b*w)/tau\ndone\n";
@@ -100,16 +102,29 @@ fn a_fold_whose_multiplier_is_not_far_from_one_stays_with_a_warning() {
     };
     let b = run(src, start, (0.0, 2.0), 0.1, 480);
     let folds: Vec<_> = b.specials.iter().filter(|s| s.label == "LPC").collect();
-    assert_eq!(folds.len(), 1, "{:?}", b.warnings);
-    assert!((folds[0].point.alpha - 0.324168).abs() < 1e-5);
-    assert!(
-        b.warnings
-            .iter()
-            .any(|w| w.starts_with("LPC point at alpha = 0.324")
-                && w.contains("this LPC point may itself be false")),
-        "{:?}",
-        b.warnings
-    );
+    let said = |start: &str, part: &str| {
+        let mut all = b.warnings.iter();
+        all.any(|w| w.starts_with(start) && w.contains(part))
+    };
+    if let [fold] = folds[..] {
+        assert!((fold.point.alpha - 0.324168).abs() < 1e-5);
+        assert!(
+            said(
+                "LPC point at alpha = 0.324",
+                "this LPC point may itself be false"
+            ),
+            "{:?}",
+            b.warnings
+        );
+    } else {
+        assert!(folds.is_empty(), "{:?}", b.warnings);
+        assert!(
+            said("the number of multipliers outside", "one may be missing"),
+            "{:?}",
+            b.warnings
+        );
+    }
+    assert!(said("at ", "the mesh is too coarse"), "{:?}", b.warnings);
 }
 
 /// The Lotka-Volterra center at mu = 0: every orbit around it is closed, so the branch is

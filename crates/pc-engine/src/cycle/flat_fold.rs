@@ -356,7 +356,58 @@ pub(super) fn vertical_fold_warnings(branch: &mut Branch, tol_x: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::branch::StopReason;
     use crate::error::EngineError;
+
+    /// An LPC point with the multiplier `at` on the step between two points with the
+    /// multipliers `ends`, and the warnings of [`check_fold_coefficients`] on it.
+    fn checked(ends: [f64; 2], at: f64) -> (Extras, Vec<String>) {
+        let point = |mu: f64| Point {
+            u: vec![],
+            alpha: 0.25,
+            tangent: vec![],
+            eigenvalues: vec![(1.0, 0.0), (mu, 0.0)],
+            tests: [0.0; 3],
+            codim2: vec![],
+            h: 0.0,
+            newton_iters: 0,
+            mesh: vec![],
+        };
+        let mut b = Branch {
+            points: ends.map(point).to_vec(),
+            specials: vec![SpecialPoint {
+                label: "LPC".to_string(),
+                index: 1,
+                point: point(at),
+                extras: Extras {
+                    coefficient: Some(1.0),
+                    ..Extras::default()
+                },
+            }],
+            stop: StopReason::End,
+            warnings: vec![],
+        };
+        check_fold_coefficients(&mut b);
+        (b.specials.remove(0).extras, b.warnings)
+    }
+
+    // The multipliers of the FitzHugh-Nagumo canard on 20 intervals: below 0.5 on both sides.
+    #[test]
+    fn a_fold_whose_multiplier_stays_on_one_side_of_one_may_be_false() {
+        for (ends, at) in [([0.32, 0.20], 0.25), ([3.0, 5.0], 4.0)] {
+            let (extras, said) = checked(ends, at);
+            assert_eq!((extras.coefficient, said.len()), (None, 1), "{said:?}");
+            assert!(said[0].starts_with("LPC point at alpha = 0.25: no normal form"));
+            assert!(said[0].ends_with("this LPC point may itself be false"));
+        }
+        // The multiplier passes 1 here, so only the coefficient goes.
+        let (extras, said) = checked([0.32, 3.0], 0.9);
+        assert_eq!((extras.coefficient, said.len()), (None, 1), "{said:?}");
+        assert!(!said[0].contains("may itself be false"));
+        // And here it is 1 at the point.
+        let (extras, said) = checked([0.32, 3.0], 1.0);
+        assert_eq!((extras.coefficient, said.len()), (Some(1.0), 0), "{said:?}");
+    }
 
     /// The line x0 = `at`, in the two unknowns (x0, x1).
     struct Line {
