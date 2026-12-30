@@ -7,7 +7,7 @@
 //! The two rotation slots of [`BasisTracker`] follow the per-ITRANS state of PRJCTN in AUTO-07p
 //! `src/homcont.f90` (BSD-3, see THIRD_PARTY_NOTICES.md). The bases themselves are our own.
 
-use crate::dense::{LinalgError, Lu, check};
+use crate::dense::{LinalgError, Lu, check, product_room};
 use faer::MatRef;
 use faer::linalg::solvers::ColPivQr;
 
@@ -44,6 +44,8 @@ pub fn sign_function(a: &[f64], n: usize) -> Result<(Vec<f64>, usize), LinalgErr
     if n == 0 {
         return Err(LinalgError::BadShape);
     }
+    // Two iterates with their difference and the inverse.
+    product_room(n.saturating_mul(n).saturating_mul(4), n)?;
     let mut s = a.to_vec();
     for step in 1..=SIGN_MAX_STEPS {
         let inv = inverse(&s, n)?;
@@ -80,6 +82,8 @@ pub fn invariant_bases(
         if k == 0 {
             return Ok(Vec::new());
         }
+        // The projector, its factors, Q, the basis and the workspaces.
+        product_room(n.saturating_mul(n).saturating_mul(6), n)?;
         let mut p = vec![0.0; n * n];
         for j in 0..n {
             for i in 0..n {

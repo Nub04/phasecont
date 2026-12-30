@@ -14,7 +14,7 @@ mod scale;
 
 pub use block::solve_shifted;
 pub use condense::{BlockSystem, CondenseShape, Condenser, PARALLEL_WORK};
-pub use dense::{LinalgError, Lu, LuWork, MAX_WORK, room};
+pub use dense::{LinalgError, Lu, LuWork, MAX_WORK, product_numbers, room};
 pub use eig::{EigenVector, eigenvalues, eigvec, eigvecs};
 pub use invariant::{
     BasisOf, BasisPair, BasisTracker, SIGN_MAX_STEPS, SIGN_TOL, invariant_bases, rotate_basis,

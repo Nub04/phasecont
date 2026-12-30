@@ -76,6 +76,31 @@ pub fn room(rows: usize, cols: usize) -> Result<(), LinalgError> {
     Ok(())
 }
 
+/// The most numbers that the matrix products inside a factorization of order `n` hold in
+/// packed copies of their factors, for a caller that asks for the memory of a whole step.
+///
+/// On x86-64 with AVX2 the kernels keep their buffers for each thread, and this is 0. On every
+/// other processor faer takes the kernels of `gemm`, which allocate the copies anew in each
+/// product and end the process when they are refused: `k` rows of the right factor, whose
+/// columns come in groups of 128 micropanels of at most 8, and `k` columns of the left one. A
+/// factorization multiplies blocks of at most half its order, and `gemm` takes at most 512 at
+/// once.
+pub fn product_numbers(n: usize) -> usize {
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") {
+        return 0;
+    }
+    let k = n.div_ceil(2).min(512);
+    k.saturating_mul(n.saturating_add(8).max(1024).saturating_add(n + 24))
+}
+
+/// Says whether `own` numbers and those of the products of a factorization of order `n`
+/// ([`product_numbers`]) can be reserved together.
+pub(crate) fn product_room(own: usize, n: usize) -> Result<(), LinalgError> {
+    room(1, own.saturating_add(product_numbers(n)))
+        .map_err(|_| LinalgError::NoRoom { rows: n, cols: n })
+}
+
 /// Checks `a.len() == rows * cols` (without overflow) and that every entry is finite.
 pub(crate) fn check(a: &[f64], rows: usize, cols: usize) -> Result<(), LinalgError> {
     if rows.checked_mul(cols) != Some(a.len()) {
@@ -304,6 +329,7 @@ impl Lu {
     }
 
     fn factor(m: Mat<f64>, n: usize) -> Result<Lu, LinalgError> {
+        product_room(0, n)?;
         let f = Factors::of(m, n);
         if fails_pivot_test(f.umin, f.umax, n) {
             return Err(LinalgError::Singular);
@@ -356,6 +382,7 @@ impl Lu {
                     size = size.max(m[(i, j)].abs());
                 }
             }
+            product_room(0, n)?;
             let fac = Factors::of(m, n);
             let ratio = fac.umin / fac.umax.max(size);
             if ratio > MARGIN && best.as_ref().is_none_or(|b| ratio > b.0) {

@@ -1,17 +1,23 @@
 //! Singular values and null vectors through the SVD.
 
-use crate::dense::{LinalgError, check, room};
-use faer::MatRef;
+use crate::dense::{LinalgError, check, product_room, room};
 use faer::linalg::solvers::Svd;
+use faer::linalg::svd::{ComputeSvdVectors, svd_scratch};
+use faer::{MatRef, get_global_parallelism};
 
 fn svd(a: &[f64], rows: usize, cols: usize) -> Result<Svd<f64>, LinalgError> {
     check(a, rows, cols)?;
     if rows == 0 || cols == 0 {
         return Err(LinalgError::BadShape);
     }
-    // The decomposition has square factors of both sizes.
+    // The decomposition has square factors of both sizes and a workspace, and faer panics or
+    // ends the process where one of them is refused.
     let side = rows.max(cols);
     room(side, side)?;
+    let (full, par) = (ComputeSvdVectors::Full, get_global_parallelism());
+    let work = svd_scratch::<f64>(rows, cols, full, full, par, Default::default());
+    let work = work.unaligned_bytes_required() / size_of::<f64>();
+    product_room(work.saturating_add(rows * rows + cols * cols), side)?;
     Svd::new(MatRef::from_column_major_slice(a, rows, cols)).map_err(|_| LinalgError::NoConvergence)
 }
 
