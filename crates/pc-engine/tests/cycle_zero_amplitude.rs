@@ -304,3 +304,55 @@ fn an_lpc_curve_ends_the_same_way_from_starts_that_differ_in_rounding() {
         );
     }
 }
+
+/// The same for an NS curve, which ends at a point where two pairs are on the axis.
+#[test]
+fn an_ns_curve_ends_the_same_way_from_starts_that_differ_in_rounding() {
+    let mut m = model("ns_zero");
+    let ncol = 4;
+    for (k, ntst) in (0..24_i32).flat_map(|k| [(k, 10), (k, 20)]) {
+        let r = 0.5_f64.sqrt() * (1.0 + f64::from(k) * f64::EPSILON);
+        let orbit: Vec<f64> = (0..=ntst * ncol)
+            .flat_map(|j| {
+                let a = 2.0 * PI * j as f64 / (ntst * ncol) as f64;
+                [r * a.cos(), r * a.sin(), 0.0, 0.0]
+            })
+            .collect();
+        let start = CycleCurveStart {
+            free: [0, 1],
+            params: vec![0.5, 0.5, 0.7],
+            orbit,
+            period: 2.0 * PI,
+            mesh: (0..=ntst).map(|j| j as f64 / ntst as f64).collect(),
+            ntst,
+            ncol,
+        };
+        let opts = Options {
+            direction: -1.0,
+            max_steps: 100,
+            bounds: (-1.0, 2.0),
+            ..Options::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let b = continue_ns_curve(m.as_mut(), &start, &opts, &cancel, &mut |_| ()).unwrap();
+        for w in b.points.windows(2) {
+            assert!(
+                w[1].alpha < w[0].alpha,
+                "start {k}, NTST {ntst}: nu rises again: {} {}",
+                w[0].alpha,
+                w[1].alpha
+            );
+        }
+        let last = b.points.last().unwrap().alpha;
+        assert!(
+            last.abs() < 0.02,
+            "start {k}, NTST {ntst}: ends at nu = {last}"
+        );
+        assert!(
+            b.warnings.iter().any(|w| w.contains("zero amplitude")),
+            "start {k}, NTST {ntst}: {:?} {:?}",
+            b.warnings,
+            b.stop
+        );
+    }
+}
