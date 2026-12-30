@@ -356,6 +356,9 @@ classdef StudioRunRepairTest < matlab.unittest.TestCase
             fig = app.Figure;
             button = findall(fig, "Type", "uibutton", "Text", "Compile");
             testCase.assertNumElements(button, 1);
+            % MATLAB itself prints an error when a window goes while the news
+            % of its first layout is still on the way.
+            fixtures.waitForPlaced(button);
             fired = tic;
             % Long enough that a slow machine reads the button before the
             % window is closed, and short of the run of the stub.
@@ -365,7 +368,12 @@ classdef StudioRunRepairTest < matlab.unittest.TestCase
             said = evalc("start(t); button.ButtonPushedFcn(button, struct()); drawnow");
             testCase.verifyGreaterThan(toc(fired), 3);
             testCase.verifyFalse(isvalid(app), "the window was not closed during the run");
-            testCase.verifyEqual(strtrim(string(said)), "");
+            % The wait above makes that error of MATLAB rare on a slow machine,
+            % not impossible. Leave out only one that its window code raised.
+            own = "Error in executing callback registered with ViewModel:\s*\{" ...
+                + "(?:(?!Error in |phasecont)[\s\S])*" ...
+                + "Error in (?:matlab\.ui|appdesservices|viewmodel)\.[\s\S]*?\n\}\x08?";
+            testCase.verifyEqual(strtrim(regexprep(string(said), own, "")), "");
         end
 
         function theDiagramComesBackAfterItsAxesAreDeleted(testCase)
