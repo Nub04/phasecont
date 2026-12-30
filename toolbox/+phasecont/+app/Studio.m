@@ -1715,6 +1715,17 @@ classdef Studio < handle
             end
         end
 
+        function held = holdRuns(app)
+            % Keep the steps of the timers of the Run and Ensemble tabs out
+            % until HELD is cleared.
+            held = cell(1, 0);
+            for panel = {app.Runner, app.Ensembler}
+                if ~isempty(panel{1}) && isvalid(panel{1})
+                    held{end+1} = panel{1}.holdTicks(); %#ok<AGROW>
+                end
+            end
+        end
+
         function requireIdle(app, who)
             % Raise phasecont:app:busy when a run, an ensemble, a fit or a
             % replay holds the window. WHO names the caller, which may
@@ -1846,11 +1857,13 @@ classdef Studio < handle
         function actKey(app, what)
             names = struct("s", "Ctrl+S", "o", "Ctrl+O", "return", "Ctrl+Enter", ...
                 "f5", "F5");
+            held = app.holdRuns();
             if app.Busy
                 app.setStatus("A run is going, so the key does nothing. Wait for it " ...
                     + "to end, or press Cancel.");
                 return
             end
+            clear held
             plane = app.Plane;
             if ~isempty(plane) && ~isvalid(plane)
                 plane = [];
@@ -2068,6 +2081,7 @@ classdef Studio < handle
             % The status line says it while the window is below what can be
             % laid out, and then says again what it said before.
             said = "The window is too small to show all of Studio. Make it larger.";
+            held = app.holdRuns(); %#ok<NASGU>
             if small && app.Status ~= said
                 app.StatusBefore = app.Status;
                 app.setStatus(said);

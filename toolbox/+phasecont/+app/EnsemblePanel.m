@@ -297,11 +297,12 @@ classdef EnsemblePanel < handle
         function cancel(obj)
             % cancel(obj) asks the engine to stop. A cancelled ensemble has
             % no result and the marks of the last result stay.
+            held = obj.holdTicks(); %#ok<NASGU>
+            % No step of the timer ends the run from here on, so the status
+            % of its end comes last.
             if ~obj.Busy || isempty(obj.Current)
                 return
             end
-            % Say so before the engine is asked: a timer tick can run inside
-            % the cancel and end the run, and its status must come last.
             run = obj.Current;
             obj.Ui.Cancel.Enable = "off";
             obj.setStatus("Cancelling the ensemble.");
@@ -474,10 +475,20 @@ classdef EnsemblePanel < handle
             % One step of the timer: poll the run and, when it has stopped,
             % keep its result. A failure ends the run and goes to the status
             % line.
-            if ~isvalid(obj) || obj.InTick || ~obj.Busy || isempty(obj.Current)
+            if ~isvalid(obj) || obj.InTick
                 return
             end
             obj.InTick = true;
+            % A step of the timer can run between any two lines, so also
+            % between the two above, and can end the run. What follows is
+            % read when no other step can.
+            if ~obj.Busy || isempty(obj.Current)
+                obj.InTick = false;
+                return
+            end
+            % However this step ends, the next one must not take it for one
+            % that is still going.
+            left = onCleanup(@() obj.letTicks(false));
             try
                 st = obj.Current.poll();
                 if st.State == "running"
@@ -487,11 +498,35 @@ classdef EnsemblePanel < handle
                 end
             catch err
                 if isvalid(obj)
-                    obj.fail(err);
+                    try
+                        obj.fail(err);
+                    catch
+                        % What failed once failed again while it was
+                        % handled. The run is gone by then.
+                        obj.setStatus("The ensemble failed: " + obj.said(err));
+                    end
                 end
             end
+        end
+
+        function tf = inTick(obj)
+            % Whether a step of the timer is going or kept out.
+            tf = obj.InTick;
+        end
+
+        function done = holdTicks(obj)
+            % Keep steps of the timer out until DONE is cleared. A step can
+            % come between any two lines, so code that reads the state of a
+            % run and acts on it while the run goes holds them first.
+            was = obj.InTick;
+            obj.InTick = true;
+            done = onCleanup(@() obj.letTicks(was));
+        end
+
+        function letTicks(obj, was)
+            % The end of a holdTicks, back to the state WAS before it.
             if isvalid(obj)
-                obj.InTick = false;
+                obj.InTick = was;
             end
         end
 
@@ -949,6 +984,7 @@ classdef EnsemblePanel < handle
         end
 
         function showChanged(obj)
+            held = obj.holdTicks(); %#ok<NASGU>
             obj.draw();
             obj.fillTable();
             obj.refreshControls();
@@ -1110,6 +1146,7 @@ classdef EnsemblePanel < handle
 
         function draw(obj)
             % The marks of the result in the axes of the plane.
+            held = obj.holdTicks(); %#ok<NASGU>
             plane = obj.Studio.Plane;
             if isempty(plane) || ~isvalid(plane)
                 return
@@ -1452,6 +1489,7 @@ classdef EnsemblePanel < handle
         end
 
         function refreshControls(obj)
+            held = obj.holdTicks(); %#ok<NASGU>
             on = matlab.lang.OnOffSwitchState(~obj.Busy);
             for name = ["Grid" "T" "Samples" "Precision" "Dt" "Rtol" "Atol" ...
                     "Backend" "Device" "More" "Show" "Devices" "Clear" obj.orbitBoxes()]

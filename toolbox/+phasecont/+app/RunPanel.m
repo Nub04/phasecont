@@ -276,8 +276,7 @@ classdef RunPanel < handle
         % Bits StaleBit (a step of a slider drag moved the parameters and
         % the seed waits), PickBit (a diagram click moves the plane),
         % UnsavedBit (the diagram has a branch that is in no session file),
-        % ShowAllBit and FramedBit (the view of the diagram), DrawBit (a
-        % draw is under way, so a step of the timer waits).
+        % ShowAllBit and FramedBit (the view of the diagram).
         Flags (1,1) uint8 = 0
         % What Start said it took by itself, in front of the status of its
         % run.
@@ -354,10 +353,6 @@ classdef RunPanel < handle
         % Branches that a run of a press of Diagram added are drawn, and their
         % labels have no places yet: the redraw at the end of the press does that.
         PartBit = uint8(64)
-        % The diagram is being drawn. MATLAB can run the timer inside a draw
-        % (uistack does); a step that ended a run there would draw the
-        % diagram anew under the draw that goes.
-        DrawBit = uint8(128)
         % MaxSteps of a run of the button Diagram while Steps is empty
         % (owner, 2026-12-23).
         DiagramSteps = 5000
@@ -644,6 +639,7 @@ classdef RunPanel < handle
                     "The y axis must be one of: %s.", ...
                     strjoin(obj.axisChoices(), ", "));
             end
+            held = obj.holdTicks(); %#ok<NASGU>
             obj.YAxis = name;
             obj.Ui.YBox.Value = char(name);
             obj.drawAll();
@@ -823,11 +819,12 @@ classdef RunPanel < handle
             % cancel(obj) stops the run that goes. The points computed so
             % far become a branch with Stop = "Cancelled" once the engine
             % stops, which the next ticks see.
+            held = obj.holdTicks(); %#ok<NASGU>
+            % No step of the timer ends the run from here on, so the status
+            % of its end comes last.
             if ~obj.Busy || isempty(obj.Current)
                 return
             end
-            % Say so before the engine is asked: a timer tick can run inside
-            % the cancel and end the run, and its status must come last.
             obj.Queue = [];
             if ~isempty(obj.Pressing)
                 % A cancelled press replaces nothing and runs nothing again.
@@ -876,6 +873,7 @@ classdef RunPanel < handle
                 obj (1,1) phasecont.app.RunPanel
                 key (1,1) string
             end
+            held = obj.holdTicks(); %#ok<NASGU>
             keys = obj.viewKeys();
             if key ~= "branches" && ~any(key == keys)
                 error("phasecont:app:badOption", ...
@@ -911,10 +909,12 @@ classdef RunPanel < handle
                 y (1,1) double
             end
             hit = [];
+            held = obj.holdTicks();
             if obj.Busy
                 obj.setStatus("A run is going. Cancel it or wait before clicking the diagram.");
                 return
             end
+            clear held
             try
                 obj.Studio.requireIdle("run");
             catch err
@@ -1078,6 +1078,7 @@ classdef RunPanel < handle
             if isscalar(obj.Model) && ~isvalid(obj.Model)
                 return
             end
+            held = obj.holdTicks(); %#ok<NASGU>
             obj.drawAll(obj.userLimits());
         end
 
@@ -1362,7 +1363,9 @@ classdef RunPanel < handle
                 pixel = pointerPixel(fig);
             end
             if norm(pixel - c.Pixel) <= 4
+                held = obj.holdTicks();
                 at = obj.labelAnchor(c.Point);
+                clear held
                 obj.clickDiagram(at(1), at(2));
             end
         end
@@ -1371,6 +1374,7 @@ classdef RunPanel < handle
             % The name of the continuation run that goes, as "The EP run in
             % mu", or "".
             text = "";
+            held = obj.holdTicks(); %#ok<NASGU>
             if ~obj.Busy || isempty(obj.Current)
                 return
             end
@@ -1766,11 +1770,17 @@ classdef RunPanel < handle
             % arrived and, when it has stopped, keep its branch. A failure
             % ends the run and goes to the status line, since an error in a
             % timer callback would only print.
-            if obj.InTick || ~isvalid(obj) || ~obj.Busy || isempty(obj.Current) ...
-                    || bitand(obj.Flags, obj.DrawBit) ~= 0
+            if ~isvalid(obj) || obj.InTick
                 return
             end
             obj.InTick = true;
+            % A step of the timer can run between any two lines, so also
+            % between the two above, and can end the run. What follows is
+            % read when no other step can.
+            if ~obj.Busy || isempty(obj.Current)
+                obj.InTick = false;
+                return
+            end
             % However this step ends, the next one must not take it for one
             % that is still going.
             t0 = tic;
@@ -1798,8 +1808,17 @@ classdef RunPanel < handle
         end
 
         function tf = inTick(obj)
-            % Whether a step of the timer is going.
+            % Whether a step of the timer is going or kept out.
             tf = obj.InTick;
+        end
+
+        function done = holdTicks(obj)
+            % Keep steps of the timer out until DONE is cleared. A step can
+            % come between any two lines, so code that reads the state of a
+            % run and acts on it while the run goes holds them first.
+            was = obj.InTick;
+            obj.InTick = true;
+            done = onCleanup(@() obj.letTicks(was));
         end
     end
 
@@ -3582,6 +3601,7 @@ classdef RunPanel < handle
             % The items of the view box: Branches (one entry for each free
             % parameter when the branches have more than one) and one entry
             % for each pair of free parameters of the curves.
+            held = obj.holdTicks(); %#ok<NASGU>
             obj.offerAxes();
             keys = obj.viewKeys();
             if ~any(obj.View == ["branches" keys])
@@ -3862,6 +3882,7 @@ classdef RunPanel < handle
             if isscalar(obj.Model) && ~isvalid(obj.Model)
                 return
             end
+            held = obj.holdTicks(); %#ok<NASGU>
             ui = obj.Ui;
             idle = ~obj.Busy;
             on = matlab.lang.OnOffSwitchState(idle);
@@ -4606,6 +4627,13 @@ classdef RunPanel < handle
                 end
             end
             obj.Before = [];
+        end
+
+        function letTicks(obj, was)
+            % The end of a holdTicks, back to the state WAS before it.
+            if isvalid(obj)
+                obj.InTick = was;
+            end
         end
 
         function leaveTick(obj, t0)
@@ -6094,19 +6122,6 @@ classdef RunPanel < handle
                     tf = true;
                     return
                 end
-            end
-        end
-
-        function done = holdTicks(obj)
-            % Keep steps of the timer out until DONE is cleared.
-            was = bitand(obj.Flags, obj.DrawBit);
-            obj.Flags = bitor(obj.Flags, obj.DrawBit);
-            done = onCleanup(@() obj.letTicks(was));
-        end
-
-        function letTicks(obj, was)
-            if isvalid(obj) && was == 0
-                obj.Flags = bitand(obj.Flags, bitcmp(obj.DrawBit));
             end
         end
 

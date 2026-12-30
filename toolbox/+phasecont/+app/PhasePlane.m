@@ -1430,6 +1430,11 @@ classdef PhasePlane < handle
                 app (1,1) phasecont.app.PhasePlane
                 file (1,1) string
             end
+            if ~isempty(app.Studio) && isvalid(app.Studio)
+                % A run that ends while the file is written would count as
+                % saved and not be in the file.
+                held = app.Studio.holdRuns(); %#ok<NASGU>
+            end
             items = [app.Items, app.diagramBranches()];
             s = phasecont.Session(app.Model, items);
             settings = struct();

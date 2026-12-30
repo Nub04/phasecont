@@ -32,6 +32,7 @@ Tests (2026-12-29):
 - After cc85af2e came one engine repair (cc27d865) and changes of documents. The 45 suites that cover them or name a changed document, or that had run on the older engine build, ran again: 945 total, 929 passed, 15 filtered and 1 failed. The failure was a bold word in `docs/xppaut.md`, and `EaseXppautDocTest` passes on f2fb6dca.
 - After the first CI runs on the hosted machines came repairs of the engine (memory questions on processors without AVX2, LPC points on short branches of delay cycles) and of tests that depended on the speed or the screen of the machine. The 98 suites that cover them ran again with the engine of 73bad28d or later, on commits up to b02f4ce4, and no test failed. The delay branch suite ran on the engine of ebb0efa9.
 - On hosted machines with R2026b the CI job of `TestTaskEngineTest` failed although its tests passed: the small builds of that test removed the folder in which the MATLAB build action keeps its summary. The test now gives them a folder of their own.
+- A CI run on macOS found that a step of the run timer can come between any two lines of other code and end the run there. The Run and Ensemble tabs and the save of a session now keep the timer out while they read a run, and `StudioTimerStepTest` makes such steps at chosen lines.
 - VS Code extension: 48 of 48.
 
 Not tested:
