@@ -50,7 +50,7 @@ use faer::sparse::{
 use faer::{Accum, Conj, MatMut, MatRef, Par};
 use rayon::prelude::*;
 
-use crate::dense::{LinalgError, Lu, packed_room, product_numbers};
+use crate::dense::{LinalgError, Lu, packed_room, product_numbers, reflector_room};
 use crate::scale::{MARGIN, column_exponent, row_exponent, times_pow2};
 
 mod refactor;
@@ -643,7 +643,7 @@ impl Condenser {
             return Err(LinalgError::BadShape);
         }
         self.check_system(sys, rhs)?;
-        self.with_retry(sys, |c, sys| {
+        self.with_retry(sys, parallel, |c, sys| {
             let scaled;
             let rhs = match &c.scale {
                 Some(s) => {
@@ -673,7 +673,7 @@ impl Condenser {
         parallel: bool,
     ) -> Result<(), LinalgError> {
         self.check_system(sys, &[])?;
-        self.with_retry(sys, |c, sys| c.condense_all(sys, &[], parallel))?;
+        self.with_retry(sys, parallel, |c, sys| c.condense_all(sys, &[], parallel))?;
         self.valid = true;
         Ok(())
     }
@@ -684,7 +684,7 @@ impl Condenser {
     /// those of [`Condenser::solve`] for the matrix.
     pub fn factor(&mut self, sys: &BlockSystem<'_>, parallel: bool) -> Result<(), LinalgError> {
         self.check_system(sys, &[])?;
-        self.with_retry(sys, |c, sys| {
+        self.with_retry(sys, parallel, |c, sys| {
             c.condense_all(sys, &[], parallel)?;
             c.factor_reduced(sys)
         })?;
@@ -696,18 +696,24 @@ impl Condenser {
     /// Runs `run` on `sys`. When it reports a singular matrix, runs it again on `sys`
     /// scaled columns first, then on `sys` scaled rows first, with the pivot test of the
     /// scaled retry. `self.scale` then holds the scaling of the run that succeeded.
+    /// `parallel` says whether `run` condenses the intervals in parallel.
     fn with_retry(
         &mut self,
         sys: &BlockSystem<'_>,
+        parallel: bool,
         mut run: impl FnMut(&mut Condenser, &BlockSystem<'_>) -> Result<(), LinalgError>,
     ) -> Result<(), LinalgError> {
         self.valid = false;
         self.factored = false;
         self.scale = None;
         self.limit = PivotLimit::Plain;
-        // Each thread may factor one interval block at a time.
+        // Each thread that takes part factors one interval block at a time.
         let cols = self.shape.block_cols();
-        let packed = product_numbers(cols).saturating_mul(rayon::current_num_threads());
+        let threads = match parallel {
+            true => rayon::current_num_threads().min(self.shape.nint),
+            false => 1,
+        };
+        let packed = product_numbers(cols).saturating_mul(threads);
         packed_room(0, packed, cols).map_err(|_| LinalgError::OutOfMemory)?;
         let plain = run(self, sys);
         if plain != Err(LinalgError::Singular) {
@@ -1210,6 +1216,8 @@ impl Condenser {
         }
         let s = self.shape;
         let n = s.n;
+        // The products below have the common size n, as those of reflections do.
+        reflector_room(n.saturating_mul(n).saturating_mul(4), n)?;
         let mut mono = vec![0.0; n * n];
         for i in 0..n {
             mono[i + n * i] = 1.0;

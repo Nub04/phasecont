@@ -88,6 +88,11 @@ pub fn room(rows: usize, cols: usize) -> Result<(), LinalgError> {
     Ok(())
 }
 
+/// At most this much of the common size of two factors is packed at once. `gemm` takes 512 or
+/// what its rule makes of the first cache: 2048 for the 128 KiB of an Apple processor, and at
+/// most 4096 for a cache of up to 64 KiB.
+const PACKED_AT_ONCE: usize = 1 << 12;
+
 /// The most numbers that the matrix products inside a factorization of order `n` hold in
 /// packed copies of their factors, for a caller that asks for the memory of a whole step.
 ///
@@ -96,14 +101,20 @@ pub fn room(rows: usize, cols: usize) -> Result<(), LinalgError> {
 /// product and end the process when they are refused. With `k` the common size of the two
 /// factors these are `k` numbers for each row of the result and for each column of it, the
 /// columns rounded up to 4, and up to 512 columns where the processor tells no size of its last
-/// cache. A factorization multiplies blocks whose common size is at most half its order.
+/// cache. A factorization multiplies blocks whose common size is at most half its order, and
+/// `gemm` packs at most [`PACKED_AT_ONCE`] of it at a time.
 pub fn product_numbers(n: usize) -> usize {
+    packed_numbers(n, n.div_ceil(2))
+}
+
+/// The numbers of the packed copies of two factors of order `n` with the common size `k`.
+fn packed_numbers(n: usize, k: usize) -> usize {
     #[cfg(target_arch = "x86_64")]
     if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") {
         return 0;
     }
     let line = n.saturating_add(8);
-    n.div_ceil(2)
+    k.min(PACKED_AT_ONCE)
         .saturating_mul(line.max(512).saturating_add(line))
 }
 
@@ -111,7 +122,7 @@ pub fn product_numbers(n: usize) -> usize {
 /// eigenvalues, the singular values and a QR factorization. The common size of the factors of
 /// their products goes up to `n`.
 pub fn reflector_numbers(n: usize) -> usize {
-    product_numbers(n).saturating_mul(2)
+    packed_numbers(n, n)
 }
 
 /// Says whether `own` numbers and those of the products of a factorization of order `n`
