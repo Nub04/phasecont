@@ -16,6 +16,9 @@ classdef FitMatFileTest < matlab.unittest.TestCase
             root = fileparts(fileparts(mfilename("fullpath")));
             testCase.applyFixture( ...
                 matlab.unittest.fixtures.PathFixture(fullfile(root, "toolbox")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture( ...
+                fileparts(mfilename("fullpath"))));
+            testCase.applyFixture(fixtures.BinFixture);
         end
 
         function writeObjectClass(testCase)

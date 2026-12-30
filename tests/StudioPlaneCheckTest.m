@@ -3,6 +3,14 @@ classdef StudioPlaneCheckTest < matlab.unittest.TestCase
     % the actions come in another order, or when the sizes of a model are
     % far from 1. The windows are hidden.
 
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture( ...
+                fileparts(mfilename("fullpath"))));
+            testCase.applyFixture(fixtures.BinFixture);
+        end
+    end
+
     methods (Test)
 
         function aRefusedLeaveOfTheZViewLeavesTheNullclinesOff(testCase)

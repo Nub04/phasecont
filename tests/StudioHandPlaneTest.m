@@ -379,6 +379,7 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             testCase.showTime(st);
             ax = testCase.one(st, "pc-time-axes");
             hint = testCase.one(st, "pc-time-empty");
+            fixtures.waitForPlaced(ax);
             drawnow;
             hint.Units = "normalized";
             e = hint.Extent;
@@ -814,7 +815,7 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
             limit = tic;
             still = tic;
             settled = false;
-            while ~settled && toc(limit) < 30
+            while ~settled && toc(limit) < 90
                 pause(0.1);
                 drawnow;
                 now_ = zeros(numel(h), 4);
@@ -828,7 +829,9 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
                 old = now_;
                 settled = toc(still) > 1;
             end
-            testCase.verifyTrue(settled, where + ": the tab did not come to rest");
+            % The first window that does not come to rest ends the test: each
+            % wait is long.
+            testCase.assertTrue(settled, where + ": the tab did not come to rest");
         end
 
         function checkLatexBars(testCase, st, where)

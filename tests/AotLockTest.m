@@ -40,6 +40,7 @@ classdef AotLockTest < matlab.unittest.TestCase
             phasecont.internal.aotHook(@(text) text + newline + "/* " ...
                 + string(java.util.UUID.randomUUID()) + " */" + newline);
             out = string(evalc("m = testCase.model();"));
+            out = regexprep(out, "\s+", " ");   % the command window wraps the warning
             testCase.verifyEqual(m.Evaluator, "jit");
             testCase.verifySubstring(out, "cannot be locked");
             testCase.verifySubstring(out, root);

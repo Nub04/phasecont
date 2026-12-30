@@ -58,6 +58,14 @@ classdef ImportColonTest < matlab.unittest.TestCase
             "count", "d = zeros(2,1); d(:) = [y(1); y(2); 1];")
     end
 
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture( ...
+                fileparts(mfilename("fullpath"))));
+            testCase.applyFixture(fixtures.BinFixture);
+        end
+    end
+
     methods (Test)
         function sameAsMatlab(testCase, body)
             [f, name] = testCase.write(body);

@@ -8,6 +8,9 @@ classdef EngineVersionTest < matlab.unittest.TestCase
             root = fileparts(fileparts(mfilename("fullpath")));
             testCase.applyFixture(matlab.unittest.fixtures.PathFixture( ...
                 fullfile(root, "scripts")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture( ...
+                fileparts(mfilename("fullpath"))));
+            testCase.applyFixture(fixtures.BinFixture);
         end
     end
 

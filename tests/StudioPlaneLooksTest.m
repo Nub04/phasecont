@@ -75,6 +75,7 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
             st.applyLayout();
             drawnow;
             tabs = findobj(st.Figure, "Tag", "pc-plane-tabs");
+            fixtures.waitForPlaced(tabs);
             last = NaN;
             for k = 1:20
                 pause(0.05);
@@ -301,6 +302,8 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
         function theSliderCanBeDraggedInANarrowWindow(testCase)
             [st, ~] = testCase.open(testCase.Long);
             testCase.resize(st, 900, 600);
+            fixtures.waitForPlaced(testCase.one(st, "pc-buttons"), ...
+                testCase.one(st, "pc-more"), testCase.one(st, "pc-run-initial"));
             slider = testCase.box(testCase.one(st, "pc-slider-1"));
             testCase.verifyGreaterThanOrEqual(slider(3), 60, "slider width");
             bar = testCase.box(testCase.one(st, "pc-buttons"));
@@ -376,6 +379,7 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
         function aLineOfEquilibriaIsReadableAndSaysSo(testCase)
             testCase.verifyWarningFree(@() testCase.open(testCase.Line));
             [~, p] = testCase.open(testCase.Line);
+            fixtures.waitForPlaced(p.Axes);
             labels = findobj(p.Axes, "Tag", "pc-auto-label");
             testCase.assertGreaterThan(numel(labels), 10);
             drawnow;
@@ -535,6 +539,7 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
             [st, p] = testCase.open("par k=3, d=0.4" + newline + "x'=x*(1-x/k)-x*y/(1+x)" + newline ...
                 + "y'=-d*y+x*y/(1+x)" + newline + "init x=1,y=1" + newline + "done" + newline);
             testCase.resize(st, 1100, 700);
+            fixtures.waitForPlaced(p.Axes);
             % (0, 0), (3, 0) and (2/3, 35/27), each near an edge or a corner.
             windows = [-0.5 3.05 -0.5 2; -0.5 4 -0.5 1.31; -0.5 3.02 -2 0.02; -0.5 3.02 -0.02 2; ...
                 -0.02 4 -2 0.02; -0.02 4 -0.02 2; -0.5 0.68 -0.5 1.31];

@@ -29,6 +29,7 @@ classdef TestTaskEngineTest < matlab.unittest.TestCase
             plan = buildfile;
             r = []; %#ok<NASGU>
             out = string(evalc("r = run(plan, ""test"");"));
+            out = regexprep(out, "\s+", " ");   % the command window wraps lines
             testCase.verifyTrue(r.Failed);
             testCase.verifySubstring(out, "pckern");
             testCase.verifySubstring(out, "buildtool mex test");
