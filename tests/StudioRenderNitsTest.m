@@ -49,17 +49,35 @@ classdef StudioRenderNitsTest < matlab.unittest.TestCase
 
         function resize(~, st, w, h)
             % The window can report its old size again after the new one was
-            % asked for, so wait until the asked size has stayed for a moment.
+            % asked for, also while the layout is set. So wait until the
+            % asked size has stayed for a moment after the layout, and ask
+            % again when the window has another size 2 s after the last ask.
             p = st.Figure.Position;
             st.Figure.Position = [p(1) p(2) w h];
             stayed = 0;
             clock = tic;
+            asked = tic;
             while stayed < 4 && toc(clock) < 20
                 pause(0.05);
-                stayed = (stayed + 1) * isequal(st.Figure.Position(3:4), [w h]);
+                if isequal(st.Figure.Position(3:4), [w h])
+                    if stayed == 0
+                        st.applyLayout();
+                    end
+                    drawnow;
+                    stayed = (stayed + 1) * isequal(st.Figure.Position(3:4), [w h]);
+                else
+                    stayed = 0;
+                    if toc(asked) > 2
+                        st.Figure.Position = [p(1) p(2) w h];
+                        asked = tic;
+                    end
+                end
             end
-            st.applyLayout();
-            drawnow;
+            if stayed < 4
+                % A screen that is too small for the asked size.
+                st.applyLayout();
+                drawnow;
+            end
         end
 
         function text = layoutReport(~, st, ax, tShow)
