@@ -24,6 +24,12 @@ classdef TestTaskEngineTest < matlab.unittest.TestCase
             old = getenv("PHASECONT_BIN");
             testCase.addTeardown(@() setenv("PHASECONT_BIN", old));
             setenv("PHASECONT_BIN", fullfile(root, "empty"));
+            % The build plugins of the GitHub action keep a folder in
+            % RUNNER_TEMP and remove it when a run ends. The runs below would
+            % remove the one of the build that runs this test.
+            temp = getenv("RUNNER_TEMP");
+            testCase.addTeardown(@() setenv("RUNNER_TEMP", temp));
+            setenv("RUNNER_TEMP", root);
             testCase.applyFixture( ...
                 matlab.unittest.fixtures.CurrentFolderFixture(root));
             plan = buildfile;
