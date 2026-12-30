@@ -41,8 +41,7 @@ classdef StudioHandRunTest < matlab.unittest.TestCase
 
         function theWheelZoomsTheDiagramOfTheNarrowLayout(testCase)
             st = testCase.hopfDiagram();
-            st.Figure.Position(3:4) = [1100 700];
-            st.applyLayout();
+            fixtures.resizeStudio(st, 1100, 700);
             testCase.assertEqual(st.LayoutMode, "narrow");
             st.show("Diagram");
             testCase.assertNotEmpty(st.Figure.WindowScrollWheelFcn);
@@ -57,8 +56,7 @@ classdef StudioHandRunTest < matlab.unittest.TestCase
             old = tabs.SelectedTab;
             tabs.SelectedTab = tabs.Children(string({tabs.Children.Title}) == "Time");
             tabs.SelectionChangedFcn(tabs, struct("NewValue", tabs.SelectedTab, "OldValue", old));
-            st.Figure.Position(3:4) = [1600 900];
-            st.applyLayout();
+            fixtures.resizeStudio(st, 1600, 900);
             testCase.assertEqual(st.LayoutMode, "wide");
             testCase.verifyEmpty(st.Figure.WindowScrollWheelFcn);
         end

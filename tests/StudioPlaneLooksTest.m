@@ -70,22 +70,8 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
         end
 
         function resize(~, st, w, h)
-            % A hidden window lays out in passes: wait until it stops.
-            st.Figure.Position = [20 40 w h];
-            st.applyLayout();
-            drawnow;
-            tabs = findobj(st.Figure, "Tag", "pc-plane-tabs");
-            fixtures.waitForPlaced(tabs);
-            last = NaN;
-            for k = 1:20
-                pause(0.05);
-                drawnow;
-                p = getpixelposition(tabs, true);
-                if k > 3 && isequal(p, last)
-                    break
-                end
-                last = p;
-            end
+            fixtures.resizeStudio(st, w, h);
+            fixtures.waitForPlaced(findobj(st.Figure, "Tag", "pc-plane-tabs"));
         end
 
         function press(testCase, p, how)

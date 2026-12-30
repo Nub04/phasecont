@@ -332,21 +332,7 @@ classdef StudioLastPlaneTest < matlab.unittest.TestCase
 
     methods
         function resize(~, st, w, h)
-            % A hidden window lays out in passes: wait until it stops.
-            st.Figure.Position = [20 40 w h];
-            st.applyLayout();
-            drawnow;
-            tabs = findobj(st.Figure, "Tag", "pc-plane-tabs");
-            last = NaN;
-            for k = 1:20
-                pause(0.05);
-                drawnow;
-                now_ = getpixelposition(tabs, true);
-                if k > 3 && isequal(now_, last)
-                    break
-                end
-                last = now_;
-            end
+            fixtures.resizeStudio(st, w, h);
         end
     end
 end

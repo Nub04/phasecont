@@ -329,9 +329,7 @@ end
 
 function w = pointsColumn(st, size_)
 % The width of the column beside the plane at a window of SIZE_ pixels.
-st.Figure.Position = [20 40 size_];
-st.applyLayout();
-drawnow;
+fixtures.resizeStudio(st, size_(1), size_(2));
 col = findobj(st.Figure, "Tag", "pc-side-tabs").Parent.Parent;
 w = col.ColumnWidth{2};
 end

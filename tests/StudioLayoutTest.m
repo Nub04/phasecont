@@ -55,19 +55,7 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
         end
 
         function resize(~, st, w, h)
-            % A hidden window gets no SizeChangedFcn. On a busy machine a late
-            % report of the size before can still come in after the new size was
-            % asked for, so wait until the asked size has stayed for a moment.
-            p = st.Figure.Position;
-            st.Figure.Position = [p(1) p(2) w h];
-            stayed = 0;
-            clock = tic;
-            while stayed < 4 && toc(clock) < 20
-                pause(0.05);
-                stayed = (stayed + 1) * isequal(st.Figure.Position(3:4), [w h]);
-            end
-            st.applyLayout();
-            drawnow;
+            fixtures.resizeStudio(st, w, h);
         end
 
         function h = one(testCase, st, tag)

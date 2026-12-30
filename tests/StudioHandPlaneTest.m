@@ -295,8 +295,7 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
 
         function theRangeBoxesLeaveRoomForTheirNumbers(testCase)
             [st, p] = testCase.open(testCase.OneRun);
-            st.Figure.Position = [50 50 1100 700];
-            st.applyLayout();
+            fixtures.resizeStudio(st, 1100, 700);
             more = testCase.one(st, "pc-more");
             more.Value = true;
             more.ValueChangedFcn(more, struct());

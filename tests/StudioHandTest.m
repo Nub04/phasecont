@@ -113,21 +113,7 @@ classdef StudioHandTest < matlab.unittest.TestCase
         end
 
         function resize(~, st, w, h)
-            % A hidden window lays out in passes: wait until it stops.
-            st.Figure.Position = [20 40 w h];
-            st.applyLayout();
-            drawnow;
-            last = NaN;
-            for k = 1:30
-                pause(0.1);
-                drawnow;
-                c = findobj(st.Figure, "Tag", "pc-plane-tabs");
-                now_ = getpixelposition(c, true);
-                if k > 3 && isequal(now_, last)
-                    break
-                end
-                last = now_;
-            end
+            fixtures.resizeStudio(st, w, h);
         end
 
         function note(~, seen, key, value)

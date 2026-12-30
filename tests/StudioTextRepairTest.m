@@ -46,9 +46,7 @@ classdef StudioTextRepairTest < matlab.unittest.TestCase
         end
 
         function resize(~, st, wide, high)
-            st.Figure.Position(3:4) = [wide high];
-            st.applyLayout();
-            drawnow;
+            fixtures.resizeStudio(st, wide, high);
         end
 
         function d = folder(testCase)

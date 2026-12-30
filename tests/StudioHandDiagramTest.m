@@ -317,8 +317,7 @@ classdef StudioHandDiagramTest < matlab.unittest.TestCase
 
         function theListOfThePrecisionShowsItsWholeWord(testCase)
             st = testCase.open(testCase.Bistable);
-            st.Figure.Position(3:4) = [1100 700];
-            st.applyLayout();
+            fixtures.resizeStudio(st, 1100, 700);
             st.show("Ensemble");
             drawnow;
             list = testCase.one(st, "pc-ens-precision");

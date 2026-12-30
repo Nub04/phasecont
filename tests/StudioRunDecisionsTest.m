@@ -112,9 +112,7 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
         end
 
         function resize(~, st, w, h)
-            p = st.Figure.Position;
-            st.Figure.Position = [p(1) p(2) w h];
-            st.applyLayout();
+            fixtures.resizeStudio(st, w, h);
         end
 
         function st = document(testCase, visible)
