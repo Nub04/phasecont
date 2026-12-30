@@ -829,7 +829,9 @@ classdef StudioHandPlaneTest < matlab.unittest.TestCase
                 old = now_;
                 settled = toc(still) > 1;
             end
-            testCase.verifyTrue(settled, where + ": the tab did not come to rest");
+            % The first window that does not come to rest ends the test: each
+            % wait is long.
+            testCase.assertTrue(settled, where + ": the tab did not come to rest");
         end
 
         function checkLatexBars(testCase, st, where)
