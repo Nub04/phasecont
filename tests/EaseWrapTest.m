@@ -353,5 +353,25 @@ classdef EaseWrapTest < matlab.unittest.TestCase
             p.dragParameter("a", 0.2, true);
             testCase.verifyEqual(string(p.Axes.XLabel.String), "x", "after it is let go");
         end
+
+        function anEditThatAddsADelayEndsTheAngleAndTheSection(testCase)
+            [st, p] = testCase.open(testCase.Pendulum);
+            p.addTrajectory(0, 3);
+            before = p.Window;
+            testCase.choose(st, "pc-wrap-x", 2);
+            testCase.choose(st, "pc-section-cut", 5);
+            testCase.choose(st, "pc-section-value", '1');
+            m = phasecont.Model.fromSource(replace(testCase.Pendulum, "-0.1*y", "-0.1*delay(y,1)"));
+            testCase.addTeardown(@() delete(m));
+            testCase.assertTrue(m.IsDelay);
+            st.openEdited(m, false);
+            p = st.Plane;
+            testCase.verifyEqual(double(p.angleOf(1)), 0);
+            testCase.verifyEqual(p.Window(1:2), before(1:2));
+            testCase.verifySubstring(p.Status, ...
+                "x is no longer wrapped: a delay model takes no angle here.");
+            testCase.verifySubstring(p.Status, "The section is off.");
+            testCase.verifyEmpty(findobj(p.Axes, "Tag", "pc-section"));
+        end
     end
 end
