@@ -1,6 +1,6 @@
 # Status
 
-## 1.1.1 (2026-12-31)
+## 1.1.1 (2027-01-01)
 
 From the released 1.1.0 (tag on b64c634e). The owner asked on 2026-12-21 for a window that is easier to use than XPP and approved the changes on 2026-12-22 and 2026-12-23. A second check of the whole toolbox found faults, which are repaired with tests. `CHANGELOG.md` says what a user sees.
 
@@ -32,6 +32,8 @@ Tests (2026-12-31):
 - MATLAB R2026b on Windows with the engine of 3769435c, all 245 suites of `tests/` in 47 runs: 3832 total, 3804 passed, 0 failed, 28 filtered. The filtered tests need Metal (5), a Unix system or another setup (11) or an AUTO reference file that is not on this machine (3), or are figure rows that would open a visible window (9). The CUDA and OpenCL tests ran on an RTX 5060.
 - On hosted machines with R2026b the CI job of `TestTaskEngineTest` failed although its tests passed: the small builds of that test removed the folder in which the MATLAB build action keeps its summary. The test now gives them a folder of their own.
 - A CI run on macOS found that a step of the run timer can come between any two lines of other code and end the run there. The Run and Ensemble tabs and the save of a session now keep the timer out while they read a run, and `StudioTimerStepTest` makes such steps at chosen lines.
+- A CI run on macOS with R2025b failed in `OrbitPanelTest/marksDoNotTakeClicksOrMoveTheLimits`. MATLAB computes the automatic limits of new axes some time after the drawing, and until then they can read as 0 to 1. The test now waits until the limits stay. The Time tab had a fault from the same cause: a line at an equilibrium could stay away after a zoom. A plot of one variable now sets its own limits, and what is drawn for the view follows every zoom and every restored view.
+- After that repair, on R2026b on Windows: 266 of 266 in the 12 suites that use the Time tab or the plane. The full MATLAB run above is from before it. On hosted Linux and macOS with R2025b, four of the tests ran 15 times without a failure, with the code before the last change (the height of the plot of a run that rests at a multiple root).
 - VS Code extension: 48 of 48.
 
 Not tested:
