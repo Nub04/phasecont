@@ -1,6 +1,6 @@
 # Status
 
-## 1.1.1 (2026-12-30)
+## 1.1.1 (2026-12-31)
 
 From the released 1.1.0 (tag on b64c634e). The owner asked on 2026-12-21 for a window that is easier to use than XPP and approved the changes on 2026-12-22 and 2026-12-23. A second check of the whole toolbox found faults, which are repaired with tests. `CHANGELOG.md` says what a user sees.
 
@@ -10,13 +10,14 @@ What changed:
 - Numerics: Hopf curves that start at a frequency of 32 or more are continued in a scaled frequency. Delay Floquet multipliers are integrated with Radau IIA and `ncol + 2` stages (SPEC 8m). Runs warn about crossings that no special point explains, about models that can jump and about starts outside the bounds. A run or a factorization that needs more memory than there is stops with a message.
 - The `.ode` reader and the importers: several lines are read as XPPAUT 8.5.2 reads them (`crates/pc-ode/docs/language.md`), and the MATLAB and SBML importers refuse input that they read wrongly before.
 - Ensembles: with `Backend = "auto"` a device that cannot compile the model is skipped with a warning.
+- A search for duplicate code and dead fallbacks (2026-12-30) read the toolbox and the engine in part and confirmed 64 findings. The 17 that a user could notice are repaired, each with a test except an NVIDIA driver too old for the NVRTC, which was tested with made-up version numbers only. One finding was a duplicate, and the other 46 are cleanup that is left for the owner.
 - `pc-cli` takes at most 10^7 points and 10^8 benchmark members.
 - Security: an app, run or model object loaded from a `.mat` file deletes and closes nothing, and a saved model that does not fit its class is refused. A `.mat` file can still run code of its own when MATLAB loads it.
 - The Cargo workspace version is the release number from 1.1.1 on, so `pc-cli`, the language server, the C interface and sessions report 1.1.1.
 
 Waits for the owner:
 
-- `ZERO_ULPS = 1024` in `crates/pc-engine/src/normal.rs` has no published source and needs a sign-off. So do `ZERO_TAIL = 1e-4` (LPC and NS curves end near zero amplitude), the rule for LPC points on a vertical branch of delay cycles (SPEC 8o) and the second run of the real starts of delay roots (SPEC 8c).
+- `ZERO_ULPS = 1024` in `crates/pc-engine/src/normal.rs` has no published source and needs a sign-off. The owner accepted three other rules without a source on 2026-12-30: `ZERO_TAIL = 1e-4` (LPC and NS curves end near zero amplitude), the rule for LPC points on a vertical branch of delay cycles (SPEC 8o) and the second run of the real starts of delay roots (SPEC 8c).
 - Readings that still differ from XPPAUT 8.5.2: `a<b^c`, tabs next to `=` in an `@` line, `#` in an `only` line, options in a comment of an `@` line, and `@ total==2`. ODE0081 to ODE0084 and ODE0089 were measured on 8.5.2 only.
 - `set` blocks are listed in `Model.Sets` and applied by a button in Studio. Should loading a model also check them and warn?
 - Importers: an output that is first set inside a loop before a `return`, and a joined vector of more than 1048576 elements. An SBML file with just under 1000 namespace declarations and many elements still loads slowly (16000 elements take 34 s).
