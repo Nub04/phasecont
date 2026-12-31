@@ -11,6 +11,9 @@ classdef TrajectoryTest < matlab.unittest.TestCase
         Forced = "x'=-x+sin(t)" + newline + "init x=0" + newline + ...
             "done" + newline
         Blow = "x'=x^2" + newline + "init x=1" + newline + "done" + newline
+        % x = a is the equilibrium, so a start there moves when a changes.
+        Shifted = "par a=1" + newline + "x'=a-x" + newline + ...
+            "init x=1" + newline + "done" + newline
         % Decay with @ options that simulate does not read.
         DecayOpts = "par a=1" + newline + "x'=-a*x" + newline + ...
             "init x=1" + newline + "@ meth=stiff, dt=0.05, total=20" + ...
@@ -337,7 +340,7 @@ classdef TrajectoryTest < matlab.unittest.TestCase
             testCase.addTeardown(@() close(f));
             ax = axes(f);
             plot(tr, Parent = ax);
-            testCase.verifyEqual(string(ax.XLabel.String), "x1");
+            testCase.verifyEqual(string(ax.XLabel.String), "x");
         end
 
         function badArgumentsRaiseNamedErrors(testCase)
@@ -425,10 +428,54 @@ classdef TrajectoryTest < matlab.unittest.TestCase
 
         function aPointOfAnotherModelIsRefused(testCase)
             a = testCase.model(testCase.Decay);
-            b = testCase.model(testCase.Decay);
             eq = phasecont.equilibrium(a, 0.5);
+            % Another right-hand side, parameter name or variable name, each
+            % with as many states and parameters as Decay.
+            for text = ["par a=1" + newline + "x'=-2*a*x", ...
+                    "par b=1" + newline + "x'=-b*x", ...
+                    "par a=1" + newline + "y'=-a*y"]
+                b = testCase.model(text + newline + "done" + newline);
+                testCase.verifyError(@() phasecont.simulate(b, eq, [0 1]), ...
+                    "phasecont:model:badStart", text);
+            end
+        end
+
+        function aPointOfADeletedModelIsRefused(testCase)
+            a = phasecont.Model.fromSource(testCase.Decay);
+            eq = phasecont.equilibrium(a, 0.5);
+            delete(a);
+            b = testCase.model(testCase.Decay);
             testCase.verifyError(@() phasecont.simulate(b, eq, [0 1]), ...
                 "phasecont:model:badStart");
+        end
+
+        function aPointOfAModelBuiltAgainIsAccepted(testCase)
+            a = testCase.model(testCase.Shifted);
+            b = testCase.model(testCase.Shifted);
+            eq = phasecont.equilibrium(a, 0.5);
+            moved = struct("a", 2);
+            want = phasecont.simulate(a, eq, [0 1], Params = moved);
+            got = phasecont.simulate(b, eq, [0 1], Params = moved);
+            testCase.verifyEqual(got.T, want.T);
+            testCase.verifyEqual(got.X, want.X);
+        end
+
+        function aSavedPointIsAccepted(testCase)
+            m = testCase.model(testCase.Shifted);
+            eq = phasecont.equilibrium(m, 0.5);
+            moved = struct("a", 2);
+            want = phasecont.simulate(m, eq, [0 1], Params = moved);
+            file = fullfile(testCase.Dir, "point.mat");
+            save(file, "eq");
+            s = load(file);
+            testCase.addTeardown(@() delete(s.eq.Model));
+            testCase.verifyTrue(s.eq.Model ~= m);
+            % With the model of the session, and with the loaded one.
+            for model = [m s.eq.Model]
+                got = phasecont.simulate(model, s.eq, [0 1], Params = moved);
+                testCase.verifyEqual(got.T, want.T);
+                testCase.verifyEqual(got.X, want.X);
+            end
         end
 
         % ---- Hardening B4: accuracy of the default tolerances ----

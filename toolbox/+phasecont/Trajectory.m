@@ -440,7 +440,7 @@ classdef Trajectory < handle & matlab.mixin.CustomDisplay
         function idx = variableIndex(tr, var)
             % One, two or three indices into the variables, from names or
             % numbers. Three must differ from each other.
-            names = tr.variableNames();
+            names = tr.storedNames();
             n = numel(names);
             if isnumeric(var)
                 idx = double(var(:)).';
@@ -468,17 +468,8 @@ classdef Trajectory < handle & matlab.mixin.CustomDisplay
             end
         end
 
-        function names = variableNames(tr)
-            % The variable names, or x1, x2, ... when the Model is gone.
-            if isempty(tr.Model) || ~isvalid(tr.Model)
-                names = "x" + (1:size(tr.X, 2));
-            else
-                names = tr.Model.Variables(:).';
-            end
-        end
-
         function name = variableName(tr, vi)
-            names = tr.variableNames();
+            names = tr.storedNames();
             name = names(vi);
         end
     end
