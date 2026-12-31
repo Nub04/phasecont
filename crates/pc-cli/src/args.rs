@@ -586,9 +586,9 @@ The problem file is a JSON object. Every key but l2 is required:
            of the model file
   x0       the equilibrium, one value per state
   omega    the angular frequency of the Hopf point, above 1e-8 times the size of the
-           matrices of the linearization; l1 changes by about
-           86 per unit of omega for the FitzHugh-Nagumo example of the spec, so give
-           it to all its digits
+           matrices of the linearization, or of those of one group of coupled
+           equations; l1 changes by about 86 per unit of omega for the
+           FitzHugh-Nagumo example of the spec, so give it to all its digits
   l2       optional boolean, false if left out. true computes the second Lyapunov
            coefficient as well. It does not check that l1 is zero, so read l2 only
            at a point where it is
@@ -631,7 +631,7 @@ The problem file is a JSON object. Every key is required, and an unknown key is 
            of the model file
   x0       the equilibrium, one value per state
   omega    the angular frequency of the Hopf pair, above 1e-8 times the size of the
-           matrices of the linearization
+           matrices of the linearization, or of those of one group of coupled equations
 
 The output has the keys e, equilibrium_residual, g011, g021, g110, g111, g200, g210, g300,
 null_residual_hopf, null_residual_zero, omega, s, s_product and theta, in alphabetical
@@ -677,7 +677,8 @@ The problem file is a JSON object. Every key is required, and an unknown key is 
            of the model file
   x0       the equilibrium, one value per state
   omega1   the larger angular frequency, above 1e-8 times the matrix size
-  omega2   the smaller angular frequency, above that floor and below omega1
+  omega2   the smaller angular frequency, above that floor and below omega1; each
+           frequency may instead clear the floor of its own group of coupled equations
 
 The output has the keys case, delta, equilibrium_residual, g0021, g1011, g1110, g2100,
 null_residual_1, null_residual_2, omega1, omega2, product, sign and theta, in alphabetical
@@ -739,7 +740,8 @@ The problem file is a JSON object. Every key but options is required:
            of the model file. The two names in free give the start point
   free     array of two different declared parameter names, [first, second]
   x0       start values of Newton's method for the state, one per state
-  omega    start value of the angular frequency, above 1e-8 times the matrix size
+  omega    start value of the angular frequency, above 1e-8 times the matrix size,
+           or times that of one group of coupled equations
   lyapunov optional boolean, false if left out. true adds \"l1\" to every point and
            labels GH (generalized Hopf), where l1 changes sign. l1 is null where kappa
            is not above 0 or where dde-lyap would refuse the point. Each point then
@@ -755,7 +757,8 @@ The problem file is a JSON object. Every key but options is required:
            or null where the pair at i omega is not single or there is no second
            pair. An HH special also has \"omega2\", the frequency of the second pair.
            Warnings hh_unrefined and hh_lost count the points where the search
-           lost roots, and then n should be raised
+           lost roots, and then n should be raised. hh_below counts the points
+           where the frequency is too small beside the whole model for this test
   options  optional; the keys of the cont problem files: h0, hmin, hmax, max_steps,
            tol_x, tol_f, max_newton, direction, bounds. bounds limits the second name
            in free, and a delay time there needs a lower bound above 0. detect and

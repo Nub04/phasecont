@@ -966,7 +966,7 @@ pub(crate) fn floquet_warning_for(branch: &mut Branch, trivial: usize, jumps: u8
 }
 
 /// Why the multipliers of a model that uses `jumps` may be wrong, and what helps.
-fn jump_reason(jumps: u8) -> String {
+pub(crate) fn jump_reason(jumps: u8) -> String {
     format!(
         "the model uses {}: if the orbit crosses a jump of the right-hand side, the multipliers \
          do not include its effect and a finer mesh will not help; otherwise increase NTST or \

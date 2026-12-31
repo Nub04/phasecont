@@ -32,8 +32,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 /// floor follows the time scale of the model, as the Hopf and Lyapunov floors do). When the
 /// linearization fails the floor is `OMEGA_MIN` itself. Where the equations fall into groups
 /// that do not act on each other in both directions, a pair of one group is judged against the
-/// size of that group ([`Ctx::pair_of_a_group`]).
-const OMEGA_MIN: f64 = 1e-8;
+/// size of that group ([`a_group_carries`]), here and at the frequency of a start.
+const OMEGA_MIN: f64 = super::lyap::OMEGA_MIN;
 /// The same floor in a step that has an `LP` or a `BP`. Two roots that are both zero there come
 /// out of the root finder apart by about the square root of the rounding error, so a pair below
 /// this floor is that double root and not a crossing.
@@ -193,6 +193,37 @@ fn coupled_groups(lin: &LinearDde) -> Vec<Vec<usize>> {
         .filter(|&i| (0..i).all(|j| !both(i, j)))
         .map(|i| (i..n).filter(|&j| both(i, j)).collect())
         .collect()
+}
+
+/// Whether one group of coupled equations carries the frequency `w` (SPEC section 8e): there
+/// are two or more groups, and for one of them `w` is above its floor (`factor` times the size
+/// of the group's own matrices, `factor` where that is zero) and `carries` says yes of the
+/// group's equations, its states and that floor.
+pub(super) fn a_group_carries(
+    lin: &LinearDde,
+    w: f64,
+    factor: f64,
+    mut carries: impl FnMut(&LinearDde, &[usize], f64) -> Result<bool, EngineError>,
+) -> Result<bool, EngineError> {
+    let groups = coupled_groups(lin);
+    if groups.len() < 2 {
+        return Ok(false);
+    }
+    for group in &groups {
+        let own = block(lin, group);
+        let size = matrix_size(&own);
+        let floor = factor * if size > 0.0 { size } else { 1.0 };
+        if w > floor && carries(&own, group, floor)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether the root `mu = (re, im)` of one group is the pair `re +- i w`, nearer to it than to
+/// the real axis, and above the floor of the group.
+pub(super) fn is_the_pair(mu: (f64, f64), re: f64, w: f64, floor: f64) -> bool {
+    mu.1.abs() > floor && (mu.0 - re).hypot(mu.1.abs() - w) <= 0.5 * w
 }
 
 /// The equations of the states `group` alone.
@@ -552,42 +583,29 @@ impl Ctx<'_> {
             Err(e) if e.is_call_limit() || e == EngineError::Cancelled => return Err(e),
             Err(_) => return Ok(false),
         };
-        let groups = coupled_groups(&lin);
-        if groups.len() < 2 {
-            return Ok(false);
-        }
         let w = r.im.abs();
-        for group in &groups {
-            let own = block(&lin, group);
-            let size = matrix_size(&own);
-            let floor = factor * if size > 0.0 { size } else { 1.0 };
-            if w <= floor {
-                continue;
-            }
-            // The same root among those of the group alone: nearer to it than to the real axis.
+        a_group_carries(&lin, w, factor, |own, group, floor| {
             self.check_cancel()?;
-            let Some(set) = group_roots(characteristic_roots(&own, self.roots))? else {
-                continue;
+            let Some(set) = group_roots(characteristic_roots(own, self.roots))? else {
+                return Ok(false);
             };
-            if set
+            if !set
                 .roots
                 .iter()
-                .any(|m| m.im.abs() > floor && (m.re - r.re).hypot(m.im.abs() - w) <= 0.5 * w)
+                .any(|m| is_the_pair((m.re, m.im), r.re, w, floor))
             {
-                // The floor alone does not show a crossing: where rounding of the whole system
-                // moves its count, a pair of this group that crosses nothing can lead.
-                let mut counts = [None; 2];
-                for (n_u, h) in counts.iter_mut().zip(ends) {
-                    if let Landing::On(at) = self.correct_at(xk, v, h, d)? {
-                        *n_u = self.group_count(&at, group)?;
-                    }
-                }
-                if matches!(counts, [Some(a), Some(b)] if a != b) {
-                    return Ok(true);
+                return Ok(false);
+            }
+            // The floor alone does not show a crossing: where rounding of the whole system
+            // moves its count, a pair of this group that crosses nothing can lead.
+            let mut counts = [None; 2];
+            for (n_u, h) in counts.iter_mut().zip(ends) {
+                if let Landing::On(at) = self.correct_at(xk, v, h, d)? {
+                    *n_u = self.group_count(&at, group)?;
                 }
             }
-        }
-        Ok(false)
+            Ok(matches!(counts, [Some(a), Some(b)] if a != b))
+        })
     }
 
     /// The count of unstable roots of the equations of `group` alone at `x = (u, alpha)`, or

@@ -307,6 +307,9 @@ struct HopfProblem<'a> {
     /// Evaluations at `kappa > 0` where the roots failed or there was not exactly one
     /// critical root.
     hh_lost: usize,
+    /// Evaluations of the Hopf-Hopf test that were not made, because the frequency passes only
+    /// the floor of its own group of coupled equations.
+    hh_below: usize,
     /// The linearization and the field of the last evaluation that succeeded, after the bits
     /// of what they depend on: the states and the two free parameters.
     last: Option<(Vec<u64>, LinearDde, Vec<f64>)>,
@@ -411,6 +414,10 @@ impl HopfProblem<'_> {
         };
         let omega = kappa.sqrt();
         if omega <= OMEGA_MIN * matrix_size(&lin) {
+            // The pair of a Bogdanov-Takens point passes no floor and is not counted.
+            if check_omega_floor(&lin, omega, "omega").is_ok() {
+                self.hh_below += 1;
+            }
             return Ok(f64::NAN);
         }
         // Near BT the pair at +-i omega is lost to rounding or to the root finder, which says
@@ -1138,6 +1145,7 @@ fn run_hopf(
         hh: extras.hh,
         hh_unrefined: 0,
         hh_lost: 0,
+        hh_below: 0,
         last: None,
         steps: Vec::new(),
     };
@@ -1383,6 +1391,14 @@ fn run_hopf(
             prob.hh_lost
         ));
     }
+    if prob.hh_below > 0 {
+        warnings.push(format!(
+            "hh_below: {} evaluations of the Hopf-Hopf test were not made, because omega is at \
+             most {OMEGA_MIN:e} times the size of the matrices of the whole model; an HH point \
+             there is not found",
+            prob.hh_below
+        ));
+    }
     Ok(DdeHopfBranch {
         points,
         specials,
@@ -1597,6 +1613,7 @@ mod tests {
             hh: None,
             hh_unrefined: 0,
             hh_lost: 0,
+            hh_below: 0,
             last: None,
             steps: Vec::new(),
         };

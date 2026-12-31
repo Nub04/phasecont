@@ -16,7 +16,7 @@
 //! Equations: `N m n` collocation rows, `n` periodicity rows and one phase row, `dim - 1`
 //! in all, so the solution set is a curve in `(u, T, alpha)`.
 
-use super::eq::{check_params, time_of};
+use super::eq::{Collapsed, check_params, time_of};
 use super::floquet::{
     DdeFloquetOptions, check_floquet, history_warning, monodromy_noting, refine, summarize,
 };
@@ -24,13 +24,14 @@ use super::lyap::pair;
 use crate::branch::{Branch, Options, Point, StopReason};
 use crate::cycle::{
     CROSSED, CYCLE_LABELS, CollocationBasis, NCOL_RANGE, SHRUNK, cycle_branch_scaled, interpolate,
-    mean_free_product, nearest_pair_is_complex, new_mesh_floored, nontrivial, pair_product,
-    passed_through_zero, phase_row, switched, try_zeros, vertical_warning, zero_amplitude_warning,
+    jump_reason, mean_free_product, nearest_pair_is_complex, new_mesh_floored, nontrivial,
+    pair_product, passed_through_zero, phase_row, switched, try_zeros, vertical_warning,
+    zero_amplitude_warning,
 };
 use crate::ep::{pd_test, rounding_warning};
 use crate::error::EngineError;
 use crate::lost::{self, Spectrum};
-use crate::model::DdeModel;
+use crate::model::{DdeModel, ModelEval};
 use crate::palc::{Corrected, check_step_options, correct, run_branch, tangent_or_kernel};
 use crate::problem::{Problem, dense_bordered_lu};
 use pc_ir::{DelayTime, EntryKind};
@@ -1322,7 +1323,9 @@ fn coarse_history_warning(
 const DDE_TRIVIAL_TOL: f64 = 1e-6;
 
 /// Adds one warning for the points without a multiplier within [`DDE_TRIVIAL_TOL`] of 1.
-fn trivial_warning(warnings: &mut Vec<String>, points: &[DdeCyclePoint]) {
+/// `jumps` holds the jumping operations of the model that the run can cross (see the module
+/// `jumps`); with one of them the warning says that no mesh helps at a jump.
+fn trivial_warning(warnings: &mut Vec<String>, points: &[DdeCyclePoint], jumps: u8) {
     let (mut bad, mut worst) = (0, 0.0_f64);
     for d in points.iter().map(|p| p.trivial_error) {
         if d.is_nan() || d > DDE_TRIVIAL_TOL {
@@ -1335,10 +1338,15 @@ fn trivial_warning(warnings: &mut Vec<String>, points: &[DdeCyclePoint]) {
         }
     }
     if bad > 0 {
+        let why = if jumps != 0 {
+            jump_reason(jumps)
+        } else {
+            "increase NTST or NCOL".to_string()
+        };
         warnings.push(format!(
             "{bad} of {} points have no trivial Floquet multiplier within {DDE_TRIVIAL_TOL:e} of 1 \
              (largest distance {worst:.3e}), so the multipliers and the labels there may be \
-             wrong; increase NTST or NCOL, or NHist for the multipliers",
+             wrong; {why}, or NHist for the multipliers",
             points.len()
         ));
     }
@@ -1350,23 +1358,34 @@ const ADAPTED_TOL: f64 = 1e-2;
 
 /// Adds one warning for the points of an adapted run that have no multiplier within
 /// [`ADAPTED_TOL`] of 1: there the mesh may have followed the orbit badly.
-fn adapted_warning(warnings: &mut Vec<String>, points: &[DdeCyclePoint]) {
+fn adapted_warning(warnings: &mut Vec<String>, points: &[DdeCyclePoint], jumps: u8) {
     let bad = points
         .iter()
         .filter(|p| p.trivial_error.is_nan() || p.trivial_error > ADAPTED_TOL)
         .count();
     if bad > 0 {
+        let why = if jumps != 0 {
+            jump_reason(jumps)
+        } else {
+            "increase NTST".to_string()
+        };
         warnings.push(format!(
             "{bad} of {} points of this run with an adapted mesh have no trivial Floquet \
              multiplier within {ADAPTED_TOL:e} of 1, so the orbit and its period may be wrong \
-             there too; increase NTST, or set MeshAdapt to 0 for a uniform mesh",
+             there too; {why}, or set MeshAdapt to 0 for a uniform mesh",
             points.len()
         ));
     }
 }
 
-/// Turns the points and specials of a finished run into a [`DdeCycleBranch`].
-fn cycle_branch(mut branch: crate::branch::Branch, dim: usize, count: usize) -> DdeCycleBranch {
+/// Turns the points and specials of a finished run into a [`DdeCycleBranch`]; `jumps` as for
+/// [`trivial_warning`].
+fn cycle_branch(
+    mut branch: crate::branch::Branch,
+    dim: usize,
+    count: usize,
+    jumps: u8,
+) -> DdeCycleBranch {
     // Without Floquet options a point has no multipliers, and no step is checked.
     let sides: Vec<_> = branch
         .points
@@ -1383,7 +1402,7 @@ fn cycle_branch(mut branch: crate::branch::Branch, dim: usize, count: usize) -> 
         .collect();
     // A run that asked for no multipliers has none to check.
     if count > 0 {
-        trivial_warning(&mut branch.warnings, &points);
+        trivial_warning(&mut branch.warnings, &points, jumps);
     }
     let specials = branch
         .specials
@@ -1421,6 +1440,7 @@ fn continue_cycle_on(
     let opts = run_options(opts, bpc);
 
     let first = correct_cycle(model, setup, start, &opts, cancel)?;
+    let jumps = Collapsed { m: model }.jumps(&[setup.free]);
     let mut p = DdeCycleProblem::new(model, setup, n, dim, &first.profile, cancel)?;
     p.floquet = floquet.cloned();
     p.adapt_every = adapt.map(|a| a.every);
@@ -1457,10 +1477,10 @@ fn continue_cycle_on(
     coarse_history_warning(&mut branch, p.reach, floquet);
     // The last entry of a point of a cycle branch is the period.
     rounding_warning(&mut branch, &setup.params, &[setup.free], &[0], &opts);
-    let mut out = cycle_branch(branch, dim, count);
+    let mut out = cycle_branch(branch, dim, count, jumps);
     // A run that asked for no multipliers has none to go by.
     if adapt.is_some() && count > 0 {
-        adapted_warning(&mut out.warnings, &out.points);
+        adapted_warning(&mut out.warnings, &out.points, jumps);
     }
     Ok(out)
 }
@@ -1667,6 +1687,7 @@ pub fn continue_cycle_switch(
     }
     check_run_tail(model, setup, n, floquet, None)?;
     let opts = run_options(opts, bpc);
+    let jumps = Collapsed { m: model }.jumps(&[setup.free]);
     let mut p = DdeCycleProblem::new(model, setup, n, dim, &sw.start.profile, cancel)?;
     p.floquet = floquet.cloned();
     p.bpc = bpc;
@@ -1689,7 +1710,7 @@ pub fn continue_cycle_switch(
     });
     coarse_history_warning(&mut branch, p.reach, floquet);
     rounding_warning(&mut branch, &setup.params, &[setup.free], &[0], &opts);
-    Ok(cycle_branch(branch, dim, count))
+    Ok(cycle_branch(branch, dim, count, jumps))
 }
 
 #[cfg(test)]
@@ -1987,5 +2008,30 @@ mod tests {
         assert_ne!(p.mesh, mesh);
         let after = v.iter().map(|t| t * t).sum::<f64>().sqrt();
         assert!((after - 1.0).abs() < 1e-12, "|v| = {after}");
+    }
+
+    #[test]
+    fn the_warning_of_an_adapted_mesh_names_a_jump() {
+        let point = DdeCyclePoint {
+            profile: Vec::new(),
+            period: 1.0,
+            alpha: 0.0,
+            h: 0.0,
+            newton_iters: 0,
+            multipliers: vec![(0.5, 0.0)],
+            trivial_error: 0.5,
+            mesh: Vec::new(),
+        };
+        let said = |jumps| {
+            let mut w = Vec::new();
+            adapted_warning(&mut w, std::slice::from_ref(&point), jumps);
+            w.concat()
+        };
+        assert!(
+            said(0).ends_with("there too; increase NTST, or set MeshAdapt to 0 for a uniform mesh")
+        );
+        let jump = said(1);
+        assert!(jump.contains("there too; the model uses "), "{jump}");
+        assert!(jump.contains("a finer mesh will not help"), "{jump}");
     }
 }

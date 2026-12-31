@@ -1615,6 +1615,19 @@ fn accepted(
     })
 }
 
+/// The root `(re, im)` that Newton's method reaches from `i omega`, accepted by the checks that
+/// [`characteristic_roots`] makes of its own roots, or `None`. A root left of `-omega / 2` is
+/// not checked for a zero beside it.
+pub(super) fn root_from(p: &LinearDde, omega: f64) -> Option<(f64, f64)> {
+    let scaled = scaled_copy(p, BADLY_SCALED);
+    let p = scaled.as_ref().map_or(p, |(p, _)| p);
+    let tau_max = p.delays.iter().fold(0.0_f64, |m, (t, _)| m.max(*t));
+    let norms = frobenius_norms(p);
+    let floor = tolerance_floor(&norms);
+    let start = C::new(0.0, omega);
+    accepted(p, &norms, start, -0.5 * omega, floor, tau_max).map(|(lam, ..)| (lam.re, lam.im))
+}
+
 /// Adds the root `lam` of the run from `start`, which stands `weight` times in the spectrum,
 /// to `kept`, or counts it for the root of `kept[from..]` that it is.
 fn keep(kept: &mut Vec<Kept>, from: usize, lam: C, rho: f64, start: C, weight: usize, floor: f64) {
