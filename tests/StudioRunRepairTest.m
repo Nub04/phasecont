@@ -417,6 +417,74 @@ classdef StudioRunRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(st.Model, m);
             testCase.verifyFalse(logical(st.Figure.Visible));
         end
+
+        function aClickSaysTheNameOfTheFlipAndDoubleTorusPointsOfAMap(testCase)
+            st = testCase.open("par a=2, d=0" + newline + "x(t+1)=a*x*(1-y)+d*y" + newline ...
+                + "y(t+1)=x" + newline + "init x=0.5, y=0.5" + newline + "done" + newline);
+            % Rows [a2 x y a1 mu_re mu_im codim2(4) h iters] of a PD curve and
+            % [a2 x y a1 kappa mu_re mu_im codim2(8) h iters] of an NS curve.
+            pd = [0; 0.5; 0.5; 2; -1; 0.5; 0; 0; NaN(4, 1); 0.1; 2];
+            ns = [0; 0.5; 0.5; 2; 0.5; 0.5; 0.5; 0.8; -0.8; NaN(8, 1); 0.1; 2];
+            cases = struct("Kind", {"PD", "NS"}, "Row", {pd, ns}, ...
+                "Known", {"LPPD", "LPNS"}, ...
+                "KnownWords", {"LPPD is a fold-flip point.", ...
+                "LPNS is a fold-Neimark-Sacker point."}, ...
+                "Label", {"PDNS", "NSNS"}, ...
+                "Words", {"flip-neimark-sacker", "double neimark-sacker"});
+            for c = cases
+                next = c.Row;
+                next(1) = 0.1;
+                status = struct("points", 2, "stop", "Bounds", "warnings", [], ...
+                    "specials", struct("label", {c.Known, c.Label}, "index", {0, 0}));
+                br = phasecont.internal.rows2branch(st.Model, ["a" "d"], [2; 0], 2, ...
+                    [c.Row next], [c.Row c.Row], status, c.Kind);
+                st.Runner.loadBranches({br});
+                st.Runner.pickSpecial(1, 1);
+                testCase.assertSubstring(st.Status, c.KnownWords);
+                st.Runner.pickSpecial(1, 2);
+                testCase.verifySubstring(st.Status, c.Label + " is ", ...
+                    "no sentence says what " + c.Label + " is: " + st.Status);
+                testCase.verifySubstring(lower(st.Status), c.Words, ...
+                    "the sentence does not name " + c.Label + ": " + st.Status);
+            end
+        end
+
+        function aClickSaysTheNameOfEveryHomoclinicPoint(testCase)
+            st = testCase.open("par a=1, b=1" + newline + "x'=y" + newline ...
+                + "y'=x-x^2+a*y+b*x*y" + newline + "init x=0, y=0" + newline + "done" + newline);
+            % A row of a HOM curve with NTST = 1 and NCOL = 1: [a2 orbit(4) T
+            % x0(2) a1 mesh(2) eig_re eig_im codim2(14) h iters]. Each label
+            % has a point of its own, at its own value of b.
+            labels = ["NSA" "BLS" "BLU" "NSF" "NDS" "NDU" "TLS" "TLU" "ZES" ...
+                "ZEU" "OFS" "OFU" "IFS" "IFU"];
+            words = ["neutral saddle" "saddle-focus" "saddle-focus" ...
+                "neutral saddle-focus" "neutrally divergent" "neutrally divergent" ...
+                "three leading" "three leading" "zero or hopf" "zero or hopf" ...
+                "orbit flip" "orbit flip" "inclination flip" "inclination flip"];
+            unstable = ["BLU" "NDU" "TLU" "ZEU" "OFU" "IFU"];
+            row = [1; 0; 0; 0.5; 0.1; 10; 0; 0; 1; 0; 1; -1; 1; 0; 0; NaN(14, 1); 0.1; 2];
+            rows = repmat(row, 1, numel(labels));
+            rows(1, :) = 1 + 0.01*(0:numel(labels) - 1);
+            status = struct("points", numel(labels), "stop", "Bounds", "warnings", [], ...
+                "specials", struct("label", num2cell(labels), ...
+                "index", num2cell(0:numel(labels) - 1)));
+            br = phasecont.internal.rows2branch(st.Model, ["a" "b"], [1; 1], 2, ...
+                rows, rows, status, "HOM", [1 1]);
+            st.Runner.loadBranches({br});
+            for k = 1:numel(labels)
+                st.Runner.pickSpecial(1, k);
+                testCase.assertSubstring(st.Status, sprintf("a = 1, b = %.6g.", rows(1, k)));
+                said = lower(string(st.Status));
+                testCase.verifySubstring(string(st.Status), labels(k) + " is ", ...
+                    "no sentence says what " + labels(k) + " is");
+                testCase.verifySubstring(said, words(k), ...
+                    "the sentence does not name " + labels(k));
+                if any(labels(k) == unstable)
+                    testCase.verifySubstring(said, "unstable", ...
+                        "the sentence does not name the side of " + labels(k));
+                end
+            end
+        end
     end
 
     methods

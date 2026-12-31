@@ -59,6 +59,11 @@ switch label
     case "H", name = "Hopf";
     case "NSA", name = "Neutral saddle";
     case "LPC", name = "Limit point of cycles";
+    case "BPC", name = "Branch point of cycles";
+    case "LPPD", name = "Fold-flip";
+    case "LPNS", name = "Fold-Neimark-Sacker";
+    case "PDNS", name = "Flip-Neimark-Sacker";
+    case "NSNS", name = "Double Neimark-Sacker";
     case "PD", name = "Period doubling";
     case "NS", name = "Neimark-Sacker";
     case "CP", name = "Cusp";

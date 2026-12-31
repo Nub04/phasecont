@@ -7257,19 +7257,49 @@ end
 function text = pointWords(label)
 % What the label of a special point stands for, as a sentence, or "".
 % The names of the LaTeX tables, the README and docs/SPEC.md.
-labels = ["LP" "BP" "H" "PD" "NS" "LPC" "BPC" "CP" "BT" "ZH" "GH" "HH" ...
-    "CPC" "GPD" "CH" "R1" "R2" "R3" "R4" "LPPD" "LPNS"];
-words = ["a fold" "a branch point" "a Hopf point" "a period doubling" ...
-    "a torus (Neimark-Sacker) point" "a fold of cycles" "a branch point of cycles" ...
-    "a cusp" "a Bogdanov-Takens point" "a zero-Hopf point" ...
-    "a generalized Hopf (Bautin) point" "a Hopf-Hopf point" "a cusp of cycles" ...
-    "a generalized period doubling" "a Chenciner point" "a 1:1 resonance" ...
-    "a 1:2 resonance" "a 1:3 resonance" "a 1:4 resonance" "a fold-flip point" ...
-    "a fold-Neimark-Sacker point"];
+names = [
+    "LP" "a fold"
+    "BP" "a branch point"
+    "H" "a Hopf point"
+    "PD" "a period doubling"
+    "NS" "a torus (Neimark-Sacker) point"
+    "LPC" "a fold of cycles"
+    "BPC" "a branch point of cycles"
+    "CP" "a cusp"
+    "BT" "a Bogdanov-Takens point"
+    "ZH" "a zero-Hopf point"
+    "GH" "a generalized Hopf (Bautin) point"
+    "HH" "a Hopf-Hopf point"
+    "CPC" "a cusp of cycles"
+    "GPD" "a generalized period doubling"
+    "CH" "a Chenciner point"
+    "R1" "a 1:1 resonance"
+    "R2" "a 1:2 resonance"
+    "R3" "a 1:3 resonance"
+    "R4" "a 1:4 resonance"
+    "LPPD" "a fold-flip point"
+    "LPNS" "a fold-Neimark-Sacker point"
+    "PDNS" "a flip-Neimark-Sacker point"
+    "NSNS" "a double Neimark-Sacker point"
+    "NSA" "a neutral saddle"
+    "BLS" "a saddle to saddle-focus point on the stable side"
+    "BLU" "a saddle to saddle-focus point on the unstable side"
+    "NSF" "a neutral saddle-focus"
+    "NDS" "a neutrally divergent point on the stable side"
+    "NDU" "a neutrally divergent point on the unstable side"
+    "TLS" "a point with three leading eigenvalues on the stable side"
+    "TLU" "a point with three leading eigenvalues on the unstable side"
+    "ZES" "a zero or Hopf point at the saddle on the stable side"
+    "ZEU" "a zero or Hopf point at the saddle on the unstable side"
+    "OFS" "an orbit flip on the stable side"
+    "OFU" "an orbit flip on the unstable side"
+    "IFS" "an inclination flip on the stable side"
+    "IFU" "an inclination flip on the unstable side"
+    ];
 text = "";
-k = find(labels == label, 1);
+k = find(names(:, 1) == label, 1);
 if ~isempty(k)
-    text = label + " is " + words(k) + ".";
+    text = label + " is " + names(k, 2) + ".";
 end
 end
 

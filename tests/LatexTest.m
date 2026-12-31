@@ -592,6 +592,22 @@ classdef LatexTest < matlab.unittest.TestCase
             testCase.verifyEqual(r.Errors(1).Line, 3);
             testCase.verifySubstring(r.Errors(1).Message, "Undefined control sequence");
         end
+
+        function tableNamesTheLabelsOfMapCurvesAndBranchPointsOfCycles(testCase)
+            p = @(l) phasecont.Point(U = 1, P = [0; 4], Label = l);
+            br = phasecont.Branch(struct("Type", "EP", "Free", "a", "FreeIndex", 2, ...
+                "U", [1; 1], "Specials", [p("BPC"); p("LPPD"); p("LPNS"); ...
+                p("PDNS"); p("NSNS")]));
+            spec = phasecont.internal.latexTable(br);
+            labels = ["BPC" "LPPD" "LPNS" "PDNS" "NSNS"];
+            words = ["branch point of cycles" "fold-flip" "fold-neimark-sacker" ...
+                "flip-neimark-sacker" "double neimark-sacker"];
+            testCase.assertSize(spec.Rows, [5 1]);
+            for k = 1:numel(labels)
+                testCase.verifySubstring(lower(spec.Rows(k).Type), words(k), ...
+                    "the table has no name for " + labels(k));
+            end
+        end
     end
 
     methods (Access = private)
