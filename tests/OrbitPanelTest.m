@@ -127,6 +127,25 @@ classdef OrbitPanelTest < matlab.unittest.TestCase
             ax = getappdata(testCase.Figure, "axes");
         end
 
+        function L = limitsAtRest(~, ax, want)
+            % The limits of AX once they have been WANT for 2 s without a
+            % break, or what they are after 30 s. The automatic limits of a
+            % new uiaxes read right at first, then as [0 1 0 1] until
+            % MATLAB has laid the axes out, which took up to 3 s.
+            start = tic;
+            since = tic;
+            while true
+                pause(0.05);
+                L = [ax.XLim ax.YLim];
+                if ~isequal(L, want)
+                    since = tic;
+                end
+                if toc(since) >= 2 || toc(start) >= 30
+                    return
+                end
+            end
+        end
+
         function h = marks(testCase, type)
             h = findobj(testCase.axesOf(), "Tag", "pc-orbit-mark");
             if nargin > 1
@@ -433,13 +452,8 @@ classdef OrbitPanelTest < matlab.unittest.TestCase
             ax.XLimMode = "auto";
             ax.YLimMode = "auto";
             run = line(ax, [1 2], [1 2], Tag = "pc-trajectory");
-            % A hidden uiaxes computes automatic limits late.
-            start = tic;
-            while ~isequal([ax.XLim ax.YLim], [1 2 1 2]) && toc(start) < 30
-                pause(0.1);
-            end
-            testCase.assertEqual([ax.XLim ax.YLim], [1 2 1 2]);
-            limits = [ax.XLim ax.YLim];
+            limits = [1 2 1 2];
+            testCase.assertEqual(testCase.limitsAtRest(ax, limits), limits);
             testCase.choose("Dulac");
             testCase.type("pc-orbit-x0", -100);
             testCase.type("pc-orbit-x1", 100);
@@ -447,16 +461,10 @@ classdef OrbitPanelTest < matlab.unittest.TestCase
             testCase.type("pc-orbit-y1", 70);
             testCase.type("pc-orbit-expr", '1');
             testCase.push("pc-orbit-check");
-            drawnow;
-            pause(0.5);
-            drawnow;
-            testCase.verifyEqual([ax.XLim ax.YLim], limits);
+            testCase.verifyEqual(testCase.limitsAtRest(ax, limits), limits);
             testCase.choose("Trapping region");
             testCase.push("pc-orbit-check");
-            drawnow;
-            pause(0.5);
-            drawnow;
-            testCase.verifyEqual([ax.XLim ax.YLim], limits);
+            testCase.verifyEqual(testCase.limitsAtRest(ax, limits), limits);
             testCase.verifyEqual(string(ax.XLimMode), "auto");
             kids = ax.Children;
             isMark = arrayfun(@(h) string(h.Tag) == "pc-orbit-mark", kids);
