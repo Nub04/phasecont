@@ -67,6 +67,61 @@ classdef EaseTimeTest < matlab.unittest.TestCase
             list.Value = cellstr(names);
             list.ValueChangedFcn(list, struct());
         end
+
+        function [st, ax] = farEquilibrium(testCase)
+            % The Time tab with a run to the equilibrium x = 50, which lies
+            % outside the window of the plane.
+            [st, p] = testCase.open("x'=50-x" + newline + "init x=2" + newline + "done" + newline);
+            p.setWindow([-1 5 p.Window(3:4)]);
+            p.addTrajectory(2, 0);
+            testCase.showTime(st);
+            ax = testCase.one(st, "pc-time-axes");
+        end
+
+        function verifyComesToRest(testCase, ax)
+            % The limits and what is drawn for them stay as they are for
+            % 5 s, within 60 s.
+            start = tic;
+            since = tic;
+            before = {};
+            while toc(since) < 5 && toc(start) < 60
+                pause(0.1);
+                state = {[ax.XLim ax.YLim], ...
+                    findobj(ax, "-regexp", "Tag", "^pc-time-(field|equilibrium)")};
+                if ~isequal(state, before)
+                    before = state;
+                    since = tic;
+                end
+            end
+            testCase.verifyGreaterThanOrEqual(toc(since), 5, ...
+                "The limits still change: " + mat2str([ax.XLim ax.YLim], 5));
+        end
+
+        function c = fieldPoints(~, ax)
+            % The points [t x] of the slope field, empty without one. Each
+            % segment has its point in the middle; how long it is depends on
+            % the size of the axes in pixels.
+            c = zeros(0, 2);
+            h = findobj(ax, "Tag", "pc-time-field");
+            if ~isempty(h)
+                c = [h.XData(1:3:end) + h.XData(2:3:end); ...
+                    h.YData(1:3:end) + h.YData(2:3:end)].' / 2;
+            end
+        end
+
+        function verifyLineAndWord(testCase, ax)
+            % The limits hold the run and the equilibrium at 50, whose line
+            % is there with its word at the right edge.
+            testCase.verifyEqual(ax.XLim, [0 20]);
+            testCase.verifyGreaterThan(ax.YLim(2), 50);
+            testCase.verifyLessThan(ax.YLim, [2 60]);
+            h = findobj(ax, "Tag", "pc-time-equilibrium");
+            testCase.assertNumElements(h, 1);
+            testCase.verifyEqual(h.Value, 50, AbsTol = 1e-8);
+            w = findobj(ax, "Tag", "pc-time-equilibrium-word");
+            testCase.assertNumElements(w, 1);
+            testCase.verifyEqual(w.Position(1), 19.9, AbsTol = 1e-9);
+        end
     end
 
     methods (Test)
@@ -161,6 +216,144 @@ classdef EaseTimeTest < matlab.unittest.TestCase
             testCase.verifyEqual(sort(arrayfun(@(l) l.Value, h)).', [0 2], AbsTol = 1e-8);
             top = h(arrayfun(@(l) l.Value, h) > 1);
             testCase.verifyEqual(string(top.LineStyle), "-");
+        end
+
+        function aLineOutsideThePlaneComesBackAfterAZoomAway(testCase)
+            [~, ax] = testCase.farEquilibrium();
+            lines = @() findobj(ax, "Tag", "pc-time-equilibrium");
+            ax.YLim = [2 60];
+            testCase.verifyNumElements(lines(), 1);
+            ax.YLim = [2 10];
+            testCase.verifyEmpty(lines());
+            ax.YLim = [2 60];
+            testCase.assertNumElements(lines(), 1);
+            testCase.verifyEqual(lines().Value, 50, AbsTol = 1e-8);
+        end
+
+        function aViewThatIsTakenBackHasItsLines(testCase)
+            % With and without the slope field. MATLAB computes automatic
+            % limits some time after the drawing; the plot does not wait.
+            [st, ax] = testCase.farEquilibrium();
+            box = testCase.one(st, "pc-time-slopes");
+            for shown = [true false]
+                box.Value = shown;
+                box.ValueChangedFcn(box, struct());
+                testCase.verifyLineAndWord(ax);
+                ax.YLim = [2 10];
+                testCase.verifyEmpty(findobj(ax, "Tag", "pc-time-equilibrium"));
+                ax.YLimMode = "auto";
+                testCase.verifyLineAndWord(ax);
+                ax.XLim = [0 5];
+                ax.XLimMode = "auto";
+                testCase.verifyLineAndWord(ax);
+                ax.XLim = [0 5];
+                ax.YLim = [2 10];
+                axis(ax, "auto");
+                testCase.verifyLineAndWord(ax);
+                testCase.verifyNumElements(findobj(ax, "Tag", "pc-time-field"), double(shown));
+            end
+        end
+
+        function whatIsDrawnForTheViewDoesNotMoveTheLimits(testCase)
+            % x' = sin(x) has an equilibrium in every stretch of x: lines
+            % that widened the limits would bring in others without an end.
+            st = testCase.open("x'=sin(x)" + newline + "init x=100" + newline + "done" + newline);
+            st.Plane.addTrajectory(100, 0);
+            testCase.showTime(st);
+            ax = testCase.one(st, "pc-time-axes");
+            box = testCase.one(st, "pc-time-slopes");
+            box.Value = false;
+            box.ValueChangedFcn(box, struct());
+            testCase.verifyComesToRest(ax);
+            % The slope field covers the view as well.
+            st = testCase.open("x'=-x" + newline + "init x=2" + newline + "done" + newline);
+            st.Plane.addTrajectory(2, 0);
+            testCase.showTime(st);
+            ax = testCase.one(st, "pc-time-axes");
+            testCase.assertNumElements(findobj(ax, "Tag", "pc-time-field"), 1);
+            ax.YLimMode = "auto";
+            testCase.verifyComesToRest(ax);
+            testCase.verifyLessThan(max(abs(ax.YLim)), 5);
+            testCase.verifyNumElements(findobj(ax, "Tag", "pc-time-field"), 1);
+        end
+
+        function aZoomAfterTheModelIsGoneDoesNotWarn(testCase)
+            [st, ax] = testCase.farEquilibrium();
+            delete(st.Plane.Model);
+            lastwarn("");
+            ax.YLim = [2 60];
+            ax.YLimMode = "auto";
+            testCase.verifyEqual(string(lastwarn), "");
+        end
+
+        function aStoredViewThatIsRestoredHasItsLines(testCase)
+            % MATLAB stores the view when a zoom begins, and a double click
+            % brings it back, without a word from the limits.
+            [st, ax] = testCase.farEquilibrium();
+            box = testCase.one(st, "pc-time-slopes");
+            for shown = [true false]
+                box.Value = shown;
+                box.ValueChangedFcn(box, struct());
+                testCase.verifyComesToRest(ax);
+                before = testCase.fieldPoints(ax);
+                resetplotview(ax, "SaveCurrentView");
+                ax.XLim = [0 5];
+                ax.YLim = [2 10];
+                % The zoomed view is seen before it is taken back.
+                testCase.verifyComesToRest(ax);
+                testCase.verifyEmpty(findobj(ax, "Tag", "pc-time-equilibrium"));
+                resetplotview(ax, "ApplyStoredView");
+                testCase.verifyComesToRest(ax);
+                testCase.verifyLineAndWord(ax);
+                testCase.verifyEqual(testCase.fieldPoints(ax), before, AbsTol = 1e-9);
+            end
+        end
+
+        function aSmallRunIsNotAFlatLine(testCase)
+            % A run of the size 1e-10, and one that varies by 1e-4 about
+            % 1e6, with and without the slope field.
+            for c = {["x'=-x" "init x=1e-10"], ["x'=-(x-1e6)" "init x=1000000.0001"]}
+                st = testCase.open(strjoin([c{1} "done"], newline) + newline);
+                run = st.Plane.addTrajectory(str2double(extractAfter(c{1}(2), "=")), 0);
+                testCase.showTime(st);
+                ax = testCase.one(st, "pc-time-axes");
+                box = testCase.one(st, "pc-time-slopes");
+                size = max(run.X) - min(run.X);
+                for shown = [true false]
+                    box.Value = shown;
+                    box.ValueChangedFcn(box, struct());
+                    testCase.verifyGreaterThan(diff(ax.YLim), size);
+                    testCase.verifyLessThan(diff(ax.YLim), 2 * size);
+                end
+            end
+        end
+
+        function aRunThatStaysHasRoomAboveAndBelow(testCase)
+            % The search finds a double or triple root of f with an error of
+            % about 1e-10, which is not to become the height of the plot.
+            for c = {{"0", 0}, {"-x^3", 0}, {"x^2", 0}, {"(x-1)^2", 1}, {"-(x-1)^3", 1}}
+                [f, x] = c{1}{:};
+                st = testCase.open("x'=" + f + newline + "init x=" + x + newline + "done" + newline);
+                st.Plane.addTrajectory(x, 0);
+                testCase.showTime(st);
+                ax = testCase.one(st, "pc-time-axes");
+                box = testCase.one(st, "pc-time-slopes");
+                for shown = [true false]
+                    box.Value = shown;
+                    box.ValueChangedFcn(box, struct());
+                    testCase.verifyEqual(ax.YLim, x + [-0.5 0.5], f);
+                    testCase.verifyNumElements(findobj(ax, "Tag", "pc-time-equilibrium"), ...
+                        double(f ~= "0"), f);
+                end
+            end
+            % Also with a window that is not much wider than the error.
+            st = testCase.open("x'=x^2" + newline + "init x=0" + newline + "done" + newline);
+            st.Plane.setWindow([-1e-9 1e-9 st.Plane.Window(3:4)]);
+            st.Plane.addTrajectory(0, 0);
+            testCase.showTime(st);
+            ax = testCase.one(st, "pc-time-axes");
+            testCase.verifyEqual(ax.YLim, [-0.5 0.5]);
+            testCase.verifyNotEmpty(findobj(ax, "Tag", "pc-time-equilibrium"));
         end
 
         function twoVariablesShowNoEquilibriumLine(testCase)

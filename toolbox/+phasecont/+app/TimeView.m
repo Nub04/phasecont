@@ -53,6 +53,11 @@ classdef TimeView < handle
         Cut (1,1) logical = false
         % True while draw sets the limits, which it does not follow.
         Drawing (1,1) logical = false
+        % Whether lines are drawn at the equilibria in view, if there are any.
+        Lines (1,1) logical = false
+        % The limits [x y] that the title, the slope field and the lines
+        % were last drawn for, NaN when MATLAB chose them.
+        Shown (1,4) double = nan(1, 4)
         % The names of the list: the variables, then the aux quantities.
         All (1,:) string = strings(1, 0)
         % The runs whose aux columns are kept, and those columns.
@@ -196,21 +201,60 @@ classdef TimeView < handle
         function limitsChanged(obj)
             % A zoom or pan: the title follows, and the slope field covers
             % what is now in view.
+            if ~isvalid(obj.Plane) || ~isvalid(obj.Plane.Model)
+                return
+            end
             obj.retitle();
             if obj.Drawing || ~isfield(obj.Ui, "Axes") || ~isvalid(obj.Ui.Axes)
                 return
             end
             ax = obj.Ui.Axes;
+            obj.Shown = [ax.XLim ax.YLim];
             old = findobj(ax, "Tag", "pc-time-field");
             if ~isempty(old)
                 delete(old);
                 h = obj.drawField(ax.XLim, ax.YLim);
                 uistack(h, "bottom");
             end
-            lines = findobj(ax, "-regexp", "Tag", "^pc-time-equilibrium");
-            if ~isempty(lines)
-                delete(lines);
+            if obj.Lines
+                % Also when no line was in view before.
+                delete(findobj(ax, "-regexp", "Tag", "^pc-time-equilibrium"));
                 obj.drawEquilibria();
+            end
+        end
+
+        function limitsSettled(obj)
+            % A stored view that is restored sets the limits without a
+            % PostSet event. The axes report it here, some time later, as
+            % they report every change since they were last rendered. Only
+            % limits that are fixed and that nothing was drawn for yet are
+            % followed. What is drawn for them does not move fixed limits, so
+            % this ends.
+            if obj.Drawing || obj.Busy || ~isvalid(obj.Plane) ...
+                    || ~isfield(obj.Ui, "Axes") || ~isvalid(obj.Ui.Axes)
+                return
+            end
+            ax = obj.Ui.Axes;
+            if ax.XLimMode == "manual" && ax.YLimMode == "manual" ...
+                    && ~isequal([ax.XLim ax.YLim], obj.Shown)
+                obj.limitsChanged();
+            end
+        end
+
+        function modeChanged(obj)
+            % A view that is taken back can leave the limits to MATLAB,
+            % which computes them late and counts what is drawn for the
+            % view: a plot with lines at equilibria is drawn whole instead,
+            % also when only one of the two axes is taken back.
+            if ~isvalid(obj.Plane) || ~isvalid(obj.Plane.Model)
+                return
+            end
+            ax = obj.Ui.Axes;
+            if ~obj.Drawing && ~obj.Busy && obj.Lines ...
+                    && (ax.XLimMode == "auto" || ax.YLimMode == "auto")
+                obj.draw();
+            else
+                obj.retitle();
             end
         end
 
@@ -242,21 +286,77 @@ classdef TimeView < handle
                 return
             end
             v = cellfun(@(r) r.X(:, 1), runs, UniformOutput = false);
-            v = [vertcat(v{:}); p.lineEquilibria().'];
+            yr = obj.withMargin(vertcat(v{:}), p.lineEquilibria().');
+        end
+
+        function [xr, yr] = drawnRange(obj, runs, yr)
+            % The limits of the plot of a one-variable model without a slope
+            % field: those of the curves that are drawn and, when there is a
+            % run, of the equilibria. YR is given when a blow-up is cut, else
+            % []. MATLAB would compute them some time after the drawing.
+            h = findobj(obj.Ui.Axes, "-regexp", "Tag", "^(pc-time-(series|stop)|pc-fit-time-.*)$");
+            t = arrayfun(@(q) reshape(q.XData, [], 1), h, UniformOutput = false);
+            v = arrayfun(@(q) reshape(q.YData, [], 1), h, UniformOutput = false);
+            t = vertcat(t{:});
+            v = vertcat(v{:});
+            seen = isfinite(t) & isfinite(v);
+            if ~any(seen)
+                [xr, own] = obj.fieldRange(runs);
+            else
+                xr = [min(t(seen)) max(t(seen))];
+                if ~(xr(2) > xr(1))
+                    xr = xr(1) + [0 1];
+                end
+                at = zeros(0, 1);
+                if ~isempty(runs)
+                    at = obj.Plane.lineEquilibria().';
+                end
+                own = obj.withMargin(v(seen), at);
+            end
+            if isempty(yr)
+                yr = own;
+            end
+        end
+
+        function yr = withMargin(obj, v, at)
+            % The range of the numbers V and the equilibria AT with room
+            % above and below, or the x range of the window when there are
+            % none. The search finds a multiple root of f with an error that
+            % is about 1e-10 when f is written in factors, whatever the
+            % window: when V is one value, an equilibrium within 1e-8 of it
+            % (relative for large values) counts as the same.
             v = v(isfinite(v));
+            if ~isempty(v) && obj.oneValue([min(v) max(v)])
+                at = at(abs(at - v(1)) > 1e-8 * max(1, abs(v(1))));
+            end
+            v = [v; at];
             if isempty(v)
-                yr = p.Window(1:2);
+                yr = obj.Plane.Window(1:2);
                 return
             end
             yr = [min(v) max(v)];
-            margin = 0.08 * diff(yr);
-            if ~(margin > 1e-9 * max(1, max(abs(yr))))
-                margin = max(1, max(abs(yr))) / 2;
-            end
-            yr = yr + [-margin margin];
+            yr = yr + obj.margin(yr) * [-1 1];
         end
 
-        function [xr, yr] = holdFit(~, xr, yr, fit, name, alone)
+        function d = margin(obj, yr)
+            % The room above and below the values from YR(1) to YR(2).
+            d = 0.08 * diff(yr);
+            if obj.oneValue(yr)
+                d = max(1, max(abs(yr))) / 2;
+            end
+        end
+
+        function tf = oneValue(obj, yr)
+            % Whether the values from YR(1) to YR(2) differ by rounding only.
+            tf = ~(diff(yr) > 1e-12 * obj.sizeOf(yr));
+        end
+
+        function s = sizeOf(obj, v)
+            % The size of the numbers V and of the x range of the window.
+            s = max(abs([v obj.Plane.Window(1:2)]));
+        end
+
+        function [xr, yr] = holdFit(obj, xr, yr, fit, name, alone)
             % The limits XR and YR widened to the fitted curve and the data
             % of the variable NAME; those of the fit when it stands ALONE.
             t = [fit.T(:); fit.DataT(:)];
@@ -266,15 +366,12 @@ classdef TimeView < handle
                 xr = [min(t) max(t)];
                 yr = [min(v) max(v)];
             end
-            margin = 0.08 * (max([v; yr(:)]) - min([v; yr(:)]));
-            if ~(margin > 1e-9 * max(1, max(abs(v))))
-                margin = max(1, max(abs(v))) / 2;
-            end
+            room = obj.margin([min([v; yr(:)]) max([v; yr(:)])]);
             if alone || min(v) < yr(1)
-                yr(1) = min(v) - margin;
+                yr(1) = min(v) - room;
             end
             if alone || max(v) > yr(2)
-                yr(2) = max(v) + margin;
+                yr(2) = max(v) + room;
             end
             xr = [min([xr(1); t]) max([xr(2); t])];
         end
@@ -488,8 +585,10 @@ classdef TimeView < handle
             % A zoom or pan can take the marks out of view or bring them in.
             addlistener(ui.Axes, "XLim", "PostSet", @(~, ~) obj.limitsChanged());
             addlistener(ui.Axes, "YLim", "PostSet", @(~, ~) obj.limitsChanged());
-            addlistener(ui.Axes, "XLimMode", "PostSet", @(~, ~) obj.retitle());
-            addlistener(ui.Axes, "YLimMode", "PostSet", @(~, ~) obj.retitle());
+            addlistener(ui.Axes, "XLimMode", "PostSet", @(~, ~) obj.modeChanged());
+            addlistener(ui.Axes, "YLimMode", "PostSet", @(~, ~) obj.modeChanged());
+            ui.Axes.XAxis.LimitsChangedFcn = @(~, ~) obj.limitsSettled();
+            ui.Axes.YAxis.LimitsChangedFcn = @(~, ~) obj.limitsSettled();
         end
 
         function draw(obj)
@@ -717,13 +816,23 @@ classdef TimeView < handle
             if ~isempty(limits)
                 ax.YLim = limits;
             end
+            % What is drawn for one variable covers the view.
+            whole = isscalar(obj.Names) && ~m.IsDelay && any(at == 1);
+            if whole && isempty(xr)
+                [xr, yr] = obj.drawnRange(runs, limits);
+            end
             if ~isempty(xr)
-                % The segments reach to the edges and are not to widen them.
+                % The segments and the lines at equilibria reach to the edges
+                % and are not to widen them.
                 ax.XLim = xr;
                 ax.YLim = yr;
+                obj.Shown = [xr yr];
+            else
+                obj.Shown = nan(1, 4);
             end
             % After the limits are set: the lines are searched in them.
-            if ~held && any(at == 1)
+            obj.Lines = whole && ~held;
+            if obj.Lines
                 obj.drawEquilibria();
             end
             obj.Stopped = stopped;
