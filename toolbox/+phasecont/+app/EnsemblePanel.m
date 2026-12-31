@@ -451,9 +451,9 @@ classdef EnsemblePanel < handle
             p = repmat(plane.Params(:), 1, values);
             p(m.Parameters == par, :) = at;
             args = {"Precision", "double", "Backend", string(obj.Ui.Backend.Value)};
-            device = strtrim(string(obj.Ui.Device.Value));
-            if device ~= ""
-                args = [args, {"Device", str2double(device)}];
+            dev = obj.number(obj.Ui.Device.Value, "Device");
+            if ~isnan(dev)
+                args = [args, {"Device", dev}];
             end
             more = phasecont.app.RunPanel.parseMore(string(obj.Ui.More.Value));
             args = phasecont.app.RunPanel.mergePairs(args, more);
@@ -1046,11 +1046,7 @@ classdef EnsemblePanel < handle
                 v = NaN;
                 return
             end
-            % str2double reads "0,5" as 5.
-            if contains(text, ",")
-                error("phasecont:app:badOption", ...
-                    "%s takes a point for decimals, not a comma: ""%s"".", name, text);
-            end
+            phasecont.app.EnsemblePanel.refuseComma(text, name);
             v = str2double(text);
             if isnan(v)
                 error("phasecont:app:badOption", "%s is not a number: ""%s"".", name, text);
@@ -1336,6 +1332,7 @@ classdef EnsemblePanel < handle
 
         function v = orbitNumber(obj, box, name, low, high, whole)
             text = strtrim(string(obj.Ui.(box).Value));
+            phasecont.app.EnsemblePanel.refuseComma(text, name);
             v = str2double(text);
             if ~isreal(v) || ~isfinite(v) || v < low || v > high || (whole && v ~= floor(v))
                 if whole
@@ -1438,6 +1435,11 @@ classdef EnsemblePanel < handle
             % With one variable the second axis holds x' or x(n+1).
             if numel(obj.Model.Variables) > 1
                 out = out | D(2, :) < w(3) | D(2, :) > w(4);
+            end
+            if size(D, 1) > 2
+                z = pl.ZWindow;
+                have = have & isfinite(D(3, :));
+                out = out | D(3, :) < z(1) | D(3, :) > z(2);
             end
             out = out & have;
             if any(out)
@@ -1658,6 +1660,16 @@ classdef EnsemblePanel < handle
                 e = uieditfield(parent, "text", Value = value, Tag = tag, Tooltip = tip);
                 e.Layout.Row = row;
                 e.Layout.Column = col + 1;
+            end
+        end
+    end
+
+    methods (Static, Access = private)
+        function refuseComma(text, name)
+            % str2double reads "0,5" as 5.
+            if contains(text, ",")
+                error("phasecont:app:badOption", ...
+                    "%s takes a point for decimals, not a comma: ""%s"".", name, text);
             end
         end
     end

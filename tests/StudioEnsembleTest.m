@@ -253,5 +253,96 @@ classdef StudioEnsembleTest < matlab.unittest.TestCase
             testCase.verifyError(@() phasecont.internal.gateway("ens_poll", id), ...
                 "phasecont:engine:badHandle");
         end
+
+        function aDecimalCommaInAnOrbitDiagramBoxIsRefused(testCase)
+            % "2,5" is not 2.5 and must not be read as 25.
+            [st, e, ~] = testCase.makeStudio(testCase.Logistic);
+            testCase.addTeardown(@() delete(findobj(groot, "Tag", "pc-orbit-figure")));
+            tags = ["from" "to" "values" "skip" "keep"];
+            labels = ["From" "To" "Values" "Skip" "Keep"];
+            good = ["2.5" "3.5" "3" "10" "5"];
+            bad = ["2,5" "3,5" "2,0" "1,0" "1,0"];
+            b = findobj(st.Figure, "Tag", "pc-ens-orbit");
+            testCase.assertNumElements(b, 1);
+            for k = 1:numel(tags)
+                text = good;
+                text(k) = bad(k);
+                for j = 1:numel(tags)
+                    h = findobj(st.Figure, "Tag", "pc-ens-orbit-" + tags(j));
+                    h.Value = char(text(j));
+                end
+                b.ButtonPushedFcn(b, struct());
+                testCase.verifyFalse(e.Busy, "a run started with a comma in " + labels(k));
+                testCase.assertTrue(e.waitRun(120));
+                testCase.verifySubstring(st.Status, "not a comma", ...
+                    "no refusal of the comma in " + labels(k));
+                testCase.verifySubstring(st.Status, labels(k), ...
+                    "the refusal does not name " + labels(k));
+                testCase.verifyEmpty(findobj(groot, "Tag", "pc-orbit-figure"), ...
+                    "a diagram was drawn with a comma in " + labels(k));
+                delete(findobj(groot, "Tag", "pc-orbit-figure"));
+            end
+        end
+
+        function aDecimalCommaInTheDeviceBoxStopsTheOrbitDiagram(testCase)
+            [st, e, ~] = testCase.makeStudio(testCase.Logistic);
+            testCase.addTeardown(@() delete(findobj(groot, "Tag", "pc-orbit-figure")));
+            e.setBackend("cpu");
+            tags = ["orbit-from" "orbit-to" "orbit-values" "device"];
+            text = ["2.5" "3.5" "3" "0,0"];
+            for j = 1:numel(tags)
+                h = findobj(st.Figure, "Tag", "pc-ens-" + tags(j));
+                testCase.assertNumElements(h, 1);
+                h.Value = char(text(j));
+            end
+            b = findobj(st.Figure, "Tag", "pc-ens-orbit");
+            b.ButtonPushedFcn(b, struct());
+            testCase.verifyFalse(e.Busy, "a run started with a comma in the device box");
+            testCase.assertTrue(e.waitRun(120));
+            testCase.verifySubstring(st.Status, "not a comma", ...
+                "no refusal of the comma in the device box");
+        end
+
+        function endStatesOutsideTheZRangeOfA3DPlaneAreCounted(testCase)
+            src = "x'=-x" + newline + "y'=-y" + newline + "z'=z" + newline + ...
+                "init x=1,y=1,z=0" + newline + "@ xlo=-2, xhi=2, ylo=-2, yhi=2" + ...
+                newline + "done" + newline;
+            [st, e, ~] = testCase.makeStudio(src);
+            testCase.fillSink(e);
+            st.Plane.setZAxis("z");
+            st.Plane.setZWindow([-1 1]);
+            e.setGrid(3);
+            e.setT(5);
+            e.start();
+            testCase.assertTrue(e.waitRun(60));
+            testCase.assertEqual(e.Members, 27);
+            testCase.assertTrue(all(e.Result.Status == "ok"));
+            % x and y end near 0. z ends at its start times exp(5): above or
+            % below the range for the 18 starts with z of -1 or 1.
+            testCase.verifySubstring(st.Status, "18 of 27 end states lie outside the window.", ...
+                "end states outside the z range are not counted");
+        end
+
+        function basinsAdviseNoLongerTimeForStartsThatLeftInZ(testCase)
+            % The origin is stable; from z of -2 or 2 the state leaves in z
+            % alone, so no longer time brings it to an equilibrium.
+            src = "x'=-x" + newline + "y'=-y" + newline + "z'=-z*(1-z^2)/(1+z^2)" + ...
+                newline + "init x=1,y=1,z=0" + newline + ...
+                "@ xlo=-2, xhi=2, ylo=-2, yhi=2" + newline + "done" + newline;
+            [st, e, ~] = testCase.makeStudio(src);
+            testCase.fillSink(e);
+            st.Plane.setZAxis("z");
+            st.Plane.setZWindow([-2 2]);
+            e.setShow("Basins");
+            e.setGrid(2);
+            e.setT(8);
+            e.start();
+            testCase.assertTrue(e.waitRun(60));
+            testCase.assertTrue(all(e.Result.Status == "ok"));
+            testCase.assertGreaterThan(min(abs(e.Result.Final(3, :))), 2);
+            testCase.assertSubstring(st.Status, "0 of 8 starts ended within");
+            testCase.verifyFalse(contains(st.Status, "may help"), ...
+                "a longer time is advised for starts outside the z range: " + st.Status);
+        end
     end
 end
