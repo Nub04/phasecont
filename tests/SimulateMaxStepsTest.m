@@ -45,6 +45,21 @@ classdef SimulateMaxStepsTest < matlab.unittest.TestCase
             out = join(split(out), " ");   % the console wraps lines
             testCase.verifySubstring(out, "MaxSteps = 100000)");
         end
+
+        function aLimitBeyondTheCountOfTheEngineIsSaidToBeTooLarge(testCase)
+            m = testCase.rotation();
+            try
+                phasecont.simulate(m, [1 0], [0 1], MaxSteps = 1e20);
+            catch err
+                testCase.verifyEqual(string(err.identifier), "phasecont:model:badOption", ...
+                    "wrong error for MaxSteps = 1e20: " + string(err.message));
+                testCase.verifySubstring(string(err.message), ...
+                    "MaxSteps must be at most 1.8e19", ...
+                    "the text does not say that 1e20 is too large");
+                return
+            end
+            testCase.verifyFail("MaxSteps = 1e20 was accepted");
+        end
     end
 
     methods

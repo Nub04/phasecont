@@ -644,13 +644,13 @@ else
 end
 
 parts = strings(1, 0);
-parts(end+1) = numberOption("h0", options.H0, "H0");
-parts(end+1) = numberOption("hmin", options.Hmin, "Hmin");
-parts(end+1) = numberOption("hmax", options.Hmax, "Hmax");
-parts(end+1) = numberOption("max_steps", options.MaxSteps, "MaxSteps", true);
-parts(end+1) = numberOption("tol_x", options.TolX, "TolX");
-parts(end+1) = numberOption("tol_f", options.TolF, "TolF");
-parts(end+1) = numberOption("max_newton", options.MaxNewton, "MaxNewton", true);
+parts(end+1) = phasecont.internal.numberOption("h0", options.H0, "H0");
+parts(end+1) = phasecont.internal.numberOption("hmin", options.Hmin, "Hmin");
+parts(end+1) = phasecont.internal.numberOption("hmax", options.Hmax, "Hmax");
+parts(end+1) = phasecont.internal.numberOption("max_steps", options.MaxSteps, "MaxSteps", true);
+parts(end+1) = phasecont.internal.numberOption("tol_x", options.TolX, "TolX");
+parts(end+1) = phasecont.internal.numberOption("tol_f", options.TolF, "TolF");
+parts(end+1) = phasecont.internal.numberOption("max_newton", options.MaxNewton, "MaxNewton", true);
 if ~isempty(meshAdapt)
     parts(end+1) = """mesh_adapt"":" + num2json(double(meshAdapt));
 end
@@ -857,7 +857,7 @@ phasecont.internal.warnEnd({br}, false);
     function runError(err)
         % Rethrows an error of the run. An engine error after a detected
         % period says which period the start used.
-        if hasSwitch && contains(err.message, "not a BP")
+        if hasSwitch && ~isDelayCycle && contains(err.message, "not a BP")
             error(err.identifier, "%s\nSwitch = ""%s"" does not name a " + ...
                 "branch point (BP). Branch switching starts at a BP, " + ...
                 "for example Switch = ""BP1"".", err.message, sw);
@@ -1632,34 +1632,6 @@ if ~(isnumeric(value) && isreal(value) && isscalar(value) && isfinite(value) ...
     error("phasecont:model:badOption", "%s must be a positive integer.", name);
 end
 v = double(value);
-end
-
-function s = numberOption(key, value, name, isCount)
-% One "key":value entry, or "" when the option is not set.
-if nargin < 4
-    isCount = false;
-end
-s = "";
-if isempty(value)
-    return
-end
-if ~(isnumeric(value) && isreal(value) && isscalar(value) && isfinite(value) ...
-        && value > 0)
-    error("phasecont:model:badOption", ...
-        "%s must be a positive finite number.", name);
-end
-if isCount && value ~= round(value)
-    hint = "";
-    if name == "MaxSteps"
-        hint = " MaxSteps is the number of steps; Hmax is the longest step.";
-    end
-    error("phasecont:model:badOption", "%s must be an integer.%s", name, hint);
-end
-% The engine counts in 64 bits.
-if isCount && value >= 2^64
-    error("phasecont:model:badOption", "%s must be at most 1.8e19.", name);
-end
-s = """" + key + """:" + phasecont.internal.num2json(double(value));
 end
 
 function s = lyapunovNotice()

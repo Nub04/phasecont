@@ -1508,5 +1508,28 @@ classdef DelayBranchTest < matlab.unittest.TestCase
                     Omega = 1.57, Bounds = [-1 1], SwitchDirection = 1), ...
                 id, "SwitchDirection");
         end
+
+        function aSwitchAtALabelThatIsNoBpcGetsNoAdviceAboutBp(testCase)
+            % The cycle run of the LPC model with a switch at its fold of
+            % cycles. A delay cycle branch has no BP to switch at.
+            m = testCase.model(testCase.LpcModel);
+            try
+                phasecont.continuation(m, 0, Type = "LC", Free = "a", ...
+                    Params = struct(a = 1, tau = pi/2), Omega = 1, NTST = 20, ...
+                    NCOL = 4, Eps = 0.05, Floquet = struct(NHist = 12, Count = 4), ...
+                    MaxNewton = 30, Hmax = 0.1, MaxSteps = 500, Direction = -1, ...
+                    Bounds = [-0.5 1.1], Detect = "BPC", Switch = "LPC1", ...
+                    SwitchDirection = 1);
+            catch err
+                said = string(err.message);
+                testCase.assertSubstring(said, "not a BPC");
+                testCase.verifyFalse(contains(said, "branch point (BP)"), ...
+                    "the error says that switching starts at a BP: " + said);
+                testCase.verifyFalse(contains(said, "Switch = ""BP1"""), ...
+                    "the error advises Switch = ""BP1"": " + said);
+                return
+            end
+            testCase.verifyFail("the switch at LPC1 raised no error");
+        end
     end
 end

@@ -246,9 +246,9 @@ function problem = ivpProblem(tspan, options, said, aux, thin, forced)
 % can take it out again by an exact match (thinKey, thinRuleKey).
 import phasecont.internal.num2json
 parts = strings(1, 0);
-parts(end+1) = numberOption("rtol", options.RelTol, said(1), false);
-parts(end+1) = numberOption("atol", options.AbsTol, said(2), false);
-parts(end+1) = numberOption("max_steps", options.MaxSteps, "MaxSteps", true);
+parts(end+1) = phasecont.internal.numberOption("rtol", options.RelTol, said(1), false);
+parts(end+1) = phasecont.internal.numberOption("atol", options.AbsTol, said(2), false);
+parts(end+1) = phasecont.internal.numberOption("max_steps", options.MaxSteps, "MaxSteps", true);
 if isempty(options.Hmax)
     % The solver steps over a pulse that lies between two of its stages.
     h = abs(tspan(2) - tspan(1)) / 2000;
@@ -396,21 +396,4 @@ else
         "X0 must be a phasecont.Point or a real state vector, one number per variable in the order %s.", ...
         strjoin(m.Variables, ", "));
 end
-end
-
-function s = numberOption(key, value, name, isCount)
-% One "key":value entry, or "" when the option is not set.
-s = "";
-if isempty(value)
-    return
-end
-if ~(isnumeric(value) && isreal(value) && isscalar(value) && isfinite(value) ...
-        && value > 0)
-    error("phasecont:model:badOption", ...
-        "%s must be a positive finite number.", name);
-end
-if isCount && value ~= round(value)
-    error("phasecont:model:badOption", "%s must be an integer.", name);
-end
-s = """" + key + """:" + phasecont.internal.num2json(double(value));
 end
