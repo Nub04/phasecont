@@ -219,8 +219,9 @@ fn formal_reserved_reason(key: &str) -> Option<&'static str> {
     }
 }
 
-/// `K` for `arg1` to `arg9`.
-pub(crate) fn arg_number(key: &str) -> Option<usize> {
+/// `K` for `arg1` to `arg9`, the names that read argument `K` of a function by position.
+/// The number is one digit, so `arg01` and `arg10` are ordinary names.
+pub fn arg_number(key: &str) -> Option<usize> {
     let rest = key.strip_prefix("arg")?;
     let b = rest.as_bytes();
     (b.len() == 1 && (b'1'..=b'9').contains(&b[0])).then(|| usize::from(b[0] - b'0'))

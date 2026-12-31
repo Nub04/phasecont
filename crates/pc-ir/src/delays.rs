@@ -13,6 +13,7 @@
 
 use crate::error::{IrError, IrErrorKind};
 use crate::lower::formulas;
+use pc_ode::check::arg_number;
 use pc_ode::{Expr, Span, Stmt, StmtKind};
 use std::collections::HashMap;
 
@@ -69,11 +70,7 @@ pub(crate) trait Names {
 /// True when `key` names a formal argument of the enclosing function, by its own name or
 /// as `arg1`..`arg9`. Such a name hides the global state or parameter of the same key.
 fn hides(formals: &[String], key: &str) -> bool {
-    formals.iter().any(|p| p == key)
-        || key
-            .strip_prefix("arg")
-            .and_then(|k| k.parse::<usize>().ok())
-            .is_some_and(|k| (1..=9).contains(&k) && k <= formals.len())
+    formals.iter().any(|p| p == key) || arg_number(key).is_some_and(|k| k <= formals.len())
 }
 
 const FORM: &str = "delay needs the name of a state and a delay time that is a parameter, a number \

@@ -16,6 +16,7 @@ use crate::entry::{EntryKind, Slot};
 use crate::lower::IrModel;
 use crate::machine::{EvalError, MAX_ACTIVE_CALLS, poll_calls};
 use crate::math;
+use pc_ode::check::arg_number;
 use pc_ode::{BinaryOp, Expr, Model, ModelInfo, Stmt, StmtKind, UnaryOp, Value};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -1130,8 +1131,7 @@ impl Interp {
         if let Some(pos) = formals.iter().position(|p| p == key) {
             return Node::Formal(pos as u32);
         }
-        if let Some(k) = key.strip_prefix("arg")
-            && let Ok(k @ 1..=9) = k.parse::<usize>()
+        if let Some(k) = arg_number(key)
             && k <= formals.len()
         {
             return Node::Formal(k as u32 - 1);

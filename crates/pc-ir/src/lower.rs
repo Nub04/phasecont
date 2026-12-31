@@ -14,6 +14,7 @@ use crate::delays::{self, DelaySlot, Names, SlotKey};
 use crate::error::{IrError, IrErrorKind};
 use crate::eval::{eval, eval_op, live_set};
 use pc_ode::builtins::{Status, builtin};
+use pc_ode::check::arg_number;
 use pc_ode::parser::expr::clip;
 use pc_ode::{
     BinaryOp, DUMMY_SPAN, Entry, Expr, Ident, Model, ModelInfo, ModelKind, Span, Stmt, StmtKind,
@@ -496,8 +497,7 @@ impl<'e, 'a> Lw<'e, 'a> {
             {
                 return n;
             }
-            if let Some(k) = key.strip_prefix("arg")
-                && let Ok(k @ 1..=9) = k.parse::<usize>()
+            if let Some(k) = arg_number(key)
                 && let Some(&n) = fr.args.get(k - 1)
             {
                 return n;

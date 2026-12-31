@@ -29,9 +29,9 @@ pub fn is_reserved(key: &str) -> bool {
         || STATEMENT_WORDS.contains(&key)
 }
 
-/// True for `arg1` to `arg9`, and for the spellings with leading zeros (`arg01`). The `.ode`
-/// checker takes only `arg1` to `arg9` as positional, but the lowering reads any name that is
-/// `arg` and a number from 1 to 9 as that position, so the importer renames all of them.
+/// True for `arg1` to `arg9`, and for the spellings with leading zeros (`arg01`). `.ode` reads
+/// only `arg1` to `arg9` by position (`pc_ode::check::arg_number`); the importer renames the
+/// other spellings too, so an emitted file holds no name that looks like a position.
 fn is_arg(key: &str) -> bool {
     key.strip_prefix("arg").is_some_and(|r| {
         let digits = r.trim_start_matches('0');
