@@ -360,7 +360,7 @@ if isa(start, "phasecont.Point")
     if ~isscalar(start)
         error("phasecont:model:badStart", "X0 must be one Point.");
     end
-    if ~isempty(start.Model) && start.Model ~= m
+    if phasecont.internal.otherModelObject(start.Model, m)
         error("phasecont:model:badStart", ...
             "The start point belongs to a different model.");
     end

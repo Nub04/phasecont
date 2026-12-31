@@ -15,8 +15,9 @@ function [devices, backends] = gpuDevices()
 %
 %   [DEVICES, BACKENDS] = phasecont.gpuDevices() also returns one row per
 %   backend with its State: "available", "not_built" (this build does not
-%   contain it) or "unavailable" (Why says what is missing, for example a
-%   driver or NVRTC). A backend with no devices is not an error.
+%   contain it) or "unavailable" (Why says what stops it, for example a
+%   missing driver or NVRTC, or a CUDA driver too old for the NVRTC in
+%   use). A backend with no devices is not an error.
 %
 %   The first call loads the GPU libraries, which can take a moment. A
 %   missing library only changes the State of its backend. The answer of that

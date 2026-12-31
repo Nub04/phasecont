@@ -2,9 +2,9 @@
 //!
 //! Nothing here links a GPU library. cudarc opens the driver (`nvcuda.dll`, `libcuda.so`)
 //! and NVRTC when the first call needs them, and it panics when one is missing. So the
-//! backend probes for both libraries first and reports a missing one as
-//! [`BackendState::Unavailable`], and every call into cudarc runs inside [`guard`], which
-//! turns a panic into an error (rule 7).
+//! backend probes for both libraries first. It reports a missing one, and a driver too old
+//! for the NVRTC in use (no [`Route`]), as [`BackendState::Unavailable`], and every call into
+//! cudarc runs inside [`guard`], which turns a panic into an error (rule 7).
 //!
 //! NVRTC is found in this order: whatever the process already resolves by its bare name
 //! (inside MATLAB that is MATLAB's own copy), then a CUDA toolkit named by `CUDA_PATH` or
@@ -573,51 +573,68 @@ fn probe_now() -> Probe {
         Ok(d) => d,
         Err(why) => return Probe::unavailable(why),
     };
-    let (major, minor) = match nvrtc_version() {
+    let nvrtc = match nvrtc_version() {
         Ok(v) => v,
         Err(why) => return Probe::unavailable(why),
     };
+    probe_of(driver, nvrtc, || {
+        list_cuda_devices(&version_text(driver, nvrtc))
+    })
+}
+
+/// The answer for a driver and an NVRTC release that both load. A pair with no route gives
+/// an unavailable backend without a call to `list`, which gives the devices, or why the
+/// driver gives none.
+fn probe_of(
+    driver: i32,
+    nvrtc: (i32, i32),
+    list: impl FnOnce() -> Result<Vec<DeviceInfo>, String>,
+) -> Probe {
+    if let Err(why) = route_for(driver, nvrtc) {
+        return Probe::unavailable(why);
+    }
+    match list() {
+        Err(why) => Probe::unavailable(why),
+        Ok(devices) if devices.is_empty() => Probe::unavailable("the CUDA driver lists no device"),
+        Ok(devices) => Probe {
+            state: BackendState::Available,
+            devices,
+            driver,
+            nvrtc,
+        },
+    }
+}
+
+/// Initializes the driver and reads its devices. `versions` is the driver string of each.
+fn list_cuda_devices(versions: &str) -> Result<Vec<DeviceInfo>, String> {
     // cuInit loads the driver's own helper libraries, so it runs inside a window too.
     let _window = NoCwdSearch::new();
-    if let Err(e) = result::init() {
-        return Probe::unavailable(drv_text("cuInit", &e));
-    }
-    let count = match result::device::get_count() {
-        Ok(c) => c.max(0),
-        Err(e) => return Probe::unavailable(drv_text("cuDeviceGetCount", &e)),
-    };
-    let text = version_text(driver, (major, minor));
+    result::init().map_err(|e| drv_text("cuInit", &e))?;
+    let count = result::device::get_count()
+        .map_err(|e| drv_text("cuDeviceGetCount", &e))?
+        .max(0);
     let mut devices = Vec::new();
     for index in 0..count {
-        let listed = result::device::get(index).and_then(|dev| {
-            let name = result::device::get_name(dev)?;
-            // SAFETY: `dev` came from `get` just now.
-            let memory = unsafe { result::device::total_mem(dev) }?;
-            Ok((name, memory))
+        let (name, memory) = result::device::get(index)
+            .and_then(|dev| {
+                let name = result::device::get_name(dev)?;
+                // SAFETY: `dev` came from `get` just now.
+                let memory = unsafe { result::device::total_mem(dev) }?;
+                Ok((name, memory))
+            })
+            .map_err(|e| drv_text("device query", &e))?;
+        devices.push(DeviceInfo {
+            backend: Backend::Cuda,
+            index: index as usize,
+            name,
+            driver: versions.to_owned(),
+            fp32: true,
+            // Every device NVRTC 13 compiles for runs double precision.
+            fp64: true,
+            memory_bytes: Some(memory as u64),
         });
-        match listed {
-            Ok((name, memory)) => devices.push(DeviceInfo {
-                backend: Backend::Cuda,
-                index: index as usize,
-                name,
-                driver: text.clone(),
-                fp32: true,
-                // Every device NVRTC 13 compiles for runs double precision.
-                fp64: true,
-                memory_bytes: Some(memory as u64),
-            }),
-            Err(e) => return Probe::unavailable(drv_text("device query", &e)),
-        }
     }
-    if devices.is_empty() {
-        return Probe::unavailable("the CUDA driver lists no device");
-    }
-    Probe {
-        state: BackendState::Available,
-        devices,
-        driver,
-        nvrtc: (major, minor),
-    }
+    Ok(devices)
 }
 
 /// Whether the CUDA backend can run in this process.
@@ -651,6 +668,16 @@ pub fn select(driver: i32, nvrtc_major: i32, nvrtc_minor: i32) -> Option<Route> 
     } else {
         None
     }
+}
+
+/// [`select`] with the reason when there is no route.
+fn route_for(driver: i32, nvrtc: (i32, i32)) -> Result<Route, String> {
+    select(driver, nvrtc.0, nvrtc.1).ok_or_else(|| {
+        format!(
+            "{} is too old: NVRTC output needs a driver of release 13.0 or newer",
+            version_text(driver, nvrtc)
+        )
+    })
 }
 
 fn compile_error(e: CompileError) -> String {
@@ -730,12 +757,7 @@ unsafe fn cubin_from(prog: nsys::nvrtcProgram, arch: &str, math: Math) -> Result
 
 /// The kernel image for a device of compute capability `cc`, in the math tier `math`.
 fn compile_image(src: &str, p: &Probe, cc: (i32, i32), math: Math) -> Result<Ptx, EnsembleError> {
-    let Some(route) = select(p.driver, p.nvrtc.0, p.nvrtc.1) else {
-        return Err(EnsembleError::GpuUnavailable(format!(
-            "{} is too old: NVRTC output needs a driver of release 13.0 or newer",
-            version_text(p.driver, p.nvrtc)
-        )));
-    };
+    let route = route_for(p.driver, p.nvrtc).map_err(EnsembleError::GpuUnavailable)?;
     let compiled = match route {
         Route::Ptx => {
             let opts = CompileOptions {
@@ -1879,6 +1901,51 @@ mod tests {
         assert_eq!(select(13000, 13, 1), Some(Route::Cubin));
         assert_eq!(select(12080, 13, 4), None);
         assert_eq!(select(13010, 13, 1), Some(Route::Ptx));
+    }
+
+    /// A driver with no route must not be listed, so that `auto` goes on to the next backend
+    /// and a named CUDA run gets the reason.
+    #[test]
+    fn a_driver_too_old_for_nvrtc_makes_the_backend_unavailable() {
+        let device = DeviceInfo {
+            backend: Backend::Cuda,
+            index: 0,
+            name: "fake".into(),
+            driver: String::new(),
+            fp32: true,
+            fp64: true,
+            memory_bytes: None,
+        };
+        let listed = std::cell::Cell::new(false);
+        let probe = |driver, nvrtc| {
+            listed.set(false);
+            probe_of(driver, nvrtc, || {
+                listed.set(true);
+                Ok(vec![device.clone()])
+            })
+        };
+        for (driver, nvrtc, versions) in [
+            (12080, (13, 4), "CUDA driver 12.8, NVRTC 13.4"),
+            (12090, (13, 0), "CUDA driver 12.9, NVRTC 13.0"),
+        ] {
+            let p = probe(driver, nvrtc);
+            assert_eq!(
+                p.state,
+                BackendState::Unavailable(format!(
+                    "{versions} is too old: NVRTC output needs a driver of release 13.0 or newer"
+                ))
+            );
+            assert!(p.devices.is_empty());
+            assert!(!listed.get(), "a driver with no route is not initialized");
+        }
+        // Older 13.x (cubin), equal to NVRTC and newer than NVRTC (PTX).
+        for driver in [13000, 13040, 13050] {
+            let p = probe(driver, (13, 4));
+            assert_eq!(p.state, BackendState::Available, "driver {driver}");
+            assert_eq!(p.devices, std::slice::from_ref(&device));
+            assert_eq!((p.driver, p.nvrtc), (driver, (13, 4)));
+            assert!(listed.get());
+        }
     }
 
     #[test]

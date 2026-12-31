@@ -264,7 +264,8 @@ function br = continuation(m, start, extra, options)
 %                model); see above
 %     Omega      frequency of the Hopf point a delay "H" curve or "LC" run
 %                starts from, a finite real scalar above 0, and above 1e-8 times the
-%                size of the matrices of the linearization (required for a
+%                size of the matrices of the linearization, or of those of one
+%                group of coupled equations (required for a
 %                state vector start, an error with a Point); Type "H" or "LC"
 %                of a delay model only
 %     Eps        amplitude of the first orbit of a delay "LC" run, a finite
@@ -1168,7 +1169,7 @@ if isa(start, "phasecont.Point")
     if ~isscalar(start)
         startCountError(start);
     end
-    if otherModelObject(start.Model, m)
+    if phasecont.internal.otherModelObject(start.Model, m)
         otherModel("point", otherPoint());
     end
     u0 = start.U;
@@ -1253,14 +1254,6 @@ phasecont.internal.displayError("phasecont:model:badStart", ...
     "whole orbit, not a state. %s", withArticle(label), advice);
 end
 
-function tf = otherModelObject(a, m)
-% True when A, the model of a start point or branch, does not go with M: a
-% deleted model, another model text or other parameter names. A model built
-% or loaded again from the same text goes with M.
-tf = ~isempty(a) && a ~= m && ~(isvalid(a) && a.SourceSha256 == m.SourceSha256 ...
-    && isequal(a.Parameters, m.Parameters));
-end
-
 function otherModel(what, advice)
 % The error of a start WHAT that belongs to another model, with what to
 % pass instead.
@@ -1328,7 +1321,7 @@ if isa(start, "phasecont.Point") && isscalar(start) && isstruct(start.Data) ...
             "An LC run starts from a Hopf point or a PD point, not from ""%s"".", ...
             start.Label);
     end
-    if otherModelObject(start.Model, m)
+    if phasecont.internal.otherModelObject(start.Model, m)
         otherModel("point", otherPoint());
     end
     if numel(start.P) ~= numel(m.Parameters)
@@ -1362,7 +1355,7 @@ if ~(isa(start, "phasecont.Point") && isscalar(start) && isstruct(start.Data) ..
         "%s curve starts from %s point of an LC branch%s.", ...
         capitalized(withArticle(type)), withArticle(type), given);
 end
-if otherModelObject(start.Model, m)
+if phasecont.internal.otherModelObject(start.Model, m)
     otherModel("point", otherPoint());
 end
 if numel(start.P) ~= numel(m.Parameters)
@@ -1384,7 +1377,7 @@ if isa(start, "phasecont.Branch")
         error("phasecont:model:badStart", ...
             "A HOM curve starts from one LC Branch or from a struct with fields t, x and p.");
     end
-    if otherModelObject(start.Model, m)
+    if phasecont.internal.otherModelObject(start.Model, m)
         otherModel("branch", "br.Model of the branch as the model.");
     end
     i = options.Index;

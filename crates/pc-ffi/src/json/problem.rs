@@ -1331,10 +1331,10 @@ fn u0_values(v: &Value) -> Result<Vec<f64>, String> {
 }
 
 /// Refuses the keys of the runs that follow a branch, which an IVP run and an ITER run do not
-/// take.
-fn refuse_run_keys(top: &Map<String, Value>) -> Result<(), String> {
+/// take. `run` is "IVP" or "ITER", the run that the refusal of `free` names.
+fn refuse_run_keys(top: &Map<String, Value>, run: &str) -> Result<(), String> {
     if top.contains_key("free") {
-        return Err("free: an IVP run has no free parameter".into());
+        return Err(format!("free: an {run} run has no free parameter"));
     }
     if let Some(key) = CYCLE_KEYS.iter().find(|k| top.contains_key(**k)) {
         return Err(format!(
@@ -1382,7 +1382,7 @@ fn parse_ivp(top: &Map<String, Value>, ir: &IrModel, mode: Mode) -> Result<Probl
     if top.contains_key("iterate") {
         return Err("iterate: only a map takes this key".into());
     }
-    refuse_run_keys(top)?;
+    refuse_run_keys(top, "IVP")?;
     let tspan = match top.get("tspan") {
         None => return Err("tspan: missing".into()),
         Some(Value::Array(a)) if a.len() == 2 => {
@@ -1521,7 +1521,7 @@ fn parse_iter(top: &Map<String, Value>, ir: &IrModel, mode: Mode) -> Result<Prob
     if top.contains_key("thin_rule") {
         return Err(THIN_RULE_REFUSAL.into());
     }
-    refuse_run_keys(top)?;
+    refuse_run_keys(top, "ITER")?;
     if top.contains_key("options") {
         return Err(
             "options: not allowed for type ITER; a map has no tolerances or step limits".into(),
@@ -2911,7 +2911,7 @@ mod tests {
             ),
             (
                 put("free", json!("r")),
-                "free: an IVP run has no free parameter".into(),
+                "free: an ITER run has no free parameter".into(),
             ),
             (
                 put("ntst", json!(4)),

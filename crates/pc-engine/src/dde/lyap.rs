@@ -24,11 +24,12 @@
 //! complex arguments is a sum of `2^r` real evaluations.
 
 use super::balance::{BADLY_SCALED, balanced, scaled_copy};
+use super::branch::{a_group_carries, is_the_pair};
 use super::eq::{check_params, check_state, linearize, residual};
 #[cfg(test)]
 use super::eq::{full_params, time_of};
 use super::lyap2::Ctx;
-use super::roots::LinearDde;
+use super::roots::{LinearDde, root_from};
 use crate::error::{EngineError, keep_call_limit};
 use crate::model::DdeModel;
 use crate::normal::zero_to_rounding;
@@ -366,14 +367,21 @@ pub(super) fn check_omega_finite(omega: f64, name: &str) -> Result<(), EngineErr
     }
 }
 
-/// `omega` must be above `OMEGA_MIN` times the size of the linearization.
+/// `omega` must be above `OMEGA_MIN` times the size of the linearization, or be carried by one
+/// group of coupled equations as the branch judges it (SPEC section 8e): above the floor of that
+/// group, with a root of the group alone at `i omega`.
 pub(super) fn check_omega_floor(
     lin: &LinearDde,
     omega: f64,
     name: &str,
 ) -> Result<(), EngineError> {
     let size = matrix_size(lin);
-    if omega > OMEGA_MIN * size {
+    let of_a_group = || {
+        a_group_carries(lin, omega, OMEGA_MIN, |own, _, floor| {
+            Ok(root_from(own, omega).is_some_and(|mu| is_the_pair(mu, 0.0, omega, floor)))
+        })
+    };
+    if omega > OMEGA_MIN * size || of_a_group()? {
         Ok(())
     } else {
         Err(EngineError::BadProblem(format!(

@@ -116,8 +116,13 @@ impl ModelEval for Collapsed<'_> {
         self.m.n_user_params
     }
 
+    /// A delayed value moves along every run, as the state it is read from does, so its hidden
+    /// slot counts with the parameters `free`.
     fn jumps(&self, free: &[usize]) -> u8 {
-        self.m.eval.jumps(free)
+        let n_user = self.m.n_user_params;
+        let slots = n_user..n_user + self.m.delays.len();
+        let moving: Vec<usize> = free.iter().copied().chain(slots).collect();
+        self.m.eval.jumps(&moving)
     }
 
     fn eval(
