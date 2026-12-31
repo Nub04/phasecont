@@ -26,12 +26,10 @@ Waits for the owner:
 - Should `session.replay` in MATLAB report a session with no runs as not passing, as `pc-cli` does?
 - Release: sign the Windows files, the licence texts in `NOTICE` (also for libgcc and libunwind), and whether the `windows-gnu` job and a CI run that has not finished block a tag.
 
-Tests (2026-12-29):
+Tests (2026-12-31):
 
-- Rust on ebb0efa9: 4671 passed, 0 failed, 34 ignored. `cargo fmt --check`, clippy with `-D warnings` and `cargo deny check` are clean.
-- MATLAB R2026b on Windows, all 242 suites of `tests/` in 40 runs on cc85af2e: 3781 total, 3754 passed, 0 failed, 27 filtered. The filtered tests need Metal (5), a Unix system or another setup (10) or an AUTO reference file that is not on this machine (3), or are figure rows that would open a visible window (9). The CUDA and OpenCL tests ran on an RTX 5060.
-- After cc85af2e came one engine repair (cc27d865) and changes of documents. The 45 suites that cover them or name a changed document, or that had run on the older engine build, ran again: 945 total, 929 passed, 15 filtered and 1 failed. The failure was a bold word in `docs/xppaut.md`, and `EaseXppautDocTest` passes on f2fb6dca.
-- After the first CI runs on the hosted machines came repairs of the engine (memory questions on processors without AVX2, LPC points on short branches of delay cycles) and of tests that depended on the speed or the screen of the machine. The 98 suites that cover them ran again with the engine of 73bad28d or later, on commits up to b02f4ce4, and no test failed. The delay branch suite ran on the engine of ebb0efa9.
+- Rust on 3769435c: 4718 passed, 0 failed, 34 ignored. `cargo fmt --check`, clippy with `-D warnings` and `cargo deny check` are clean.
+- MATLAB R2026b on Windows with the engine of 3769435c, all 245 suites of `tests/` in 47 runs: 3832 total, 3804 passed, 0 failed, 28 filtered. The filtered tests need Metal (5), a Unix system or another setup (11) or an AUTO reference file that is not on this machine (3), or are figure rows that would open a visible window (9). The CUDA and OpenCL tests ran on an RTX 5060.
 - On hosted machines with R2026b the CI job of `TestTaskEngineTest` failed although its tests passed: the small builds of that test removed the folder in which the MATLAB build action keeps its summary. The test now gives them a folder of their own.
 - A CI run on macOS found that a step of the run timer can come between any two lines of other code and end the run there. The Run and Ensemble tabs and the save of a session now keep the timer out while they read a run, and `StudioTimerStepTest` makes such steps at chosen lines.
 - VS Code extension: 48 of 48.
