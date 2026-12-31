@@ -1494,6 +1494,10 @@ classdef PhasePlane < handle
             old = app.Model;
             ownedOld = app.OwnsModel;
             app.releaseHeld();
+            % The z range of the first 3D view and the pending opening run
+            % are those of the last model, as in takeValues.
+            app.First3D = struct("Index", 0, "Range", [0 0]);
+            app.Marks = uint8(0);
             app.Model = S.Model;
             app.OwnsModel = true;
             app.Items = S.Items;
@@ -7854,7 +7858,8 @@ classdef PhasePlane < handle
             s.Options = m.Options;
             for name = ["Params" "Slice" "T" "Direction" "ClickMode" "XIndex" "YIndex" ...
                     "ZIndex" "Window" "ZWindow" "Coordinates" "Convention" "Grid" "RerunHook" "MaxSteps" ...
-                    "Last3D"]
+                    "Last3D" "AngleNames" "AngleCodes" "AngleWindows" "SectionKind" ...
+                    "SectionVariable" "SectionText" "SectionValue" "SectionWays"]
                 s.(name) = app.(name);
             end
             % A toggle that this model could not have is on for the next,
@@ -7996,6 +8001,12 @@ classdef PhasePlane < handle
             app.Coordinates = s.Coordinates;
             app.Convention = s.Convention;
             app.Grid = s.Grid;
+            % The angles and the section name their variables, and the edited
+            % model has the same ones (sameKind).
+            for name = ["AngleNames" "AngleCodes" "AngleWindows" "SectionKind" ...
+                    "SectionVariable" "SectionText" "SectionValue" "SectionWays"]
+                app.(name) = s.(name);
+            end
             sameAxes = same(["xp" "yp"]);
             if sameAxes
                 app.XIndex = to(s.XIndex);
@@ -8010,7 +8021,10 @@ classdef PhasePlane < handle
             if sameAxes && same(["xlo" "xhi" "ylo" "yhi"])
                 app.Window = s.Window;
             else
-                app.Window = app.defaultWindow(app.XIndex, app.YIndex);
+                w = app.defaultWindow(app.XIndex, app.YIndex);
+                % Switched off, an angle gives the window of this model back.
+                app.AngleWindows = repmat(w, numel(app.AngleNames), 1);
+                app.Window = app.turnWindow(w);
             end
             if app.ZIndex > 0
                 if s.ZIndex > 0 && app.ZIndex == to(s.ZIndex)
@@ -8037,6 +8051,11 @@ classdef PhasePlane < handle
             app.dropWrongGrid();
             app.RerunHook = s.RerunHook;
             app.Opened.Portrait = s.Portrait;
+            % What these equations no longer allow goes, before anything is
+            % drawn, and the status says so at the end. A sentence that waits
+            % from before is on the angles of the plane before S.
+            app.AngleNote = "";
+            lost = strip(strjoin([app.dropLostAngles(), app.dropLostSection()], " "));
             app.refreshControls();
             % The panels of the new model opened with the T of the model.
             app.tellPanels("values");
@@ -8111,7 +8130,8 @@ classdef PhasePlane < handle
             unrun = s.Portrait && isempty(s.Items) && (m.IsDelay || bitand(app.Marks, ...
                 bitor(app.PendingBit, app.DroppedBit)) == app.PendingBit);
             untouched = sameAxes && s.ZIndex == 0 && isequal(s.Window, s.Opened) ...
-                && isequal([s.XIndex s.YIndex], s.OpenedPair) && s.Coordinates == s.OpenedCoordinates;
+                && isequal([s.XIndex s.YIndex], s.OpenedPair) ...
+                && s.Coordinates == s.OpenedCoordinates && isempty(s.AngleNames);
             ran = false;
             if bitand(app.Marks, app.PendingBit) ~= 0 ...
                     && (isempty(app.Items) || bitand(app.Marks, app.DroppedBit) ~= 0)
@@ -8142,6 +8162,64 @@ classdef PhasePlane < handle
                     app.Opened.Window = s.Opened;
                 end
                 app.sayOutside();
+            end
+            if lost ~= ""
+                app.setStatus(app.Status + " " + lost);
+            end
+        end
+
+        function said = dropLostAngles(app)
+            % Drop the angles that the equations of an edit do not allow, on
+            % an axis or not: every angle of a delay model, one whose variable
+            % is gone, and one whose right-hand side is not periodic. An axis
+            % gets back the range it had without the angle. SAID is the
+            % sentences on them, or "".
+            said = strings(1, 0);
+            idx = [app.XIndex app.YIndex];
+            if app.oneAxis()
+                idx = app.XIndex;
+            end
+            for name = app.AngleNames
+                i = find(app.Model.Variables == name, 1);
+                if isempty(i)
+                    why = "the model has no variable of that name.";
+                elseif app.Model.IsDelay
+                    why = "a delay model takes no angle here.";
+                elseif app.turnsBack(i)
+                    continue
+                else
+                    why = "the right-hand side now changes when " + name + " grows by 2 pi.";
+                end
+                at = find(app.AngleNames == name, 1);
+                k = find(idx == i, 1);
+                % In other coordinates the window is not in the units of the
+                % variable, and the angle was not in it.
+                if ~isempty(k) && app.Coordinates == "euclidean"
+                    app.giveRangeBack(at, k);
+                end
+                app.dropAngle(at);
+                said(end+1) = name + " is no longer wrapped: " + why; %#ok<AGROW>
+            end
+            said = strjoin(said, " ");
+        end
+
+        function said = dropLostSection(app)
+            % Switch off a section that the model of an edit cannot take.
+            % SAID is the sentence on it, or "".
+            said = "";
+            if app.SectionKind == 0
+                return
+            end
+            why = app.noSectionReason();
+            if why == "" && app.SectionKind == 2 && app.Model.Autonomous
+                why = "The model no longer uses t, so there is no period to cut at.";
+            elseif why == "" && app.SectionKind == 1 ...
+                    && ~any(app.Model.Variables == app.SectionVariable)
+                why = "The model has no variable " + app.SectionVariable + ".";
+            end
+            if why ~= ""
+                app.dropSection();
+                said = "The section is off. " + why;
             end
         end
 
@@ -8409,6 +8487,16 @@ classdef PhasePlane < handle
             app.setStatus(app.Status + text);
         end
 
+        function giveRangeBack(app, at, axis)
+            % The x (AXIS 1) or y axis shows the range it had before angle AT.
+            part = 2 * axis - [1 0];
+            if app.View == "line"
+                % The y range of the phase line is that of its x range.
+                part = 1:4;
+            end
+            app.Window(part) = app.AngleWindows(at, part);
+        end
+
         function dropAngle(app, at)
             app.AngleNames(at) = [];
             app.AngleCodes(at) = [];
@@ -8501,8 +8589,7 @@ classdef PhasePlane < handle
                 end
                 name = app.Model.Variables(i);
                 at = find(app.AngleNames == name, 1);
-                part = 2 * find(idx == i) - [1 0];
-                app.Window(part) = app.AngleWindows(at, part);
+                app.giveRangeBack(at, find(idx == i));
                 app.dropAngle(at);
                 app.AngleNote = name + " is no longer wrapped: the right-hand side now changes when " ...
                     + name + " grows by 2 pi.";
@@ -9685,7 +9772,6 @@ classdef PhasePlane < handle
                 return
             end
             at = find(app.AngleNames == name, 1);
-            old = app.Window;
             app.releaseHeld();
             if code > 0
                 if isempty(at)
@@ -9700,14 +9786,8 @@ classdef PhasePlane < handle
                     + ": runs that leave at one side come back in at the other.";
             else
                 if ~isempty(at)
-                    was = app.AngleWindows(at, :);
+                    app.giveRangeBack(at, axis);
                     app.dropAngle(at);
-                    part = 2 * axis - [1 0];
-                    old(part) = was(part);
-                    if app.View == "line"
-                        old = was;
-                    end
-                    app.Window = old;
                 end
                 msg = name + " is drawn as it is.";
             end

@@ -236,4 +236,122 @@ classdef EaseWrapTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(p.Axes.XLabel.String), "x");
         end
     end
+
+    methods (Test)
+        % ---- an edit of the equations in the window ----
+
+        function anEditOfTheEquationsKeepsTheAngle(testCase)
+            [st, p] = testCase.open(testCase.Pendulum);
+            p.addTrajectory(0, 3);
+            testCase.choose(st, "pc-wrap-x", 2);
+            testCase.assertEqual(p.Window(1:2), [-pi pi], "the angle is on");
+            m = phasecont.Model.fromSource(replace(testCase.Pendulum, "-0.1*y", "-0.2*y"));
+            testCase.addTeardown(@() delete(m));
+            st.openEdited(m, false);
+            p = st.Plane;
+            testCase.verifyEqual(findobj(st.Figure, "Tag", "pc-wrap-x").Value, 2, ...
+                "the edit drops the angle from the Angle list");
+            testCase.verifyEqual(double(p.angleOf(1)), 2, "the edit drops the angle of x");
+            testCase.verifyEqual(string(p.Axes.XLabel.String), "x (mod 2 pi)", ...
+                "the x label no longer says that x is an angle");
+            testCase.verifyEqual(p.Window(1:2), [-pi pi], "the window is one turn");
+            testCase.assertNumElements(findobj(p.Axes, "Tag", "pc-trajectory"), 1, "the run is drawn");
+            testCase.assertGreaterThan(max(p.Items{1}.X(:, 1)), pi, "the run leaves the turn");
+            x = testCase.drawn(p);
+            testCase.verifyLessThanOrEqual(max(x(isfinite(x))), pi, ...
+                "the run of the edited model is not wrapped");
+        end
+
+        function anEditOfTheEquationsKeepsTheSection(testCase)
+            [st, p] = testCase.open(testCase.Pendulum);
+            p.addTrajectory(0, 3);
+            % x = 1, going up.
+            testCase.choose(st, "pc-section-cut", 5);
+            testCase.choose(st, "pc-section-value", '1');
+            testCase.assertNotEmpty(findobj(p.Axes, "Tag", "pc-section"), "the section is marked");
+            m = phasecont.Model.fromSource(replace(testCase.Pendulum, "-0.1*y", "-0.2*y"));
+            testCase.addTeardown(@() delete(m));
+            st.openEdited(m, false);
+            p = st.Plane;
+            testCase.verifyEqual(findobj(st.Figure, "Tag", "pc-section-cut").Value, 5, ...
+                "the edit switches the section off");
+            testCase.verifyEqual(string(findobj(st.Figure, "Tag", "pc-section-value").Value), "1", ...
+                "the edit drops the value of the section");
+            testCase.verifyNotEmpty(findobj(p.Axes, "Tag", "pc-section"), ...
+                "the run of the edited model has no section marks");
+        end
+
+        function anEditThatEndsThePeriodSaysSoAndGivesTheWindowBack(testCase)
+            [st, p] = testCase.open(testCase.Pendulum);
+            p.addTrajectory(0, 3);
+            before = p.Window;
+            testCase.choose(st, "pc-wrap-x", 2);
+            testCase.assertNotEqual(before(1:2), [-pi pi], "the window before is not one turn");
+            m = phasecont.Model.fromSource(replace(testCase.Pendulum, "-0.1*y", "-0.1*y-0.2*x"));
+            testCase.addTeardown(@() delete(m));
+            st.openEdited(m, false);
+            p = st.Plane;
+            testCase.verifyEqual(findobj(st.Figure, "Tag", "pc-wrap-x").Value, 0, ...
+                "x is not periodic after the edit");
+            testCase.verifyEqual(p.Window(1:2), before(1:2), ...
+                "the window of one turn stays although x is no angle any more");
+            testCase.verifySubstring(p.Status, "no longer wrapped", ...
+                "the edit ends the angle without a word");
+        end
+
+        function anEditThatSetsANewWindowKeepsTheAngleOnOneTurn(testCase)
+            [st, ~] = testCase.open(testCase.Pendulum);
+            testCase.choose(st, "pc-wrap-x", 2);
+            m = phasecont.Model.fromSource(replace(testCase.Pendulum, "done", ...
+                "@ xlo=-8,xhi=8,ylo=-4,yhi=4" + newline + "done"));
+            testCase.addTeardown(@() delete(m));
+            st.openEdited(m, false);
+            p = st.Plane;
+            testCase.verifyEqual(double(p.angleOf(1)), 2, "the edit drops the angle of x");
+            testCase.verifyEqual(p.Window, [-pi pi -4 4], ...
+                "the new window does not show x on one turn");
+        end
+
+        function anEditInPolarCoordinatesLeavesTheirWindow(testCase)
+            % The angle of x waits while polar coordinates draw no angle.
+            [st, p] = testCase.open(testCase.Pendulum);
+            p.setWindow([-4 4 -3 3]);
+            testCase.choose(st, "pc-wrap-x", 2);
+            p.setCoordinates("polar");
+            before = p.Window;
+            testCase.assertNotEqual(before(1:2), [-4 4], "the polar window is another one");
+            m = phasecont.Model.fromSource(replace(testCase.Pendulum, "-0.1*y", "-0.1*y-0.2*x"));
+            testCase.addTeardown(@() delete(m));
+            st.openEdited(m, false);
+            p = st.Plane;
+            testCase.assertEqual(p.Coordinates, "polar");
+            testCase.verifyEqual(p.Window, before, ...
+                "the range of x without the angle went into the polar window");
+        end
+
+        function anEditThatEndsThePeriodOfAPhaseLineFitsItsGraphAgain(testCase)
+            [st, p] = testCase.open(testCase.Circle);
+            testCase.choose(st, "pc-wrap-x", 1);
+            testCase.assertEqual(p.Window(1:2), [0 2 * pi], "the angle is on");
+            text = replace(testCase.Circle, ["x'=2+sin(x)" "done"], ...
+                ["x'=sin(x)-x/2" "@ xlo=-8,xhi=8" + newline + "done"]);
+            m = phasecont.Model.fromSource(text);
+            testCase.addTeardown(@() delete(m));
+            st.openEdited(m, false);
+            fresh = testCase.open(text);
+            testCase.verifyEqual(st.Plane.Window, fresh.Plane.Window, ...
+                "the y range is not that of the graph over the new x range");
+        end
+
+        function aSliderThatEndsThePeriodChangesTheLabel(testCase)
+            [st, p] = testCase.open(testCase.Tilted);
+            p.addTrajectory(0, 3);
+            testCase.choose(st, "pc-wrap-x", 1);
+            testCase.assertEqual(string(p.Axes.XLabel.String), "x (mod 2 pi)");
+            p.dragParameter("a", 0.1, false);
+            testCase.verifyEqual(string(p.Axes.XLabel.String), "x", "while the slider moves");
+            p.dragParameter("a", 0.2, true);
+            testCase.verifyEqual(string(p.Axes.XLabel.String), "x", "after it is let go");
+        end
+    end
 end

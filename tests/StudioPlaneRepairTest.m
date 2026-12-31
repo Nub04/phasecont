@@ -729,4 +729,61 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             end
         end
     end
+
+    methods (Test)
+        % ---- a session opened over another model ----
+
+        function resetAfterASessionDoesNotTakeTheZRangeOfTheLastModel(testCase)
+            file = fullfile(testCase.Temp, "cylinder.pcsession.json");
+            [st, p] = testCase.open(testCase.Three);
+            p.setCoordinates("cylindrical");
+            testCase.assertEqual(p.ZIndex, 3, "the session has z on the z axis");
+            st.saveSession(file);
+            % What Reset gives in a window that showed no other 3D view.
+            fresh = testCase.open(testCase.Sinks);
+            fresh.openSession(file);
+            testCase.assertEqual(fresh.Plane.ZIndex, 3, "the session opens in 3D");
+            testCase.push(fresh, "pc-btn-reset");
+            want = fresh.Plane.ZWindow;
+            % A model whose z runs far from the z range of the session. The
+            % first click on its 3D tab notes the range that holds the run.
+            tall = testCase.model("x'=-x" + newline + "y'=-y" + newline + "z'=40-z" + newline ...
+                + "init x=0.5,y=0.5,z=0" + newline + "done" + newline);
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+            st.openEdited(tall, true);
+            testCase.choose(st, "3D");
+            testCase.assertEqual(st.Plane.ZIndex, 3, "the first model has z on the z axis");
+            testCase.assertNotEqual(st.Plane.ZWindow, want, "the two z ranges differ");
+            st.openSession(file);
+            testCase.assertEqual(st.Plane.ZIndex, 3, "the session opens in 3D");
+            testCase.push(st, "pc-btn-reset");
+            testCase.verifyEqual(st.Plane.ZWindow, want, ...
+                "Reset takes the z range of the model that was open before the session");
+            testCase.verifyEqual(st.Plane.Axes.ZLim, want, ...
+                "the z axis shows the range of the model that was open before the session");
+        end
+
+        function anEditAfterASessionStartsNoRunThatTheLastModelWaitedFor(testCase)
+            file = fullfile(testCase.Temp, "noruns.pcsession.json");
+            sinks = testCase.model("@ total=4" + newline + testCase.Sinks);
+            save(phasecont.Session(sinks, {}), file);
+            % A model typed in the window with no initial value for y: its
+            % opening run waits for that value.
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+            st.Editor.setEquations(["x' = -x"; "y' = -y"]);
+            st.Editor.setParameters("");
+            st.Editor.setInitial("x = 1");
+            testCase.assertTrue(st.Editor.check(), st.Status);
+            testCase.assertSubstring(st.Status, "Enter an initial value for y first.", ...
+                "the opening run of the first model waits");
+            testCase.assertEmpty(testCase.runs(st.Plane), "the first model has no run");
+            st.openSession(file);
+            testCase.assertEmpty(st.Plane.Items, "the session holds no runs");
+            st.openEdited(testCase.model("@ total=4" + newline + testCase.Steeper), false);
+            testCase.verifyEmpty(testCase.runs(st.Plane), ...
+                "the edit starts a run that the session never had");
+        end
+    end
 end
