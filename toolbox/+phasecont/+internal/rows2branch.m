@@ -288,7 +288,7 @@ end
 warn = strings(0, 1);
 if isfield(branchStatus, "warnings") && ~isempty(branchStatus.warnings)
     warn = string(branchStatus.warnings);
-    warn = fromOne(warn(:));
+    warn = matlabNames(fromOne(warn(:)));
     if ~isCurve
         warn = plainWarnings(warn, name);
     end
@@ -559,8 +559,13 @@ end
 warn = strings(0, 1);
 if isfield(branchStatus, "warnings") && ~isempty(branchStatus.warnings)
     warn = string(branchStatus.warnings);
-    warn = fromOne(warn(:));
+    warn = matlabNames(fromOne(warn(:)));
 end
+end
+
+function warn = matlabNames(warn)
+% The engine names its options in its own words.
+warn = replace(warn, ["tol_f" "tol_x" "max_steps"], ["TolF" "TolX" "MaxSteps"]);
 end
 
 function pts = delaySpecials(m, branchStatus, specials, n, p, freeValues, idx)
@@ -721,8 +726,6 @@ function warn = plainWarnings(warn, name)
 % print it with every digit, and the one of a normal form coefficient gives
 % a failed solve under two internal names. Say it in the words of the user.
 none = "no normal form coefficient: ";
-% The engine names its options in its own words.
-warn = replace(warn, ["tol_f" "tol_x" "max_steps"], ["TolF" "TolX" "MaxSteps"]);
 for k = 1:numel(warn)
     tok = regexp(warn(k), "^(.*) point at alpha = ([^:]+): (.*)$", "tokens", "once");
     if isempty(tok)

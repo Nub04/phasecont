@@ -76,6 +76,42 @@ classdef StopReasonTest < matlab.unittest.TestCase
             [~] = evalc("phasecont.simulate(m, 1, [0 100], MaxSteps = 3);");
             testCase.verifyFalse(contains(string(lastwarn), "The reason:"));
         end
+
+        function aCurveWarningNamesTheOptionsAsMatlabDoes(testCase)
+            % The two states differ by 24 orders of magnitude, so the curve
+            % cannot leave its first point, and the warning names the
+            % tolerances.
+            m = phasecont.Model.fromSource("par a=2, d=0" + newline ...
+                + "x(t+1)=(a*(x/1e-12)*(1-y/1e12)+d*(y/1e12))*1e-12" + newline ...
+                + "y(t+1)=(x/1e-12)*1e12" + newline + "done" + newline);
+            testCase.addTeardown(@() delete(m));
+            br = [];
+            [~] = evalc("br = phasecont.continuation(m, [5e-13 5e11], Type = ""NS"", " ...
+                + "Free = [""a"" ""d""], Bounds = [-50 50], H0 = 0.01, Hmax = 0.1, " ...
+                + "MaxSteps = 20);");
+            w = join(string(br.Warnings), newline);
+            testCase.assertSubstring(w, "units far from 1");
+            testCase.verifySubstring(w, "lower TolX and TolF alone", ...
+                "the curve warning does not name TolX and TolF");
+            testCase.verifyFalse(contains(w, "tol_x") || contains(w, "tol_f"), ...
+                "the curve warning keeps the names of the engine: " + w);
+        end
+
+        function aDelayHopfCurveWarningNamesTheOptionsAsMatlabDoes(testCase)
+            % The text that the engine writes for a delay Hopf curve that
+            % stops at its start, with one row [a2 x a1 kappa l1 hh].
+            said = "the curve stopped at its start: its values reach 1e8, where the " ...
+                + "last digit is too large for tol_x = 1e-10; raise tol_x and tol_f " ...
+                + "to about 2e-7";
+            pts = [1; 1e8; 1.5; 2.25; NaN; NaN];
+            status = struct("points", 1, "stop", "StepTooSmall", ...
+                "warnings", {{char(said)}}, "specials", []);
+            br = phasecont.internal.rows2branch(phasecont.Model.empty, [1 2], ...
+                [0; 0], 1, pts, zeros(6, 0), status, "DDEH");
+            testCase.verifyEqual(br.Warnings, ...
+                replace(said, ["tol_x" "tol_f"], ["TolX" "TolF"]), ...
+                "the delay Hopf curve warning keeps the names of the engine");
+        end
     end
 
     methods
