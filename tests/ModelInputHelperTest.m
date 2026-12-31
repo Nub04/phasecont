@@ -226,5 +226,42 @@ classdef ModelInputHelperTest < matlab.unittest.TestCase
             testCase.verifyError(@() phasecont.internal.readSbml( ...
                 fullfile(testCase.Dir, "absent.xml")), "phasecont:import:file");
         end
+
+        function aStateOrAuxNameThatStartsWithAnUnderscoreIsRefused(testCase)
+            bad = "phasecont:model:badName";
+            s = table("_x", "1", VariableNames = ["Name" "Rhs"]);
+            testCase.verifyError(@() phasecont.internal.tableToEquations(s), bad, ...
+                "a state named _x is not refused");
+            a = table("_a", "x", VariableNames = ["Name" "Expr"]);
+            testCase.verifyError(@() phasecont.internal.tableToEquations( ...
+                struct("x", "-x"), struct(), struct(), a), bad, ...
+                "an aux quantity named _a is not refused");
+        end
+
+        function aParameterOrInitNameThatStartsWithAnUnderscoreIsRefused(testCase)
+            bad = "phasecont:model:badName";
+            states = struct("x", "-x");
+            p = table("_a", 1, VariableNames = ["Name" "Value"]);
+            testCase.verifyError(@() phasecont.internal.tableToEquations(states, p), bad, ...
+                "a parameter named _a is not refused by the name check");
+            i = table("_x", 1, VariableNames = ["Name" "Value"]);
+            testCase.verifyError(@() phasecont.internal.tableToEquations( ...
+                states, struct(), i), bad, ...
+                "an initial value named _x is not refused by the name check");
+        end
+
+        function theBadNameTextSaysThatANameStartsWithALetter(testCase)
+            s = table("1x", "1", VariableNames = ["Name" "Rhs"]);
+            try
+                phasecont.internal.tableToEquations(s);
+            catch err
+                testCase.verifyEqual(string(err.identifier), "phasecont:model:badName");
+                testCase.verifySubstring(string(err.message), "starting with a letter");
+                testCase.verifyFalse(contains(string(err.message), "letter or underscore"), ...
+                    "the text says that a name may start with an underscore");
+                return
+            end
+            testCase.verifyFail("the name 1x was accepted");
+        end
     end
 end
