@@ -362,10 +362,15 @@ pub(super) fn call(
             f,
             at,
             Kind::Unsupported,
-            format!("`{n}` prints, plots, draws random numbers or stops the function; it is not translated"),
+            side_effect_message(n),
         )),
         _ => Err(it.frame_err(f, at, Kind::Unsupported, format!("the function `{name}` is not translated"))),
     }
+}
+
+/// The refusal of a call to a name in [`SIDE_EFFECTS`].
+pub(super) fn side_effect_message(n: &str) -> String {
+    format!("`{n}` prints, plots, draws random numbers or stops the function; it is not translated")
 }
 
 fn advice(

@@ -3354,7 +3354,7 @@ impl<'a> Interp<'a> {
             && !f.caps.vars.iter().any(|c| c.name == n)
         {
             let msg = if super::builtins::SIDE_EFFECTS.contains(&n) {
-                format!("`{n}` prints, plots or stops the function; it is not translated")
+                super::builtins::side_effect_message(n)
             } else {
                 format!(
                     "`{n}` is called as a statement, and its result is not used; assign the result to a variable"
