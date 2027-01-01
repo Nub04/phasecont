@@ -4,6 +4,8 @@
 
 From the released 1.1.0 (tag on b64c634e). The owner asked on 2026-12-21 for a window that is easier to use than XPP and approved the changes on 2026-12-22 and 2026-12-23. A second check of the whole toolbox found faults, which are repaired with tests. `CHANGELOG.md` says what a user sees.
 
+Released on 2027-01-01 from the tag v1.1.1 on e7683bc5. CI (run 53028748423), the trial release (53028763983) and the release run (53110093900) passed on that commit. The security advisory for 1.0.0 to 1.1.0 is GHSA-359g-4jpr-mjv5. The README at the tag gives the package sizes of 1.1.0, and the README on main has those of 1.1.1.
+
 What changed:
 
 - The window: the part "Release 1.1.1: the window" of SPEC section 8ao.
