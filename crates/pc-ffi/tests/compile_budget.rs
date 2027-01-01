@@ -12,9 +12,10 @@ fn api() -> &'static PcApiV1 {
     let p = pc_api_v1();
     if p.is_null() {
         panic!("pc_api_v1 returned NULL");
+    } else {
+        // SAFETY: the table is a static of the library.
+        unsafe { &*p }
     }
-    // SAFETY: the table is a static of the library.
-    unsafe { &*p }
 }
 
 fn last_error() -> String {
