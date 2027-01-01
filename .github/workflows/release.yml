@@ -109,7 +109,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ env.RUST_VERSION }}
           targets: x86_64-pc-windows-gnu
@@ -142,7 +142,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ env.RUST_VERSION }}
           targets: x86_64-unknown-linux-gnu
@@ -162,7 +162,7 @@ jobs:
           tar -xJf "$ZIG.tar.xz"
           "$RUNNER_TEMP/$ZIG/zig" version
           echo "$RUNNER_TEMP/$ZIG" >> "$GITHUB_PATH"
-      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+      - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         with:
           tool: cargo-zigbuild@0.24.1
       - name: Build libpckern.so for glibc 2.28
@@ -201,7 +201,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ env.RUST_VERSION }}
       - name: Build libpckern.dylib
@@ -237,7 +237,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ env.RUST_VERSION }}
       - name: Collect the third-party license texts of the four targets
@@ -296,7 +296,7 @@ jobs:
       - name: Point the cargo task at the release library
         shell: bash
         run: echo "PHASECONT_PREBUILT=$GITHUB_WORKSPACE/prebuilt" >> "$GITHUB_ENV"
-      - uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d # v3.1.0
+      - uses: matlab-actions/setup-matlab@31e8a613854930ab264642ff7484d4461689f95c # v3.2.1
         with:
           release: R2025b
       # MATLAB gives a session without a display a small screen, on which the
@@ -308,11 +308,11 @@ jobs:
           Xvfb :99 -screen 0 1920x1200x24 > /dev/null 2>&1 &
           echo "DISPLAY=:99" >> "$GITHUB_ENV"
       - name: Print the screen size
-        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5 # v3.3.0
+        uses: matlab-actions/run-command@6ae2bf9f18a9a17cac2dea4f3b7c57b15ab36fde # v3.4.1
         with:
           command: disp(get(groot, "ScreenSize"))
       - name: Run buildtool cargo mex test
-        uses: matlab-actions/run-build@cf54c2229a74d57eb4e6ba1bbebd45793d37797e # v3.4.0
+        uses: matlab-actions/run-build@76a02c0d17e75b05f096eec6f101d59da76b7ee7 # v3.5.1
         with:
           tasks: cargo mex test
       - name: Check the glibc versions the MEX file needs
@@ -401,11 +401,11 @@ jobs:
           ls -lR binroot
           echo "PHASECONT_BINROOT=$GITHUB_WORKSPACE/binroot" >> "$GITHUB_ENV"
           echo "PHASECONT_LICENSES=$GITHUB_WORKSPACE/licenses-out/THIRD_PARTY_LICENSES.txt" >> "$GITHUB_ENV"
-      - uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d # v3.1.0
+      - uses: matlab-actions/setup-matlab@31e8a613854930ab264642ff7484d4461689f95c # v3.2.1
         with:
           release: R2026b
       - name: Package all four platforms
-        uses: matlab-actions/run-build@cf54c2229a74d57eb4e6ba1bbebd45793d37797e # v3.4.0
+        uses: matlab-actions/run-build@76a02c0d17e75b05f096eec6f101d59da76b7ee7 # v3.5.1
         with:
           tasks: package
           build-options: -skip cargo -skip mex -skip test
@@ -490,26 +490,26 @@ jobs:
           fi
           echo "Installing ${files[0]##*/}"
           echo "PHASECONT_MLTBX=${files[0]}" >> "$GITHUB_ENV"
-      - uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d # v3.1.0
+      - uses: matlab-actions/setup-matlab@31e8a613854930ab264642ff7484d4461689f95c # v3.2.1
         with:
           release: ${{ matrix.release }}
       # Each step runs in its own MATLAB, since only the MATLAB that the action
       # starts is licensed. The example runs in a MATLAB that did not install the
       # toolbox, so the uninstall can delete pckern on Windows.
       - name: Install the package from a folder outside the checkout
-        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5 # v3.3.0
+        uses: matlab-actions/run-command@6ae2bf9f18a9a17cac2dea4f3b7c57b15ab36fde # v3.4.1
         env:
           PHASECONT_INSTALL_STEP: install
         with:
           command: cd(getenv("RUNNER_TEMP")); run(fullfile(getenv("GITHUB_WORKSPACE"), "scripts", "cleanInstallCheck.m"))
       - name: Run the example from the installed package
-        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5 # v3.3.0
+        uses: matlab-actions/run-command@6ae2bf9f18a9a17cac2dea4f3b7c57b15ab36fde # v3.4.1
         env:
           PHASECONT_INSTALL_STEP: example
         with:
           command: cd(getenv("RUNNER_TEMP")); run(fullfile(getenv("GITHUB_WORKSPACE"), "scripts", "cleanInstallCheck.m"))
       - name: Uninstall the package
-        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5 # v3.3.0
+        uses: matlab-actions/run-command@6ae2bf9f18a9a17cac2dea4f3b7c57b15ab36fde # v3.4.1
         env:
           PHASECONT_INSTALL_STEP: remove
         with:
