@@ -42,7 +42,7 @@ The `.ode` reader refuses some XPPAUT constructs, and delay models run only in `
 
 - MATLAB R2025b or later. The automated tests run on R2025b and R2026b.
 - Base MATLAB only. No add-on toolbox and no compiler is needed.
-- About 65 MB of disk space for the toolbox (version 1.1.1 is a download of about 22 MB). This does not include MATLAB.
+- About 71 MB of disk space for the toolbox (version 1.1.1 is a download of about 25 MB). This does not include MATLAB.
 - Memory, processor and operating system: what MathWorks asks for your MATLAB release ([Windows](https://www.mathworks.com/support/requirements/matlab-system-requirements.html), [Linux](https://www.mathworks.com/support/requirements/matlab-linux.html), [Mac](https://www.mathworks.com/support/requirements/matlab-mac.html), [older releases such as R2025b](https://www.mathworks.com/support/requirements/previous-releases.html)), plus this:
 
 | Platform | PhaseCont needs | MATLAB releases tested |
