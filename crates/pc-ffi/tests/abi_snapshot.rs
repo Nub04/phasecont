@@ -29,7 +29,9 @@ const LARGE: usize = 1500;
 
 fn api() -> &'static PcApiV1 {
     let p = pc_api_v1();
-    assert!(!p.is_null());
+    if p.is_null() {
+        panic!("pc_api_v1 returned NULL");
+    }
     unsafe { &*p }
 }
 

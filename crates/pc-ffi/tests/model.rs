@@ -24,7 +24,9 @@ const P2: [f64; 3] = [9.0, 25.0, 3.0];
 
 fn api() -> &'static PcApiV1 {
     let p = pc_api_v1();
-    assert!(!p.is_null());
+    if p.is_null() {
+        panic!("pc_api_v1 returned NULL");
+    }
     unsafe { &*p }
 }
 

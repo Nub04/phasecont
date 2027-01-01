@@ -12,7 +12,9 @@ const ODE: &str = "par a=2\ninit x=3\nx'=-a*x\ndone\n";
 
 fn api() -> &'static PcApiV1 {
     let p = pc_api_v1();
-    assert!(!p.is_null());
+    if p.is_null() {
+        panic!("pc_api_v1 returned NULL");
+    }
     unsafe { &*p }
 }
 

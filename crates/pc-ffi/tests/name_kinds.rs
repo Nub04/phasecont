@@ -7,7 +7,11 @@ use pckern::pc_api_v1;
 
 #[test]
 fn run_start_names_the_kind() {
-    let api = unsafe { &*pc_api_v1() };
+    let p = pc_api_v1();
+    if p.is_null() {
+        panic!("pc_api_v1 returned NULL");
+    }
+    let api = unsafe { &*p };
     let last_error = || {
         unsafe { CStr::from_ptr((api.last_error)()) }
             .to_string_lossy()

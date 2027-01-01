@@ -29,7 +29,9 @@ const NOT_COMPILED: &str = "model is not compiled; call model_compile first";
 
 fn api() -> &'static PcApiV1 {
     let p = pc_api_v1();
-    assert!(!p.is_null());
+    if p.is_null() {
+        panic!("pc_api_v1 returned NULL");
+    }
     unsafe { &*p }
 }
 

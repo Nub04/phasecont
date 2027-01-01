@@ -8,7 +8,11 @@ use pckern::{PcApiV1, pc_api_v1};
 use serde_json::Value;
 
 fn api() -> &'static PcApiV1 {
-    unsafe { &*pc_api_v1() }
+    let p = pc_api_v1();
+    if p.is_null() {
+        panic!("pc_api_v1 returned NULL");
+    }
+    unsafe { &*p }
 }
 
 fn last_error() -> String {

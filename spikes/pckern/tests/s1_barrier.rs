@@ -7,7 +7,11 @@ use pckern::ffi::{PC_ERR_BAD_ARG, PC_ERR_BAD_HANDLE, PC_ERR_PANIC, PC_OK};
 use pckern::{ABI_VERSION, PcApiV1, pc_api_v1};
 
 fn api() -> &'static PcApiV1 {
-    unsafe { &*pc_api_v1() }
+    let p = pc_api_v1();
+    if p.is_null() {
+        panic!("pc_api_v1 returned NULL");
+    }
+    unsafe { &*p }
 }
 
 fn last_error() -> String {
@@ -27,7 +31,9 @@ fn table_header() {
 #[test]
 fn table_and_info_are_not_null() {
     let table = pc_api_v1();
-    assert!(!table.is_null());
+    if table.is_null() {
+        panic!("pc_api_v1 returned NULL");
+    }
     let p = (unsafe { &*table }.info)();
     assert!(!p.is_null());
     let info = unsafe { CStr::from_ptr(p) }.to_string_lossy();
