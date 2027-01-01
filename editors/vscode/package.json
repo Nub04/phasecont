@@ -94,12 +94,12 @@
     "minimatch": "11.0.31"
   },
   "devDependencies": {
-    "@types/node": "24.19.2",
-    "@types/vscode": "1.146.0",
+    "@types/node": "24.19.5",
+    "@types/vscode": "1.150.0",
     "@vscode/vsce": "4.1.1",
     "esbuild": "0.28.2",
-    "typescript": "7.0.2",
+    "typescript": "7.1.2",
     "vscode-oniguruma": "2.0.1",
-    "vscode-textmate": "9.3.2"
+    "vscode-textmate": "9.4.1"
   }
 }
