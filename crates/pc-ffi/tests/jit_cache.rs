@@ -32,8 +32,11 @@ const EP_PHI: &str = r#"{"type":"EP","free":"phi","options":{"max_steps":200}}"#
 
 fn api() -> &'static PcApiV1 {
     let p = pc_api_v1();
-    assert!(!p.is_null());
-    unsafe { &*p }
+    if p.is_null() {
+        panic!("pc_api_v1 returned NULL");
+    } else {
+        unsafe { &*p }
+    }
 }
 
 fn last_error() -> String {

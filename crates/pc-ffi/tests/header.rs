@@ -65,23 +65,26 @@ fields!(
     model_equilibrium_many,
 );
 
+fn api() -> &'static PcApiV1 {
+    let p = pc_api_v1();
+    if p.is_null() {
+        panic!("pc_api_v1 returned NULL");
+    } else {
+        unsafe { &*p }
+    }
+}
+
 #[test]
 fn abi_version_matches() {
     assert_eq!(need("PC_ABI_VERSION"), PC_ABI_VERSION as u64);
-    assert_eq!(
-        need("PC_ABI_VERSION"),
-        unsafe { (*pc_api_v1()).abi_version } as u64
-    );
+    assert_eq!(need("PC_ABI_VERSION"), api().abi_version as u64);
 }
 
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn size_matches() {
     assert_eq!(need("PC_API_V1_SIZE"), size_of::<PcApiV1>() as u64);
-    assert_eq!(
-        need("PC_API_V1_SIZE"),
-        unsafe { (*pc_api_v1()).struct_size } as u64
-    );
+    assert_eq!(need("PC_API_V1_SIZE"), api().struct_size as u64);
 }
 
 #[cfg(target_pointer_width = "64")]

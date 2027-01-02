@@ -10,7 +10,12 @@ use pckern::ffi::{PC_ERR_BAD_ARG, PC_OK};
 use pckern::{PcApiV1, pc_api_v1};
 
 fn api() -> &'static PcApiV1 {
-    unsafe { &*pc_api_v1() }
+    let p = pc_api_v1();
+    if p.is_null() {
+        panic!("pc_api_v1 returned NULL");
+    } else {
+        unsafe { &*p }
+    }
 }
 
 fn last_error() -> String {

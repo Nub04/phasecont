@@ -7,7 +7,12 @@ use std::ptr;
 use pckern::{PcApiV1, pc_api_v1};
 
 fn api() -> &'static PcApiV1 {
-    unsafe { &*pc_api_v1() }
+    let p = pc_api_v1();
+    if p.is_null() {
+        panic!("pc_api_v1 returned NULL");
+    } else {
+        unsafe { &*p }
+    }
 }
 
 /// The message of `model_compile` with `lib` as the AOT library.
